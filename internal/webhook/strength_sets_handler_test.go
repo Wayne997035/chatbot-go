@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -239,10 +240,18 @@ func wpStrengthAnswerCases(t *testing.T) {
 	})
 	t.Run("M21 answer after five minutes is a fresh message", func(t *testing.T) {
 		f := newStrengthFixture(t)
+		// [F1203-58] 快取的維護 goroutine 會讀時鐘，測試 goroutine 撥快時鐘要上鎖（同 strengthFixture 的 f.mu 慣例）.
+		var clockMu sync.Mutex
 		now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
-		f.h.convManager = conversation.NewMemoryManagerWithClock(func() time.Time { return now })
+		f.h.convManager = conversation.NewMemoryManagerWithClock(func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return now
+		})
 		f.send(t, ask)
+		clockMu.Lock()
 		now = now.Add(6 * time.Minute)
+		clockMu.Unlock()
 		f.send(t, "5組5下")
 		wpStrengthWantNoPending(t, f)
 		if len(f.workouts.Items) != 0 || len(f.qa.asked) != 1 {
