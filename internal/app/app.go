@@ -135,7 +135,8 @@ func build(cfg *config.Config, db *mongo.Database, redisClient *redis.Client) (*
 	).WithSubscription(subscriptions).WithAdvisor(weather.NewAdvisor()).
 		WithNutrition(analyzer, repos.Meal, redisClient).
 		WithFitness(repos.Workout, repos.Profile).
-		WithStrength(newStrengthParser(aiRouter)).
+		WithStrength(newStrengthParser(aiRouter).WithTimeout(cfg.Limits.Settings().StrengthAITimeout)). // [F1203-24] nil 安全
+		WithLimits(limitsOf(&cfg.Limits)).
 		WithAssistant(helper, locations).WithIntent(classify).
 		WithRecordEdit(pendingedit.Select(redisClient, repos.PendingEdit)) // [F33-25] 啟動時依 Redis 有沒有連上選暫存後端
 	if cfg.LIFF.Enabled() {
@@ -283,6 +284,15 @@ func newStrengthParser(r *ai.Router) *fitness.StrengthParser {
 		return nil
 	}
 	return fitness.NewStrengthParser(r)
+}
+
+// limitsOf [F1203-24] 把設定檔的 limits 區段映射成 webhook.DailyLimits（七欄一一對應）；0 值交給 webhook 補預設.
+func limitsOf(c *config.LimitsConfig) webhook.DailyLimits {
+	s := c.Settings()
+	return webhook.DailyLimits{
+		Question: s.QADaily, Photo: s.PhotoDaily, Intent: s.IntentDaily, MealText: s.MealTextDaily,
+		RecordEdit: s.RecordEditDaily, Geocode: s.GeocodeDaily, Strength: s.StrengthDaily,
+	}
 }
 
 // newAIRouter 依設定建立 AI 路由；沒有任何金鑰時回傳 nil.

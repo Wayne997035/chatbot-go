@@ -120,7 +120,7 @@ func (h *WebhookHandler) guideOrPass(ctx context.Context, m *textMessage, sport 
 // parseStrength [F1203-06] 叫 AI 一次；任一前置不過（parser 為 nil、這則訊息的額度用完、每日 20 次用完）都視為失敗（Kind 為空）.
 // 順序固定：額度 → 每日計數 → 輸入中 → 解析；額度用完不白扣每日計數.
 func (h *WebhookHandler) parseStrength(ctx context.Context, m *textMessage) (fitness.StrengthResult, bool) {
-	if h.strength == nil || !ai.CanSpend(ctx, false) || !h.withinDailyLimit(ctx, "strength:count", m.userID, strengthDailyLimit) {
+	if h.strength == nil || !ai.CanSpend(ctx, false) || !h.withinDailyLimit(ctx, "strength:count", m.userID, h.limits.strength()) {
 		return fitness.StrengthResult{}, false
 	}
 	// [F1203-23] 動畫秒數由 AI 逾時推得，涵蓋整段等待.

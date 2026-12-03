@@ -83,8 +83,9 @@ func (h *WebhookHandler) handleImageMessage(ctx context.Context, event *models.E
 		_ = h.line.ReplyText(ctx, replyToken, "請直接用 LINE 拍照或從相簿傳送照片", foodQuickReplies()[:2]...)
 		return
 	}
-	if !h.withinDailyLimit(ctx, "photo", userID, photoDailyLimit) {
-		_ = h.line.ReplyText(ctx, replyToken, fmt.Sprintf("今天的照片分析已達 %d 張上限，明天再來喔！", photoDailyLimit))
+	limit := h.limits.photo() // [F1203-24]
+	if !h.withinDailyLimit(ctx, "photo", userID, limit) {
+		_ = h.line.ReplyText(ctx, replyToken, fmt.Sprintf("今天的照片分析已達 %d 張上限，明天再來喔！", limit))
 		return
 	}
 	if err := h.line.StartLoading(ctx, userID, loadingSeconds); err != nil {

@@ -73,6 +73,7 @@ type WebhookHandler struct {
 	loadingDelay  time.Duration       // [F40-03] 僅供測試注入「輸入中」延遲；<=0 時用 geocodeLoadingDelay
 	workoutRepo   WorkoutStore
 	strength      *fitness.StrengthParser // [F1203-10] 可為 nil（AI 停用或接線缺）：退路照規則
+	limits        DailyLimits             // [F1203-24] 每日上限；零值 = 全預設
 	profileRepo   ProfileStore
 	liffURL       string // 空字串表示未啟用 LIFF
 	assistant     *assistant.Assistant
