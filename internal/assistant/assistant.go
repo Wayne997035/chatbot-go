@@ -830,6 +830,19 @@ func pastFoods(meals []meal.Meal, before time.Time) string {
 // todayLine 今天的攝取與消耗；foods、workouts 為今天的明細（可為空）.
 func todayLine(day *fitness.DayStat, foods, workouts string, base float64) string {
 	var sb strings.Builder
+	if day.Meals == 0 {
+		// [F1203-42] 今天沒有任何飲食紀錄：那是「沒記」不是「吃 0 大卡」。不印攝取 0 與淨值，否則模型照值引用成
+		// 「熱量赤字 1926」（正式環境 12-03 18:11，基礎代謝 1869＋運動 57 與攝取 0 的必然結果），使用者看來是自相矛盾.
+		sb.WriteString("今天：還沒有飲食紀錄（不是吃 0 大卡，是沒有記錄）")
+		fmt.Fprintf(&sb, "，運動消耗 %.0f 大卡", day.Burned)
+		if workouts != "" {
+			sb.WriteString("（" + workouts + "）")
+		}
+		if base > 0 {
+			fmt.Fprintf(&sb, "；維持體重約需 %.0f 大卡；今天還沒有飲食紀錄，無法計算今日淨值，不要說今天是赤字或盈餘", base+day.Burned)
+		}
+		return sb.String()
+	}
 	fmt.Fprintf(&sb, "今天：攝取 %.0f 大卡（%d 餐", day.Intake, day.Meals)
 	if foods != "" {
 		sb.WriteString("：" + foods)
