@@ -2,7 +2,10 @@ package webhook
 
 import (
 	"chatbot-go/internal/nutrition"
+	"chatbot-go/internal/platform/config"
+	"chatbot-go/internal/platform/driver"
 	"context"
+	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -125,5 +128,77 @@ func TestWithinDailyLimitUsesMultiExec(t *testing.T) {
 	}
 	if got := strings.Join(hook.seqs[0], ","); got != "multi,incr,expire,exec" {
 		t.Errorf("command sequence = %q, want multi,incr,expire,exec", got)
+	}
+}
+
+// blackholeListener [F1203-20] 接受連線但永遠不回應的本地 listener（連得上、不回話的 Redis）.
+func blackholeListener(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var conns []net.Conn
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			conns = append(conns, c)
+			mu.Unlock()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	})
+	return ln.Addr().String()
+}
+
+// [F1203-20] 20a Redis 黑洞：預設選項的客戶端（不設 ReadTimeout/MaxRetries）也要在 1.5 秒內返回，改走本地計數.
+func TestWithinDailyLimitBlackholeRedisIsBounded(t *testing.T) {
+	h := newDailyHandler(newTestClock(time.Date(2026, 11, 4, 3, 0, 0, 0, time.UTC)))
+	// 用正式的 driver.RedisOptions（不另設 ReadTimeout/MaxRetries，量正式預設）；不呼叫 ConnectRedis：它開機時會 Ping，黑洞連不過.
+	h.limiter = redis.NewClient(driver.RedisOptions(&config.RedisConfig{Addr: blackholeListener(t)}))
+	t.Cleanup(func() { _ = h.limiter.Close() })
+
+	start := time.Now()
+	ok := h.withinDailyLimit(context.Background(), "strength", "U1", 1)
+	elapsed := time.Since(start)
+	if elapsed > 1500*time.Millisecond {
+		t.Errorf("withinDailyLimit took %v against a blackhole redis, want <= 1.5s", elapsed)
+	}
+	if !ok {
+		t.Error("first call rejected, want allowed by local count")
+	}
+	if h.withinDailyLimit(context.Background(), "strength", "U1", 1) {
+		t.Error("second call allowed, want rejected by local count (limit 1)")
+	}
+}
+
+// [F1203-20] 20b 拒連（127.0.0.1:1）：立即走本地計數、不 panic、不等滿逾時.
+func TestWithinDailyLimitRefusedRedisFallsBackLocal(t *testing.T) {
+	h := newDailyHandler(newTestClock(time.Date(2026, 11, 4, 3, 0, 0, 0, time.UTC)))
+	h.limiter = redis.NewClient(driver.RedisOptions(&config.RedisConfig{Addr: "127.0.0.1:1"}))
+	t.Cleanup(func() { _ = h.limiter.Close() })
+
+	start := time.Now()
+	ok := h.withinDailyLimit(context.Background(), "strength", "U1", 1)
+	elapsed := time.Since(start)
+	if elapsed > 500*time.Millisecond {
+		t.Errorf("withinDailyLimit took %v against a refused redis, want <= 500ms", elapsed)
+	}
+	if !ok {
+		t.Error("first call rejected, want allowed by local count")
+	}
+	if h.withinDailyLimit(context.Background(), "strength", "U1", 1) {
+		t.Error("second call allowed, want rejected by local count (limit 1)")
 	}
 }
