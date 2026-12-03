@@ -26,7 +26,7 @@ func TestTextEventLogsExactlyOneStepLine(t *testing.T) {
 		text     string
 		wantStep string
 	}{
-		{"workout step", "打了一場球", "workout"},
+		{"workout step", "下班去划了二十分鐘船", "workout"},
 		{"empty text", "   \n ", "emptyText"},
 		{"too long", strings.Repeat("字", maxInputRunes+1), "tooLong"},
 	}
