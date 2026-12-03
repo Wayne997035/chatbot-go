@@ -78,7 +78,10 @@ func FormatRecorded(w *workout.Workout, weightKG, todayBurned float64, fromApp b
 	default:
 		fmt.Fprintf(&sb, "消耗約 %s 大卡（以 %d 公斤估算，輸入「體重 70」可更準確）", num(w.Calories), DefaultWeightKG)
 	}
-	fmt.Fprintf(&sb, "\n今日運動共消耗 %s 大卡", num(todayBurned))
+	// [F1203-21] todayBurned < 0 = 今日合計讀不到：整行不印（不印成只有這一筆的錯數字）；>= 0 輸出與以前逐字相同.
+	if todayBurned >= 0 {
+		fmt.Fprintf(&sb, "\n今日運動共消耗 %s 大卡", num(todayBurned))
+	}
 	return sb.String()
 }
 

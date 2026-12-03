@@ -4,9 +4,7 @@ import (
 	"chatbot-go/internal/ai"
 	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/intent"
-	"chatbot-go/internal/models"
 	"chatbot-go/internal/nutrition"
-	"chatbot-go/internal/redact"
 	"chatbot-go/internal/storage/database/workout"
 	"context"
 	"log/slog"
@@ -177,33 +175,10 @@ func (h *WebhookHandler) writeStrength(ctx context.Context, userID, replyToken s
 		UserID: userID, Activity: "重訓", DurationMin: e.durationMin, Calories: calories,
 		Source: e.source, Details: e.details, DoneAt: now, CreateTime: now,
 	}
-	if h.blockedByErasure(ctx, userID, replyToken) {
-		return
-	}
-	err := h.workoutRepo.Insert(ctx, w)
-	if h.guardAfterWrite(ctx, userID, replyToken, func(cctx context.Context) error {
-		_, delErr := h.workoutRepo.DeleteByID(cctx, userID, w.ID)
-		return delErr
-	}) {
-		return
-	}
-	if err != nil {
-		slog.Error("save strength workout", "error", redact.Error(err))
-		_ = h.line.ReplyText(ctx, replyToken, "記錄失敗，請稍後再試")
-		return
-	}
-	todayBurned := calories
-	if workouts, listErr := h.todayWorkouts(ctx, userID); listErr == nil {
-		todayBurned = 0
-		for i := range workouts {
-			todayBurned += workouts[i].Calories
-		}
-	}
-	items := append([]models.QuickReplyItem{}, statsQuickReplies()[:2]...)
-	items = append(items, models.MessageItem("刪除這筆", keywordDeleteWorkout))
-	items = append(items, h.fixThisButtons()...)
-	reply := fitness.FormatStrengthReply(fitness.StrengthReply{
-		Workout: w, WeightKG: weight, TodayBurned: todayBurned, Estimate: e.estimate, Fallback: e.fallback, Comment: e.comment,
+	// [F1203-16] 寫入段走共用 helper（與 recordWorkout 同一份）.
+	h.writeWorkoutRecord(ctx, userID, replyToken, w, func(todayBurned float64) string {
+		return fitness.FormatStrengthReply(fitness.StrengthReply{
+			Workout: w, WeightKG: weight, TodayBurned: todayBurned, Estimate: e.estimate, Fallback: e.fallback, Comment: e.comment,
+		})
 	})
-	_ = h.line.ReplyText(ctx, replyToken, reply, items...)
 }

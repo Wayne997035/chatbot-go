@@ -364,7 +364,11 @@ func TestWriteGuardRecordStrength(t *testing.T) {
 // [F1203-06] 第一層 blockedByErasure：訊息送出早於刪除標記時，Insert 根本不該發生（寫入次數 0）.
 // 只看回覆與資料不夠：第一層被拿掉時 guardAfterWrite 會補刪並回同一句，所以另數 beforeWrite 的寫入次數.
 func TestWriteGuardRecordStrengthBlockedBeforeInsert(t *testing.T) {
-	for _, v := range strengthWriteVariants() {
+	// [F1203-16] 加一般運動 variant（rule_workout）：第一層防護原本只測重訓兩條路徑.
+	ruleWorkout := guardVariant{name: "rule_workout", act: func(e *guardEnv, ctx context.Context) {
+		e.h.recordWorkout(ctx, guardUID, "tok", &fitness.Parsed{Activity: fitness.ActivityByName("跑步"), DurationMin: 30}, workout.SourceText)
+	}}
+	for _, v := range append(strengthWriteVariants(), ruleWorkout) {
 		t.Run(v.name, func(t *testing.T) {
 			e := newGuardEnv(t)
 			writes := 0

@@ -243,34 +243,10 @@ func (h *WebhookHandler) recordWorkout(ctx context.Context, userID, replyToken s
 		UserID: userID, Activity: p.Activity.Name, DurationMin: duration, DistanceKM: p.DistanceKM,
 		Calories: calories, Source: source, DoneAt: now, CreateTime: now,
 	}
-	if h.blockedByErasure(ctx, userID, replyToken) {
-		return
-	}
-	err := h.workoutRepo.Insert(ctx, w)
-	// [F291-04] 寫後再查（回錯也查）：只補刪這次寫的那筆（Insert 在寫入前就設好 ID），刪除後新送的運動不受影響.
-	if h.guardAfterWrite(ctx, userID, replyToken, func(cctx context.Context) error {
-		_, delErr := h.workoutRepo.DeleteByID(cctx, userID, w.ID)
-		return delErr
-	}) {
-		return
-	}
-	if err != nil {
-		slog.Error("save workout", "error", redact.Error(err))
-		_ = h.line.ReplyText(ctx, replyToken, "記錄失敗，請稍後再試")
-		return
-	}
-	todayBurned := calories
-	if workouts, err := h.todayWorkouts(ctx, userID); err == nil {
-		todayBurned = 0
-		for i := range workouts {
-			todayBurned += workouts[i].Calories
-		}
-	}
-	// [F34-62] 聊天改紀錄啟用時多一顆「修正這筆」.
-	items := append([]models.QuickReplyItem{}, statsQuickReplies()[:2]...)
-	items = append(items, models.MessageItem("刪除這筆", keywordDeleteWorkout))
-	items = append(items, h.fixThisButtons()...)
-	_ = h.line.ReplyText(ctx, replyToken, fitness.FormatRecorded(w, weight, todayBurned, fromApp), items...)
+	// [F1203-16] 寫入段（擋刪除 → 寫入 → 補刪 → 失敗回覆 → 今日合計 → 快速回覆）走共用 helper.
+	h.writeWorkoutRecord(ctx, userID, replyToken, w, func(todayBurned float64) string {
+		return fitness.FormatRecorded(w, weight, todayBurned, fromApp)
+	})
 }
 
 // recordScreenshot 存下運動 App 截圖讀出的紀錄.
