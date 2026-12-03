@@ -4,15 +4,14 @@ package fitness
 
 // [F1203-11] 重訓解析真模型重播：期望值來自規格與決策（每組 1 分鐘、秒數照給、單邊 ×2），不是模型輸出的觀測值.
 // 平常的 go test 與 CI 不會編進來；由使用者在場時手動跑（金鑰放在自己的憑證目錄，用 *_API_KEY_FILE 指過去）：
-//   go test -tags liveeval -run TestLive -count=1 ./internal/fitness/
+//   go test -tags liveeval -run TestLiveStrengthCorpus -v -count=1 -timeout 30m ./internal/fitness/
+// [F1203-47] 57 句 × 3 次 × 4 秒節流 ≈ 11 分鐘，超過 go test 預設 10 分鐘上限，所以要帶 -timeout 30m.
 // 金鑰只在程式內使用，不印出；一把都沒有直接失敗，不准 SKIP.
 
 import (
 	"chatbot-go/internal/ai"
-	"chatbot-go/internal/nutrition"
 	"chatbot-go/internal/platform/config"
 	"context"
-	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -21,67 +20,83 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"unicode/utf8"
 )
 
-// liveStrengthCase 一句真模型重播的期望；sets / seconds / minutes 為 -1 表示不檢查（非重訓句）.
-type liveStrengthCase struct {
-	text     string
-	kind     string
-	sets     int
-	seconds  float64
-	minutes  float64
-	totalMin float64 // 使用者明寫的總時間（kind=strength 時斷言 TotalMinutes）
+// liveRepeat 每句跑幾次（預設 3；LIVE_REPEAT 可調，非正整數退回 3）.
+func liveRepeat() int {
+	if n, err := strconv.Atoi(os.Getenv("LIVE_REPEAT")); err == nil && n > 0 {
+		return n
+	}
+	return liveDefaultRepeat
 }
 
-// TestLiveStrengthParse [F1203-11] 12 句真模型：斷言程式算出的 Kind、組數、秒數、分鐘；評價只驗非空、≤maxCommentRunes（200）字、無網址 [F1203-15].
-func TestLiveStrengthParse(t *testing.T) {
-	p := liveStrengthParser(t)
-	sample := "五公斤兩個啞鈴 上舉過肩兩組10下 舉上去過肩再拉進下來上去三組 10下\n\n划船左右手跟兩組 10下\n\n棒式 30秒撐住"
-	cases := []liveStrengthCase{
-		{sample, StrengthKindStrength, 9, 30, 9.5, 0},
-		{"深蹲 5組 每組12下 80公斤", StrengthKindStrength, 5, 0, 5, 0},
-		{"Did 3 sets of 10 push-ups and a 45 second plank", StrengthKindStrength, 3, 45, 3.8, 0},
-		{"棒式 90秒", StrengthKindStrength, 0, 90, 1.5, 0},
-		{"臥推 40公斤 8下 4組", StrengthKindStrength, 4, 0, 4, 0},
-		{"單手啞鈴划船 左右各3組 每組12下", StrengthKindStrength, 6, 0, 6, 0},
-		{"硬舉 三組 每組五下 六十公斤", StrengthKindStrength, 3, 0, 3, 0},
-		{"伏地挺身 20下", StrengthKindStrength, 1, 0, 1, 0},
-		{"我買了兩組沙發", StrengthKindNone, -1, -1, -1, 0},
-		{"跑了三組 每組400公尺間歇", StrengthKindOther, -1, -1, -1, 0},
-		{"啞鈴深蹲 3組10下 共30分鐘", StrengthKindStrength, 3, 0, 3, 30},
-		{"深蹲 3組10下 每組休息1分鐘", StrengthKindStrength, 3, 0, 3, 0},
+// liveDefaultRepeat 預設每句次數：user 要的是每次都準，3 次全對才算過.
+const liveDefaultRepeat = 3
+
+// liveMaxInfraRetries 供應商失敗（Kind 空且非超限句）時，單次最多再試幾次；仍失敗記 INFRA.
+const liveMaxInfraRetries = 2
+
+// liveRun 一次真模型呼叫的結果.
+type liveRun struct {
+	infra    bool
+	diffs    []string
+	provider string
+}
+
+// liveParseOnce 呼叫一次（含 INFRA 重試）並比對；Kind 空且該句不是超限句 = 供應商失敗，不算邏輯錯.
+func liveParseOnce(p *StrengthParser, tc *corpusCase) liveRun {
+	var res StrengthResult
+	var ok bool
+	for attempt := 0; attempt <= liveMaxInfraRetries; attempt++ {
+		livePace()
+		res, ok = p.Parse(context.Background(), tc.text)
+		if res.Kind != "" || tc.kind == corpusKindReject {
+			return liveRun{diffs: compareCase(tc, &res, ok), provider: res.Provider}
+		}
 	}
-	for i, tc := range cases {
-		t.Run(strconv.Itoa(i+1), func(t *testing.T) {
-			livePace()
-			res, ok := p.Parse(context.Background(), tc.text)
-			if res.Kind != tc.kind {
-				t.Fatalf("Kind = %q (ok=%v), want %q", res.Kind, ok, tc.kind)
-			}
-			if tc.kind != StrengthKindStrength {
-				if ok {
-					t.Errorf("ok = true for kind %q", tc.kind)
+	return liveRun{infra: true, provider: res.Provider}
+}
+
+// TestLiveStrengthCorpus [F1203-47] 57 句真模型：每句跑 liveRepeat() 次，逐動作與總分鐘用 compareCase 比對（與離線層同一張語料表）。
+// gate 句全對才算過（0 次對 = WRONG、部分對 = FLAKY）；供應商失敗記 INFRA；soft 句只列 k/N。
+// 總判定 VERDICT 取自 caseStatus / aggregateVerdict 的欄位：PASS / FAIL / INCOMPLETE（有 INFRA 不算 PASS）；
+// 缺金鑰由 liveStrengthParser 直接 t.Fatal（不 SKIP）.
+func TestLiveStrengthCorpus(t *testing.T) {
+	p := liveStrengthParser(t)
+	n := liveRepeat()
+	corpus := strengthCorpus()
+	outcomes := make([]caseOutcome, 0, len(corpus))
+	for i := range corpus {
+		tc := &corpus[i]
+		pass, wrong, infra := 0, 0, 0
+		var providers []string
+		var firstDiffs []string
+		for r := 0; r < n; r++ {
+			run := liveParseOnce(p, tc)
+			providers = append(providers, run.provider)
+			switch {
+			case run.infra:
+				infra++
+			case len(run.diffs) == 0:
+				pass++
+			default:
+				wrong++
+				if firstDiffs == nil {
+					firstDiffs = run.diffs
 				}
-				return
 			}
-			if !ok {
-				t.Fatalf("ok = false for a strength sentence (Kind=%q)", res.Kind)
-			}
-			est, estOK := EstimateFromExercises(res.Exercises)
-			if !estOK {
-				t.Fatalf("EstimateFromExercises rejected %+v", res.Exercises)
-			}
-			if est.Sets != tc.sets || est.Seconds != tc.seconds || math.Abs(est.DurationMin-tc.minutes) > 0.05 {
-				t.Errorf("estimate = %+v, want sets %d seconds %v minutes %v", est, tc.sets, tc.seconds, tc.minutes)
-			}
-			if math.Abs(res.TotalMinutes-tc.totalMin) > 0.05 {
-				t.Errorf("TotalMinutes = %v, want %v", res.TotalMinutes, tc.totalMin)
-			}
-			if res.Comment == "" || utf8.RuneCountInString(res.Comment) > maxCommentRunes || nutrition.ContainsURL(res.Comment) {
-				t.Errorf("comment must be non-empty, <=%d runes and URL-free; got %d runes", maxCommentRunes, utf8.RuneCountInString(res.Comment))
-			}
-		})
+		}
+		status := caseStatus(pass, wrong, infra)
+		outcomes = append(outcomes, caseOutcome{tier: tc.tier, status: status})
+		t.Logf("%s [%s] %d/%d %s providers=%s", tc.id, tc.tier, pass, n, status, strings.Join(providers, ","))
+		for _, d := range firstDiffs {
+			t.Logf("    %s: %s", tc.id, d)
+		}
+	}
+	verdict := aggregateVerdict(outcomes)
+	t.Logf("VERDICT: %s", verdict)
+	if verdict != verdictPass {
+		t.Errorf("VERDICT: %s", verdict)
 	}
 }
 
