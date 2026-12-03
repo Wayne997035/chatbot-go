@@ -5,6 +5,7 @@ import (
 	"chatbot-go/internal/assistant"
 	"chatbot-go/internal/assistant/recordedit"
 	"chatbot-go/internal/conversation"
+	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/geocoding"
 	"chatbot-go/internal/httputil"
 	"chatbot-go/internal/line"
@@ -71,6 +72,7 @@ type WebhookHandler struct {
 	clock         func() time.Time    // 僅供測試注入；nil 時用 time.Now
 	loadingDelay  time.Duration       // [F40-03] 僅供測試注入「輸入中」延遲；<=0 時用 geocodeLoadingDelay
 	workoutRepo   WorkoutStore
+	strength      *fitness.StrengthParser // [F1203-10] 可為 nil（AI 停用或接線缺）：退路照規則
 	profileRepo   ProfileStore
 	liffURL       string // 空字串表示未啟用 LIFF
 	assistant     *assistant.Assistant

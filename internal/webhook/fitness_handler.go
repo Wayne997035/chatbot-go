@@ -36,7 +36,7 @@ var (
 	confirmWords   = map[string]bool{keywordConfirm: true, "確認記錄": true, "確認刪除": true, "好": true, "對": true, "是": true, "ok": true}
 )
 
-// WithFitness 啟用運動紀錄；[F36-05] 運動解析只用規則（fitness.Parse），不再叫 AI.
+// WithFitness 啟用運動紀錄；規則優先：重訓句規則記不了、或含組數句型的重訓句才叫 AI（見 WithStrength）.
 func (h *WebhookHandler) WithFitness(workoutRepo WorkoutStore, profileRepo ProfileStore) *WebhookHandler {
 	h.workoutRepo = workoutRepo
 	h.profileRepo = profileRepo
@@ -129,6 +129,10 @@ func (h *WebhookHandler) handleWorkoutText(ctx context.Context, userID, text, re
 	}
 	parsed := fitness.Parse(text)
 	if parsed.Activity == nil {
+		return false
+	}
+	// [F1203-13] 含組數句型的重訓句即使規則抓得到時間也交給 stepWorkout 的 AI 路徑；AI 失敗時它會退回這裡本來會記的結果.
+	if strengthRoutable(text) {
 		return false
 	}
 	if parsed.HasAmount() {

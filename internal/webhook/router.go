@@ -200,7 +200,9 @@ func (h *WebhookHandler) stepWeather(ctx context.Context, m *textMessage) bool {
 	// 含提示字的（日月潭天氣）照舊交給 stepIntent 抽地名，不以原文送；更長的不送.
 	mode := geocodeOff
 	// [F38-11] 運動詞（健身房、跑步…）不送地名服務：交給 stepWorkout 回運動教學；判斷沿用 fitness.LooksLikeWorkout，不另寫詞表.
-	if n <= maxBarePlaceRunes && hasLetter(m.text) && !intent.PassesGate(m.text) && !fitness.LooksLikeWorkout(m.text) {
+	// [F1203-06] 重訓句型（「深蹲 3組」）同樣不送：由 stepWorkout 的重訓流程處理.
+	if n <= maxBarePlaceRunes && hasLetter(m.text) && !intent.PassesGate(m.text) &&
+		!fitness.LooksLikeWorkout(m.text) && !fitness.LooksLikeStrength(m.text) {
 		mode = geocodeBareText
 	}
 	return h.replyWeatherQuery(ctx, m.userID, m.text, m.replyToken, mode)
@@ -212,15 +214,14 @@ func hasLetter(s string) bool {
 	return strings.IndexFunc(s, unicode.IsLetter) >= 0
 }
 
-// stepWorkout [F36-05] 運動只用規則：走到這裡代表 keyword 步驟的 handleWorkoutText 沒接住.
-// 含運動提示字、不是問句、不含意圖提示字 → 回固定教學句（不叫 AI、不落問答、不寫狀態或紀錄）；
-// 問句與含意圖提示字的訊息（通知句、含時段字/吃/喝的句子）照舊往下走意圖/問答（決策 fcfd7d54）.
+// stepWorkout [F36-05] 規則優先：走到這裡代表 keyword 步驟的 handleWorkoutText 沒接住.
+// 問句與含意圖提示字的訊息（通知句、含時段字/吃/喝的句子）照舊往下走意圖/問答（決策 fcfd7d54）；
+// [F1203-06] 其餘交給 strengthStep：重訓句叫 AI 解析並記錄，只有運動名的句子仍回固定教學句（不叫 AI）.
 func (h *WebhookHandler) stepWorkout(ctx context.Context, m *textMessage) bool {
-	if h.workoutRepo == nil || !fitness.LooksLikeWorkout(m.text) || nutrition.LooksLikeQuestion(m.text) || intent.PassesGate(m.text) {
+	if h.workoutRepo == nil || nutrition.LooksLikeQuestion(m.text) || intent.PassesGate(m.text) {
 		return false
 	}
-	_ = h.line.ReplyText(ctx, m.replyToken, workoutGuideMessage, activityQuickReplies()...)
-	return true
+	return h.strengthStep(ctx, m)
 }
 
 func (h *WebhookHandler) stepAssistant(ctx context.Context, m *textMessage) bool {
