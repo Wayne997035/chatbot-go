@@ -59,6 +59,14 @@ type strengthEntry struct {
 	fallback    bool
 }
 
+// durationBasis [F1203-25] 分鐘的來源：使用者寫了總時間（estimate 為 nil）→ user；依組數估算（AI 明細估算與組數退路）→ estimate.
+func (e *strengthEntry) durationBasis() string {
+	if e.estimate == nil {
+		return workout.DurationBasisUser
+	}
+	return workout.DurationBasisEstimate
+}
+
 // strengthStep [F1203-06] stepWorkout 通過既有前置後的重訓流程：回傳 true 表示已處理.
 // 順序：重訓訊號 → 計畫句 → AI（額度 → 每日計數 → 解析）→ 規則結果 → 非運動 → 依組數數的退路.
 func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool {
@@ -173,7 +181,7 @@ func (h *WebhookHandler) writeStrength(ctx context.Context, userID, replyToken s
 	now := time.Now()
 	w := &workout.Workout{
 		UserID: userID, Activity: "重訓", DurationMin: e.durationMin, Calories: calories,
-		Source: e.source, Details: e.details, DoneAt: now, CreateTime: now,
+		Source: e.source, Details: e.details, DurationBasis: e.durationBasis(), DoneAt: now, CreateTime: now,
 	}
 	// [F1203-16] 寫入段走共用 helper（與 recordWorkout 同一份）.
 	h.writeWorkoutRecord(ctx, userID, replyToken, w, func(todayBurned float64) string {

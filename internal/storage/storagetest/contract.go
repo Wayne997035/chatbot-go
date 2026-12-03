@@ -373,6 +373,45 @@ func WorkoutRepositoryContract(t *testing.T, newRepo func(t *testing.T) workout.
 			t.Errorf("a workout without details must read back Details == nil, got %#v", found.Details)
 		}
 	})
+
+	// [F1203-25] 分鐘來源 round trip：記憶體與 Mongo 兩個實作同一組子案.
+	t.Run("duration basis round trip", func(t *testing.T) {
+		repo := newRepo(t)
+		w := newWorkout("U1", at(9, 0), 150)
+		w.DurationBasis = workout.DurationBasisEstimate
+		insert(t, repo, w)
+
+		list, err := repo.FindByUserBetween(ctx, "U1", day, at(24, 0))
+		if err != nil || len(list) != 1 || list[0].DurationBasis != workout.DurationBasisEstimate {
+			t.Fatalf("FindByUserBetween: %+v err %v, want DurationBasis %q", list, err, workout.DurationBasisEstimate)
+		}
+		found, err := repo.FindByID(ctx, "U1", w.ID)
+		if err != nil || found == nil || found.DurationBasis != workout.DurationBasisEstimate {
+			t.Fatalf("FindByID: %+v err %v, want DurationBasis %q", found, err, workout.DurationBasisEstimate)
+		}
+		// Update 整筆寫回：改成 user 後讀回 user.
+		found.DurationBasis = workout.DurationBasisUser
+		if ok, err := repo.Update(ctx, found); err != nil || !ok {
+			t.Fatalf("Update: ok=%v err=%v", ok, err)
+		}
+		again, err := repo.FindByID(ctx, "U1", w.ID)
+		if err != nil || again == nil || again.DurationBasis != workout.DurationBasisUser {
+			t.Fatalf("after Update: %+v err %v, want DurationBasis %q", again, err, workout.DurationBasisUser)
+		}
+	})
+
+	// [F1203-25] 舊文件（沒有 durationBasis 欄位；omitempty 不寫出空字串，與舊資料同形）讀回空字串.
+	t.Run("legacy document has empty duration basis", func(t *testing.T) {
+		repo := newRepo(t)
+		legacy := insert(t, repo, newWorkout("U1", at(10, 0), 120))
+		found, err := repo.FindByID(ctx, "U1", legacy.ID)
+		if err != nil || found == nil {
+			t.Fatalf("FindByID: %+v err %v", found, err)
+		}
+		if found.DurationBasis != "" {
+			t.Errorf("legacy workout DurationBasis = %q, want empty", found.DurationBasis)
+		}
+	})
 }
 
 // ProfileRepositoryContract profile.ProfileRepository 的行為規格.

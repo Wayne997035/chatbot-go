@@ -222,8 +222,16 @@ const implausibleWorkoutMessage = "這筆數字看起來不太對（時間超過
 func (h *WebhookHandler) recordWorkout(ctx context.Context, userID, replyToken string, p *fitness.Parsed, source string) {
 	weight := h.weightOf(ctx, userID)
 	duration := p.DurationMin
+	// [F1203-25] 分鐘來源：使用者／App 給的 → user；距離換算出來的 → estimate；兩者皆無（只有熱量）→ 留空.
+	basis := ""
+	if duration > 0 {
+		basis = workout.DurationBasisUser
+	}
 	if duration == 0 {
 		duration = fitness.EstimateDuration(p.Activity, p.DistanceKM)
+		if duration > 0 {
+			basis = workout.DurationBasisEstimate
+		}
 	}
 	calories := p.Calories
 	fromApp := calories > 0
@@ -241,7 +249,7 @@ func (h *WebhookHandler) recordWorkout(ctx context.Context, userID, replyToken s
 	now := time.Now()
 	w := &workout.Workout{
 		UserID: userID, Activity: p.Activity.Name, DurationMin: duration, DistanceKM: p.DistanceKM,
-		Calories: calories, Source: source, DoneAt: now, CreateTime: now,
+		Calories: calories, Source: source, DurationBasis: basis, DoneAt: now, CreateTime: now,
 	}
 	// [F1203-16] 寫入段（擋刪除 → 寫入 → 補刪 → 失敗回覆 → 今日合計 → 快速回覆）走共用 helper.
 	h.writeWorkoutRecord(ctx, userID, replyToken, w, func(todayBurned float64) string {
