@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // SetCount [F1203-02] 規則退路數出的組數與秒數（不認動作名）.
@@ -116,10 +117,19 @@ func timedSecondsIndex(s string, secLocs [][]int, consumed []bool, setStart, set
 	return -1
 }
 
-// adjacentAfterSets 「N組」與後面的「N秒」之間只有空白或「每組」才算緊鄰.
+// adjacentAfterSets 「N組」與後面的「N秒」緊鄰：中間只能有空白、最多一個分隔標點（，, 、 ； ;）、
+// 最多一個連接詞（每組、各、x、×），其他字（動作名、休息）都不算.
 func adjacentAfterSets(gap string) bool {
 	g := strings.TrimSpace(gap)
-	g = strings.TrimSpace(strings.TrimPrefix(g, "每組"))
+	if r, size := utf8.DecodeRuneInString(g); strings.ContainsRune("，,、；;", r) {
+		g = strings.TrimSpace(g[size:])
+	}
+	for _, w := range []string{"每組", "各", "x", "×"} {
+		if rest, ok := strings.CutPrefix(g, w); ok {
+			g = strings.TrimSpace(rest)
+			break
+		}
+	}
 	return g == ""
 }
 
