@@ -34,7 +34,7 @@ type liveStrengthCase struct {
 	totalMin float64 // 使用者明寫的總時間（kind=strength 時斷言 TotalMinutes）
 }
 
-// TestLiveStrengthParse [F1203-11] 12 句真模型：斷言程式算出的 Kind、組數、秒數、分鐘；評價只驗非空、≤150 字、無網址.
+// TestLiveStrengthParse [F1203-11] 12 句真模型：斷言程式算出的 Kind、組數、秒數、分鐘；評價只驗非空、≤maxCommentRunes（200）字、無網址 [F1203-15].
 func TestLiveStrengthParse(t *testing.T) {
 	p := liveStrengthParser(t)
 	sample := "五公斤兩個啞鈴 上舉過肩兩組10下 舉上去過肩再拉進下來上去三組 10下\n\n划船左右手跟兩組 10下\n\n棒式 30秒撐住"

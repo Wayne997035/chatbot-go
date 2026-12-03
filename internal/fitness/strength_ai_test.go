@@ -40,7 +40,7 @@ func oneExercise(sets int) []any {
 
 // [F1203-03] 範圍、種類、清洗；失敗（Kind 空）與「AI 答了非重訓」（Kind 非空）必須分得開.
 func TestStrengthParserValidation(t *testing.T) {
-	longComment := strings.Repeat("好", 160)
+	longComment := strings.Repeat("好", 230)
 	exact150 := strings.Repeat("好", 150)
 	name21 := strings.Repeat("字", 21)
 	cases := []struct {
@@ -79,11 +79,12 @@ func TestStrengthParserValidation(t *testing.T) {
 			},
 		},
 		{
-			name: "評價 160 字丟掉", wantOK: true, wantKind: StrengthKindStrength, wantProvider: "fake",
+			name: "評價 230 字無句尾標點截成前 199 字接刪節號", wantOK: true, wantKind: StrengthKindStrength, wantProvider: "fake",
 			answer: strengthAnswerJSON(t, map[string]any{"kind": "strength", "exercises": oneExercise(3), "comment": longComment}),
 			check: func(t *testing.T, r StrengthResult) {
-				if r.Comment != "" {
-					t.Errorf("Comment = %q, want empty", r.Comment)
+				// [F1203-15] 新語意：只有含網址才整句丟；>200 字前 200 字內無 。！？ → 前 199 字接「…」（共 200 字）.
+				if want := strings.Repeat("好", 199) + "…"; r.Comment != want {
+					t.Errorf("Comment rune len = %d, want 200 (199 + …)", len([]rune(r.Comment)))
 				}
 			},
 		},
@@ -220,5 +221,68 @@ func TestStrengthParserPromptIsDataOnly(t *testing.T) {
 	}
 	if f.last.Accept == nil {
 		t.Error("req.Accept is nil")
+	}
+}
+
+// commentWithEnds 組一段 total 字的評價：每個 ends[i]（1 起算的字位）放 mark，其餘填「好」.
+func commentWithEnds(total int, mark string, ends ...int) string {
+	r := make([]rune, total)
+	for i := range r {
+		r[i] = '好'
+	}
+	m := []rune(mark)[0]
+	for _, e := range ends {
+		r[e-1] = m
+	}
+	return string(r)
+}
+
+// [F1203-15] 評價清洗三層：≤200 原樣、>200 在前 200 字內最後一個句尾標點截斷、找不到接「…」、含網址才回空.
+func TestCleanStrengthCommentTruncatesAtSentenceEnd(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"15b 150 字含句號原樣", commentWithEnds(150, "。", 30, 60, 90, 120, 150), commentWithEnds(150, "。", 30, 60, 90, 120, 150)},
+		{"15c 230 字句號在 60/120/180/230 截在 180", commentWithEnds(230, "。", 60, 120, 180, 230), commentWithEnds(180, "。", 60, 120, 180)},
+		{"15d 恰 200 字原樣", commentWithEnds(200, "。", 100), commentWithEnds(200, "。", 100)},
+		{"15e 201 字唯一句號在 150 → 前 150 字", commentWithEnds(201, "。", 150), commentWithEnds(150, "。", 150)},
+		{"15f 210 字只有半形點 → 前 199 字接刪節號", commentWithEnds(210, ".", 50, 100), strings.Repeat("好", 49) + "." + strings.Repeat("好", 49) + "." + strings.Repeat("好", 99) + "…"},
+		{"15g 含網址整句丟", "好棒。詳見 https://x.io", ""},
+		{"15i 全長 230、前 200 字內只有！在 120", commentWithEnds(230, "！", 120), commentWithEnds(120, "！", 120)},
+		{"15i 全長 230、前 200 字內只有？在 90", commentWithEnds(230, "？", 90), commentWithEnds(90, "？", 90)},
+		{"句號恰在第 200 字保留該標點", commentWithEnds(230, "。", 200), commentWithEnds(200, "。", 200)},
+		{"句號在第 201 字不算（只認前 200 字）", commentWithEnds(230, "。", 201), strings.Repeat("好", 199) + "…"},
+		{"超長含網址仍整句丟", commentWithEnds(230, "。", 100) + " http://evil.example", ""},
+		{"空白合併後才算字數", strings.Repeat("好 ", 100), strings.TrimSpace(strings.Repeat("好 ", 100))},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := cleanStrengthComment(tc.in)
+			if got != tc.want {
+				t.Errorf("cleanStrengthComment() = %q (%d 字), want %q (%d 字)", got, len([]rune(got)), tc.want, len([]rune(tc.want)))
+			}
+		})
+	}
+}
+
+// [F1203-15] 15a 系統指示：2 到 3 句、總長 100 字以內，不得留舊的「約 100 字」.
+func TestStrengthSystemPromptCommentLength(t *testing.T) {
+	cases := []struct {
+		name    string
+		needle  string
+		present bool
+	}{
+		{"2 到 3 句", "2 到 3 句", true},
+		{"總長 100 字以內", "總長 100 字以內", true},
+		{"不得留約 100 字", "約 100 字", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := strings.Contains(strengthSystemPrompt, tc.needle); got != tc.present {
+				t.Errorf("Contains(prompt, %q) = %v, want %v", tc.needle, got, tc.present)
+			}
+		})
 	}
 }

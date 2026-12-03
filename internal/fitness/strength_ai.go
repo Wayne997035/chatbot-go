@@ -16,8 +16,11 @@ import (
 // maxExerciseSets [F1203-03] 單一動作組數上限；超過 = 整份 AI 結果作廢（不 clamp）.
 const maxExerciseSets = 30
 
-// maxCommentRunes AI 評價字數上限（約 100 字 + 緩衝）；超過整句丟掉.
-const maxCommentRunes = 150
+// maxCommentRunes [F1203-15] AI 評價字數上限（prompt 要 100 字以內，上限放兩倍緩衝）；超過改在句尾截斷，不整句丟.
+const maxCommentRunes = 200
+
+// commentSentenceEnds [F1203-15] 評價超長時可截斷的句尾標點（AI 常以「！」收尾，不只認句號）.
+const commentSentenceEnds = "。！？"
 
 // maxExerciseNameRunes 動作名稱字數上限；超過截斷.
 const maxExerciseNameRunes = 20
@@ -43,7 +46,7 @@ const strengthSystemPrompt = `你是重訓紀錄整理助手。使用者訊息�
 - reps 是每組次數；seconds 是文中寫的秒數（棒式 30 秒填 30）；weight_kg 是重量公斤數。
 - total_minutes 是使用者明寫的整次訓練總時間（分鐘）：「共30分鐘」填 30、「重訓1小時」填 60；休息、組間時間（例如「每組休息1分鐘」「休息2分鐘」）一律不算總時間；沒寫總時間填 0。
 - kind 不是 strength 時 exercises 填空陣列、comment 填空字串。
-- comment 是 2 到 3 句繁體中文評價，約 100 字，依序說明練到的部位、整體訓練量、下次建議；不得給醫療診斷，不得含網址。`
+- comment 是 2 到 3 句繁體中文評價，總長 100 字以內，依序說明練到的部位、整體訓練量、下次建議；不得給醫療診斷，不得含網址。`
 
 // Completer [F1203-14] 重訓解析用的 AI 呼叫介面（ai.Router 滿足它）.
 type Completer interface {
@@ -210,11 +213,21 @@ func cleanExerciseName(s string) string {
 	return s
 }
 
-// cleanStrengthComment 合併空白；超過 150 字或含網址 → 整句丟掉（不截斷；紀錄照記）.
+// cleanStrengthComment [F1203-15] 合併空白後：含網址 → ""（唯一會整句丟的情況）；≤200 字原樣；
+// >200 字取前 200 字內最後一個句尾標點（含該標點）截斷；前 200 字內找不到 → 前 199 字接「…」（共 200 字）。紀錄照記.
 func cleanStrengthComment(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
-	if utf8.RuneCountInString(s) > maxCommentRunes || nutrition.ContainsURL(s) {
+	if nutrition.ContainsURL(s) {
 		return ""
 	}
-	return s
+	r := []rune(s)
+	if len(r) <= maxCommentRunes {
+		return s
+	}
+	head := string(r[:maxCommentRunes])
+	if i := strings.LastIndexAny(head, commentSentenceEnds); i >= 0 {
+		_, size := utf8.DecodeRuneInString(head[i:])
+		return head[:i+size]
+	}
+	return string(r[:maxCommentRunes-1]) + "…"
 }
