@@ -167,6 +167,11 @@ func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool 
 	if res.Kind != "" {
 		return h.guideOrPass(ctx, m, sport, exitPassed, aiState)
 	}
+	// [F1203-54] 只有次數沒有組數（「槓鈴 20公斤 空槓 10下」）：AI 成功的在上面已照 AI 記；AI 失敗、關閉或額度用完時回問組數，不猜一組.
+	if fitness.RepsOnlyNeedsSets(m.text) {
+		h.askStrengthSets(ctx, m)
+		return true
+	}
 	if fallbackOK(m.text) {
 		if c, good := fitness.CountSetsRule(m.text); good {
 			logWorkoutNotRecorded(exitOrOK(h.replyFallback(ctx, m, c, offset), exitSetsFallback), aiState, m.text)

@@ -143,6 +143,26 @@ func wpStrengthAnswerCases(t *testing.T) {
 		}
 		wpStrengthWantNoPending(t, f)
 	})
+	t.Run("M4 reps-only answer with the AI failing asks again", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		f.send(t, ask)
+		reply := f.send(t, "5下")
+		if reply != strengthSetsAskMessage || len(f.workouts.Items) != 0 {
+			t.Errorf("reply=%q workouts=%d, want the ask again and no write (never guess one set)", reply, len(f.workouts.Items))
+		}
+		if st := wpStrengthState(t, f); st == nil || st.Type != conversation.TypeStrengthSets {
+			t.Errorf("state = %+v, want strength_sets again", st)
+		}
+	})
+	t.Run("M4-ai-ok reps-only answer is recorded per the AI", func(t *testing.T) {
+		f := newStrengthFixture(t, wpStrengthSquatAnswer)
+		f.send(t, ask)
+		f.send(t, "5下")
+		if w := f.oneWorkout(t); w.Source != "ai" {
+			t.Errorf("workout = %+v, want Source=ai", w)
+		}
+		wpStrengthWantNoPending(t, f)
+	})
 	t.Run("M5 cancel word", func(t *testing.T) {
 		f := newStrengthFixture(t)
 		f.send(t, ask)
@@ -240,6 +260,20 @@ func wpStrengthAnswerCases(t *testing.T) {
 		}
 		wpStrengthWantNoPending(t, f)
 	})
+	t.Run("M15 reps-only asks, then sets answer records via the rule", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		const text = "槓鈴 20公斤 空槓 10下"
+		if reply := f.send(t, text); reply != strengthSetsAskMessage || len(f.workouts.Items) != 0 {
+			t.Fatalf("turn 1: reply=%q workouts=%d, want the ask and no write", reply, len(f.workouts.Items))
+		}
+		if reply := f.send(t, "3組"); reply == strengthSetsAskMessage {
+			t.Errorf("asked a second time: %q", reply)
+		}
+		if w := f.oneWorkout(t); w.DurationMin != 3 || w.Source != "text" {
+			t.Errorf("workout = %+v, want 3 min Source=text", w)
+		}
+		wpStrengthWantNoPending(t, f)
+	})
 }
 
 // [F1203-53] 狀態相容：舊狀態 JSON（沒有 strength 欄位）讀得進來；沒有待記重訓時序列化不帶 strength.
@@ -274,6 +308,71 @@ func TestStrengthStateBackCompat(t *testing.T) {
 		var st conversation.State
 		if err := json.Unmarshal(raw, &st); err != nil || st.Strength == nil || st.Strength.Text != "深蹲60公斤" {
 			t.Errorf("round trip = %+v, %v", st, err)
+		}
+	})
+}
+
+// wpStrengthBarbellAnswer 重訓 AI 對「槓鈴 20公斤 空槓 10下」的合法回答.
+const wpStrengthBarbellAnswer = `{"kind":"strength","exercises":[{"name":"空槓","sets":1,"reps":10,"weight_kg":20}],"total_minutes":0,"comment":"空槓熱身。"}`
+
+// [F1203-54] 只有次數沒有組數：AI 成功照 AI；AI 失敗回問、不猜一組.「1下」加動作詞加重量照記（規格 Input table 33、34、M16）.
+func TestOneRepAndRepsOnly(t *testing.T) {
+	t.Run("row33 AI fails asks for sets and writes nothing", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		const text = "槓鈴 20公斤 空槓 10下"
+		reply := f.send(t, text)
+		if reply != strengthSetsAskMessage {
+			t.Errorf("reply = %q, want strengthSetsAskMessage", reply)
+		}
+		st := wpStrengthState(t, f)
+		if st == nil || st.Type != conversation.TypeStrengthSets || st.Strength == nil || st.Strength.Text != text {
+			t.Errorf("state = %+v, want strength_sets holding the sentence", st)
+		}
+		if len(f.workouts.Items) != 0 || len(f.profiles.Items) != 0 {
+			t.Errorf("workouts=%+v profiles=%+v, want none (no one-set guess)", f.workouts.Items, f.profiles.Items)
+		}
+		if f.fake.callCount() != 1 {
+			t.Errorf("ai calls = %d, want 1 (tried before asking)", f.fake.callCount())
+		}
+	})
+	t.Run("M16 row33 AI works records per the AI without asking", func(t *testing.T) {
+		f := newStrengthFixture(t, wpStrengthBarbellAnswer)
+		reply := f.send(t, "槓鈴 20公斤 空槓 10下")
+		w := f.oneWorkout(t)
+		if w.Source != "ai" || len(w.Details) != 1 || w.Details[0].WeightKG != 20 {
+			t.Errorf("workout = %+v, want Source=ai with a 20 kg detail", w)
+		}
+		if reply == strengthSetsAskMessage {
+			t.Errorf("asked although the AI answered: %q", reply)
+		}
+		wpStrengthWantNoPending(t, f)
+	})
+	t.Run("row34 AI fails records one set of one rep", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		reply := f.send(t, "硬舉 140kg 1下")
+		w := f.oneWorkout(t)
+		est, ok := fitness.EstimateFromCount(fitness.SetCount{Sets: 1})
+		if !ok || w.Source != "text" || w.DurationMin != est.DurationMin {
+			t.Errorf("workout = %+v, want Source=text with the one-set duration %v", w, est.DurationMin)
+		}
+		mustNotContainAny(t, reply, "身體資料", "已更新")
+		if len(f.profiles.Items) != 0 {
+			t.Errorf("profile written: %+v", f.profiles.Items)
+		}
+		wpStrengthWantNoPending(t, f)
+	})
+	t.Run("row34 AI works records per the AI", func(t *testing.T) {
+		f := newStrengthFixture(t, `{"kind":"strength","exercises":[{"name":"硬舉","sets":1,"reps":1,"weight_kg":140}],"total_minutes":0,"comment":"單下很重。"}`)
+		f.send(t, "硬舉 140kg 1下")
+		if w := f.oneWorkout(t); w.Source != "ai" || len(w.Details) != 1 || w.Details[0].WeightKG != 140 {
+			t.Errorf("workout = %+v, want Source=ai with a 140 kg detail", w)
+		}
+	})
+	t.Run("reps-only without weight keeps the old path", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		reply := f.send(t, "深蹲 10下")
+		if reply == strengthSetsAskMessage || len(f.workouts.Items) != 0 || wpStrengthState(t, f) != nil {
+			t.Errorf("reply=%q workouts=%d state=%+v, want no ask, no write, no state", reply, len(f.workouts.Items), wpStrengthState(t, f))
 		}
 	})
 }
