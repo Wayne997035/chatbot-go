@@ -146,3 +146,26 @@ func TestSplitMixedSport(t *testing.T) {
 		})
 	}
 }
+
+// [F1203-55] 拿掉關鍵字片段（含單位）與贅字，讓記餐判斷看得到句首的餐別詞.
+func TestStripProfileKeywords(t *testing.T) {
+	tests := []struct {
+		name, text, want, wantNoFiller string
+	}{
+		{"prefix keyword", "我體重50公斤 晚餐吃便當", "我 晚餐吃便當", "晚餐吃便當"},
+		{"suffix keyword", "晚餐吃便當 體重 50", "晚餐吃便當", "晚餐吃便當"},
+		{"out-of-range keyword is stripped too", "體重 999 午餐吃了牛肉麵", "午餐吃了牛肉麵", "午餐吃牛肉麵"},
+		{"no keyword stays", "午餐吃了牛肉麵", "午餐吃了牛肉麵", "午餐吃牛肉麵"},
+		{"several keywords", "性別 女 身高 160 跑步 30分鐘", "跑步 30分鐘", "跑步 30分鐘"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := StripProfileKeywords(tt.text); got != tt.want {
+				t.Errorf("StripProfileKeywords(%q) = %q, want %q", tt.text, got, tt.want)
+			}
+			if got := StripProfileKeywordsAndFillers(tt.text); got != tt.wantNoFiller {
+				t.Errorf("StripProfileKeywordsAndFillers(%q) = %q, want %q", tt.text, got, tt.wantNoFiller)
+			}
+		})
+	}
+}

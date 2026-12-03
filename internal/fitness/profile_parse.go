@@ -238,17 +238,29 @@ func SplitMixedSport(text string) (workoutText, profileText string, mixed bool) 
 	if !HasProfileKeyword(text) || LooksLikeStrength(text) {
 		return "", "", false
 	}
-	s := normalize(text)
-	rest := s
-	for _, re := range keywordFrags {
-		rest = re.ReplaceAllString(rest, " ")
-	}
-	workoutText = strings.TrimFunc(strings.Join(strings.Fields(rest), " "), isProfileNoise)
+	workoutText = StripProfileKeywords(text)
 	// 拆出來的運動句要真的能記成運動（有運動名稱與時間/距離/熱量），否則反問的按鈕按下去會落空.
 	if p := Parse(workoutText); p.Activity == nil || !p.HasAmount() {
 		return "", "", false
 	}
-	return workoutText, canonicalProfileText(keywordFields(s)), true
+	return workoutText, canonicalProfileText(keywordFields(normalize(text))), true
+}
+
+// StripProfileKeywords [F1203-55] normalize 後拿掉 體重/身高/年齡/性別 關鍵字片段（含它後面的單位，不論數值是否在範圍內），
+// 空白收成單一空格並去頭尾標點；SplitMixedSport 與記餐判斷共用.
+func StripProfileKeywords(text string) string {
+	rest := normalize(text)
+	for _, re := range keywordFrags {
+		rest = re.ReplaceAllString(rest, " ")
+	}
+	return strings.TrimFunc(strings.Join(strings.Fields(rest), " "), isProfileNoise)
+}
+
+// StripProfileKeywordsAndFillers [F1203-55] 在 StripProfileKeywords 之上再拿掉贅字（我、現在…），
+// 讓「我體重50公斤 晚餐吃便當」剝成句首就是餐別詞的「晚餐吃便當」.
+func StripProfileKeywordsAndFillers(text string) string {
+	rest := profileFiller.Replace(StripProfileKeywords(text))
+	return strings.TrimFunc(strings.Join(strings.Fields(rest), " "), isProfileNoise)
 }
 
 // isProfileNoise 空白或標點.

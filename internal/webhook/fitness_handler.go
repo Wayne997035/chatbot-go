@@ -144,9 +144,15 @@ func profileNote(ctx context.Context) string {
 	return ""
 }
 
-// mealRoutable [F1203-55] 這句是「帶身體資料關鍵字的記餐句」且記餐步驟可用（有記餐儲存與 AI）.
+// mealRoutable [F1203-55] 這句是「帶身體資料關鍵字的記餐句」：不看記餐功能有沒有開 —— 沒開時往下落到問答、身體資料不變，
+// 不能因為記餐關閉就把餐點句裡的體重寫進去. 餐別詞只認句首，所以先拿掉關鍵字片段再判（「我體重50公斤 晚餐吃便當」）.
 func (h *WebhookHandler) mealRoutable(text string) bool {
-	return h.mealRepo != nil && h.nutrition != nil && nutrition.LooksLikeMealLog(text) && fitness.HasProfileKeyword(text)
+	if !fitness.HasProfileKeyword(text) {
+		return false
+	}
+	// 贅字清單含「了」，會把「吃了」剝成「吃」，所以兩種剝法各判一次.
+	return nutrition.LooksLikeMealLog(fitness.StripProfileKeywords(text)) ||
+		nutrition.LooksLikeMealLog(fitness.StripProfileKeywordsAndFillers(text))
 }
 
 // 運動句同時帶身體資料關鍵字時的反問（固定句、固定按鈕名稱，不含使用者輸入）.

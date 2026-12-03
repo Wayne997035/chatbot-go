@@ -169,7 +169,7 @@ func cutAnyPrefix(text string, prefixes []string) (string, bool) {
 func (h *WebhookHandler) handleTextMeal(ctx context.Context, userID, text, replyToken string, explicit bool) bool {
 	// [F1203-59] 句子有身體資料關鍵字（「我體重50公斤 午餐吃了牛肉麵」）：記餐的回覆尾端附「身體資料沒有更新」提醒.
 	ctx = withProfileNote(ctx, text)
-	if h.mealRepo == nil || (!explicit && !nutrition.LooksLikeMealLog(text)) {
+	if h.mealRepo == nil || (!explicit && !nutrition.LooksLikeMealLog(text) && !h.mealRoutable(text)) {
 		return false
 	}
 	// [F34-20] 願望／計畫句（「我想吃牛肉麵」「明天中午要吃便當」）不記：不呼叫 AI、不計額度、不開狀態；位置在 AI 之前.

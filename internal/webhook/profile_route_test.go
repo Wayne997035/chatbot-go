@@ -264,6 +264,45 @@ func TestKeywordWithMealRecordsMealWithNote(t *testing.T) {
 			t.Errorf("meals=%d meal AI calls=%d, want 0/0", len(f.meals.Items), len(f.ai.reqs))
 		}
 	})
+	t.Run("keyword prefix before a meal without an eat verb still records the meal", func(t *testing.T) {
+		f, profiles := wpProfileMealFixture(t, porkBentoText)
+
+		reply := replyTextOf(t, f.say(t, "我體重50公斤 晚餐吃便當"))
+
+		if len(f.meals.Items) != 1 {
+			t.Fatalf("meals = %+v, want exactly 1", f.meals.Items)
+		}
+		mustContainAll(t, reply, "已記錄", profileNotUpdatedNote)
+		if got := profiles.Items[fromUser["userId"]].WeightKG; got != 70 {
+			t.Errorf("weight = %v, want 70 (unchanged)", got)
+		}
+	})
+	t.Run("keyword prefix before an eat-verb sentence records the meal", func(t *testing.T) {
+		f, profiles := wpProfileMealFixture(t, noodleText)
+
+		reply := replyTextOf(t, f.say(t, "我體重50公斤 吃了牛肉麵"))
+
+		if len(f.meals.Items) != 1 {
+			t.Fatalf("meals = %+v, want exactly 1", f.meals.Items)
+		}
+		mustContainAll(t, reply, "已記錄", profileNotUpdatedNote)
+		if got := profiles.Items[fromUser["userId"]].WeightKG; got != 70 {
+			t.Errorf("weight = %v, want 70 (unchanged)", got)
+		}
+	})
+	t.Run("meal feature off falls to the assistant, profile unchanged", func(t *testing.T) {
+		f, profiles := wpProfileMealFixture(t)
+		f.h.WithNutrition(nil, nil, nil)
+
+		f.say(t, "我體重50公斤 午餐吃了牛肉麵")
+
+		if len(f.meals.Items) != 0 {
+			t.Errorf("meals = %+v, want none", f.meals.Items)
+		}
+		if got := profiles.Items[fromUser["userId"]].WeightKG; got != 70 {
+			t.Errorf("weight = %v, want 70 (unchanged)", got)
+		}
+	})
 	t.Run("meal AI says not food falls to the assistant, profile unchanged", func(t *testing.T) {
 		f, profiles := wpProfileMealFixture(t, notFoodText)
 
