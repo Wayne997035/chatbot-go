@@ -2,7 +2,7 @@ package fitness
 
 // [F1203-46] 重訓評測語料（57 句）+ 測試內獨立 oracle + 比對器 compareCase + 離線測試。
 // 這個檔沒有 build tag、不呼叫模型、不碰網路：CI 每次都跑。strength_live_eval_test.go（liveeval）讀同一張 corpus 表.
-// 預期值只來自規格 .specs/2026-12-03-wacc-eval-spec.md 的「計算規則」，不是 production 或模型的輸出.
+// 預期值只來自計算規則（每組 1 分鐘含休息、計時動作只算每組秒數 × 組數 × 左右、使用者寫的總時間優先），不是 production 或模型的輸出.
 
 import (
 	"chatbot-go/internal/nutrition"
