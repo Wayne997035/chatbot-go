@@ -217,7 +217,10 @@ func MealRepositoryContract(t *testing.T, newRepo func(t *testing.T) meal.MealRe
 func WorkoutRepositoryContract(t *testing.T, newRepo func(t *testing.T) workout.WorkoutRepository) {
 	ctx := context.Background()
 	newWorkout := func(userID string, doneAt time.Time, calories float64) *workout.Workout {
-		return &workout.Workout{UserID: userID, Activity: "跑步", DurationMin: 30, Calories: calories, Source: workout.SourceText, DoneAt: doneAt, CreateTime: doneAt}
+		return &workout.Workout{
+			UserID: userID, Activity: "跑步", DurationMin: 30, Calories: calories, Source: workout.SourceText,
+			DoneAt: doneAt, CreateTime: doneAt,
+		}
 	}
 	insert := func(t *testing.T, repo workout.WorkoutRepository, w *workout.Workout) *workout.Workout {
 		t.Helper()
