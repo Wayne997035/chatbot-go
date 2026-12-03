@@ -30,12 +30,25 @@ var dayWordGroups = []dayWordGroup{
 	{future: true, words: []string{"明天", "明日", "後天", "大後天"}},
 }
 
+// dayMaskWords 含日期字但不是日期的常見複合詞（「目前日常」「提前日」含「前日」），比對前先拿掉.
+var dayMaskWords = []string{"目前", "提前"}
+
+// maskDayCompounds 把 dayMaskWords 從文字中移除.
+func maskDayCompounds(text string) string {
+	for _, w := range dayMaskWords {
+		text = strings.ReplaceAll(text, w, "")
+	}
+	return text
+}
+
 // ParseDay [F1203-33] 決定性偵測運動句的日期（不叫 AI、不看 normalize）.
 //   - 含「大前天」→ DayUnsupported（只補記今天、昨天、前天）。
 //   - 沒有日期字 → (0, DayNone)；只有同一個日期（可重複）→ (offset, DayOK)。
 //   - 只有未來字（明天/明日/後天/大後天，可重複或混用）→ (0, DayFuture)。
-//   - 出現兩種以上不同日期（含未來字與過去字同現）→ (0, DayConflict).
+//   - 出現兩種以上不同日期（含未來字與過去字同現）→ (0, DayConflict)。
+//   - 比對前先遮蔽「目前」「提前」這類含日期字的複合詞（SE48-03）.
 func ParseDay(text string) (offset int, status DayStatus) {
+	text = maskDayCompounds(text)
 	if strings.Contains(text, "大前天") {
 		return 0, DayUnsupported
 	}
