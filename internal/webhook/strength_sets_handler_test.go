@@ -258,6 +258,22 @@ func wpStrengthAnswerCases(t *testing.T) {
 			t.Errorf("workouts=%d qa=%d, want 0/1", len(f.workouts.Items), len(f.qa.asked))
 		}
 	})
+	t.Run("M24 [F1203-58] a bare weight answer neither changes the profile nor drops the pending lift", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		wpStrengthWantAsked(t, f, f.send(t, ask), ask)
+		wpProfileSeedWeight(t, f)
+		reply := f.send(t, "60公斤")
+		wpProfileUntouched(t, f, "60公斤")
+		if reply != strengthSetsAskMessage || len(f.workouts.Items) != 0 {
+			t.Errorf("reply=%q workouts=%d, want the ask again and no write", reply, len(f.workouts.Items))
+		}
+		if st := wpStrengthState(t, f); st == nil || st.Type != conversation.TypeStrengthSets || st.Strength == nil || st.Strength.Text != ask {
+			t.Errorf("state = %+v, want strength_sets still holding the original sentence", st)
+		}
+		f.send(t, "3組5下")
+		f.oneWorkout(t)
+		wpStrengthWantNoPending(t, f)
+	})
 	t.Run("M23 [F1203-58] an answer the AI calls not-strength falls through to the assistant", func(t *testing.T) {
 		f := newStrengthFixture(t, `{"kind":"other"}`)
 		const lift = "我今天臥推60公斤"

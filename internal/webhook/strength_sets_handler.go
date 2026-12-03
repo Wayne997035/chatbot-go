@@ -64,6 +64,14 @@ func (h *WebhookHandler) answerStrengthSets(ctx context.Context, m *textMessage)
 	}
 	combined := p.Text + "（補充：" + m.text + "）"
 	if !fitness.HasRecordSignal(combined) {
+		// [F1203-58] 答案只是「60公斤」這種單位型身體資料：不放行成新訊息（會把體重改成 60、待記的重訓也丟了），
+		// 原句重新回問；答案帶 體重/身高/年齡/性別 關鍵字（「體重 70」）才是明確在設定身體資料，照舊當新訊息.
+		if _, bodyUnit := fitness.ParseProfile(m.text); bodyUnit && !fitness.HasProfileKeyword(m.text) {
+			again := *m
+			again.text = p.Text
+			h.askStrengthSets(ctx, &again)
+			return true
+		}
 		return false
 	}
 	merged := *m
