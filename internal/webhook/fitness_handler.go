@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
-	"unicode/utf8"
 )
 
 // 運動與統計關鍵字.
@@ -161,8 +160,8 @@ const (
 	workoutOrProfileSplitMessage = "這句同時有運動和身體資料，請分開傳送"
 	labelRecordWorkout           = "記成運動"
 	labelUpdateProfile           = "更新身體資料"
-	// maxQuickReplyTextRunes LINE message action text 的上限.
-	maxQuickReplyTextRunes = 300
+	// maxQuickReplyTextLen LINE message action text 的上限（UTF-16 code unit，見 models.TextLen）.
+	maxQuickReplyTextLen = 300
 )
 
 // askWorkoutOrProfile [F1203-56] 無狀態反問：什麼都不寫；按鈕把拆好的句子當一般訊息送回來，再走既有的規則解析與範圍檢查.
@@ -186,8 +185,9 @@ func (h *WebhookHandler) askWorkoutOrProfile(ctx context.Context, replyToken, wo
 
 // usableButtonText 按鈕要送出的 text 不是空的、不超過 LINE 的 300 字上限.
 func usableButtonText(text string) bool {
-	n := utf8.RuneCountInString(text)
-	return n > 0 && n <= maxQuickReplyTextRunes
+	// [F1203-56] LINE 以 UTF-16 code unit 計字（emoji 算 2），用 models.TextLen 而不是 rune 數.
+	n := models.TextLen(text)
+	return n > 0 && n <= maxQuickReplyTextLen
 }
 
 // handleWorkoutText 規則解析身體資料或運動描述.

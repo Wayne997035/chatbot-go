@@ -1,11 +1,13 @@
 package webhook
 
 import (
+	"chatbot-go/internal/models"
 	"chatbot-go/internal/storage/database/profile"
 	"chatbot-go/internal/storage/storagetest"
 	"context"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // wpProfileLiftAnswer 重訓 AI 的固定回答（解析正確與否不是這組測試要看的）.
@@ -453,6 +455,27 @@ func TestSportWithKeywordAsksBack(t *testing.T) {
 		}
 		if len(f.workouts.Items) != 0 {
 			t.Errorf("workouts = %+v, want none", f.workouts.Items)
+		}
+	})
+	t.Run("SE-04 [F1203-56] button text within 300 runes but over 300 UTF-16 units is dropped", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		wpProfileSeedWeight(t, f)
+		tail := strings.Repeat("😀", 200) // 200 runes, 400 UTF-16 units
+		if r, u := utf8.RuneCountInString(tail), models.TextLen(tail); r > 300 || u <= 300 {
+			t.Fatalf("setup: %d runes / %d units, want <=300 runes and >300 units", r, u)
+		}
+
+		reply := f.send(t, "跑步 30分鐘 體重 70 "+tail)
+
+		if reply != workoutOrProfileAskMessage {
+			t.Fatalf("reply = %q, want the ask message", reply)
+		}
+		got := wpProfileButtons(t, f.api)
+		if _, has := got[labelRecordWorkout]; has {
+			t.Errorf("the workout button is over LINE's 300 UTF-16 limit and must be omitted: %d units", models.TextLen(got[labelRecordWorkout]))
+		}
+		if got[labelUpdateProfile] != "體重 70" {
+			t.Errorf("buttons = %v", got)
 		}
 	})
 	t.Run("M19 both buttons unusable gives the split message without buttons", func(t *testing.T) {
