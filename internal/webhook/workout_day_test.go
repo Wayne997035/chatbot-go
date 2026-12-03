@@ -281,3 +281,28 @@ func TestFutureDayPlanNotRecorded(t *testing.T) {
 		})
 	}
 }
+
+// [F1203-37] R1-01：沒有紀錄訊號的運動閒聊就算含兩個日期字或大前天，也照正常對話回應（落問答），不回「一次只能記一天」固定句.
+func TestDayConflictChatWithoutSignalGoesToQA(t *testing.T) {
+	const (
+		unsupported = "只能補記今天、昨天、前天的運動"
+		conflict    = "一次只能記一天的運動，請分開傳，例如「昨天 跑步 30 分鐘」"
+	)
+	for _, text := range []string{"昨天跑步，今天腳好痠", "大前天去健身房"} {
+		t.Run(text, func(t *testing.T) {
+			f := newStrengthFixture(t, strengthSampleAnswer)
+
+			reply := f.send(t, text)
+
+			if reply == conflict || reply == unsupported || reply == workoutGuideMessage {
+				t.Errorf("reply = %q, want the chat to fall through to the Q&A, not a fixed sentence", reply)
+			}
+			if len(f.qa.asked) != 1 {
+				t.Errorf("qa calls = %d, want 1", len(f.qa.asked))
+			}
+			if len(f.workouts.Items) != 0 || f.fake.callCount() != 0 {
+				t.Errorf("workouts=%+v strengthAI=%d, want none/0", f.workouts.Items, f.fake.callCount())
+			}
+		})
+	}
+}
