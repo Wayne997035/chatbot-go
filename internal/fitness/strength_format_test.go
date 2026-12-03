@@ -3,6 +3,7 @@ package fitness
 import (
 	"chatbot-go/internal/nutrition"
 	"chatbot-go/internal/storage/database/workout"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -126,6 +127,65 @@ func TestStrengthReplyFitsLineLimitAndSampleVerbatim(t *testing.T) {
 		got := FormatStrengthReply(StrengthReply{Workout: w, TodayBurned: 100, Estimate: &StrengthEstimate{Sets: 20, DurationMin: 20}})
 		if strings.Contains(got, "…還有") || strings.Count(got, "・") != 20 {
 			t.Errorf("expected all 20 lines and no omitted marker, got %d lines: %q", strings.Count(got, "・"), got)
+		}
+	})
+}
+
+func detailsWorkout(ex ...workout.Exercise) *workout.Workout {
+	return &workout.Workout{Activity: "重訓", DurationMin: 9.5, Details: ex}
+}
+
+// detailsInner 取出 DescribeWithDetails 括號內的字串.
+func detailsInner(w *workout.Workout) string {
+	got := DescribeWithDetails(w)
+	return strings.TrimSuffix(strings.TrimPrefix(got, Describe(w)+"（"), "）")
+}
+
+// [F1203-09] 問答用的明細描述.
+func TestDescribeWithDetailsOutput(t *testing.T) {
+	t.Run("sets and reps without weight", func(t *testing.T) {
+		got := DescribeWithDetails(detailsWorkout(workout.Exercise{Name: "上舉過肩", Sets: 2, Reps: 10, WeightKG: 5}))
+		if want := "重訓 9.5 分鐘（上舉過肩 2組×10下）"; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+	t.Run("each side", func(t *testing.T) {
+		got := DescribeWithDetails(detailsWorkout(workout.Exercise{Name: "划船", Sets: 2, Reps: 10, EachSide: true}))
+		if !strings.Contains(got, "划船 左右各2組×10下") {
+			t.Errorf("got %q", got)
+		}
+	})
+	t.Run("seconds only and joined", func(t *testing.T) {
+		got := DescribeWithDetails(detailsWorkout(workout.Exercise{Name: "深蹲", Sets: 3, Reps: 8}, workout.Exercise{Name: "棒式", Seconds: 30}))
+		if want := "重訓 9.5 分鐘（深蹲 3組×8下、棒式 30秒）"; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+	t.Run("no details equals Describe", func(t *testing.T) {
+		for _, w := range []*workout.Workout{detailsWorkout(), {Activity: "跑步", DurationMin: 30, DistanceKM: 5}} {
+			if got, want := DescribeWithDetails(w), Describe(w); got != want {
+				t.Errorf("got %q, want Describe %q", got, want)
+			}
+		}
+	})
+	t.Run("over 120 runes truncated with ellipsis", func(t *testing.T) {
+		ex := make([]workout.Exercise, 30)
+		for i := range ex {
+			ex[i] = workout.Exercise{Name: fmt.Sprintf("動作%02d", i), Sets: 3, Reps: 10}
+		}
+		inner := detailsInner(detailsWorkout(ex...))
+		if n := len([]rune(inner)); n != 120 {
+			t.Errorf("inner rune len = %d, want exactly 120 (truncated)", n)
+		}
+		if !strings.HasSuffix(inner, "…") {
+			t.Errorf("inner %q must end with …", inner)
+		}
+	})
+	t.Run("exactly 120 runes kept as is", func(t *testing.T) {
+		// 名稱 117 字 + 「 3組」3 字 = 120 字，不截斷.
+		inner := detailsInner(detailsWorkout(workout.Exercise{Name: strings.Repeat("字", 117), Sets: 3}))
+		if n := len([]rune(inner)); n != 120 || strings.HasSuffix(inner, "…") {
+			t.Errorf("inner = %q (%d runes), want 120 runes untouched", inner, n)
 		}
 	})
 }

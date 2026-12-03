@@ -113,5 +113,49 @@ func estimateLine(e *StrengthEstimate) string {
 	return line + " ＝ " + num(e.DurationMin) + " 分鐘"
 }
 
-// DescribeWithDetails [F1203-09] Describe 加上動作明細（問答用）；契約批 stub，行為 = Describe.
-func DescribeWithDetails(w *workout.Workout) string { return Describe(w) }
+// maxDetailRunes 問答用明細括號內最多幾個字（含結尾的「…」）.
+const maxDetailRunes = 120
+
+// DescribeWithDetails [F1203-09] Describe 加上動作明細（問答用）：有明細時接「（名稱 N組×R下、…）」，
+// 單邊動作「名稱 左右各N組×R下」，只有秒數「名稱 S秒」，不含重量；括號內超過 120 字截斷並以「…」收尾。
+// 沒有明細時與 Describe 逐字相同.
+func DescribeWithDetails(w *workout.Workout) string {
+	desc := Describe(w)
+	if len(w.Details) == 0 {
+		return desc
+	}
+	items := make([]string, len(w.Details))
+	for i := range w.Details {
+		items[i] = detailItem(&w.Details[i])
+	}
+	inner := strings.Join(items, "、")
+	if r := []rune(inner); len(r) > maxDetailRunes {
+		inner = string(r[:maxDetailRunes-1]) + "…"
+	}
+	return desc + "（" + inner + "）"
+}
+
+// detailItem 例：「上舉過肩 2組×10下」「划船 左右各2組×10下」「棒式 30秒」.
+func detailItem(e *workout.Exercise) string {
+	var sb strings.Builder
+	sb.WriteString(e.Name)
+	switch {
+	case e.Sets > 0:
+		sb.WriteString(" ")
+		if e.EachSide {
+			sb.WriteString("左右各")
+		}
+		sb.WriteString(num(float64(e.Sets)) + "組")
+		if e.Reps > 0 {
+			sb.WriteString("×" + num(float64(e.Reps)) + "下")
+		}
+		if e.Seconds > 0 {
+			sb.WriteString("＋" + num(float64(e.Seconds)) + "秒")
+		}
+	case e.Reps > 0:
+		sb.WriteString(" " + num(float64(e.Reps)) + "下")
+	case e.Seconds > 0:
+		sb.WriteString(" " + num(float64(e.Seconds)) + "秒")
+	}
+	return sb.String()
+}
