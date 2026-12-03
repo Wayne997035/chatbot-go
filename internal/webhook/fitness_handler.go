@@ -139,8 +139,9 @@ func (h *WebhookHandler) handleWorkoutText(ctx context.Context, userID, text, re
 		offset, day := fitness.ParseDay(text)
 		switch day {
 		case fitness.DayFuture:
-			// [F1203-37] 未來日是計畫：不記錄、不問時長；往下走意圖/問答（log 由 strengthStep 印，避免同一則印兩行）.
-			return false
+			// [F1203-37] 未來日是計畫：不記錄、不問時長；這裡一定帶金額/時間（HasAmount），所以回「這次沒有記錄」固定句.
+			h.rejectFuture(ctx, replyToken, text)
+			return true
 		case fitness.DayConflict, fitness.DayUnsupported:
 			h.rejectDay(ctx, replyToken, text, day)
 			return true
@@ -228,6 +229,8 @@ const workoutGuideMessage = "可以這樣記：跑步 30 分鐘、游泳 1 公�
 const (
 	dayConflictMessage    = "一次只能記一天的運動，請分開傳，例如「昨天 跑步 30 分鐘」"
 	dayUnsupportedMessage = "只能補記今天、昨天、前天的運動"
+	// dayFutureMessage [F1203-37] 帶紀錄訊號的未來日句（決策 c153cd5f）：明說沒記錄，免得使用者以為有記.
+	dayFutureMessage = "這次沒有記錄（看起來是之後的計畫）；要記今天的運動請直接傳，例如「跑步 30 分鐘」"
 )
 
 // rejectDay [F1203-37] 一句兩個日期（DayConflict）或大前天（DayUnsupported）：回固定句、不寫入、不叫 AI；像重訓時留一行 log.
@@ -238,6 +241,12 @@ func (h *WebhookHandler) rejectDay(ctx context.Context, replyToken, text string,
 	}
 	_ = h.line.ReplyText(ctx, replyToken, msg)
 	logWorkoutNotRecorded(exit, aiSkipped, text)
+}
+
+// rejectFuture [F1203-37] 帶紀錄訊號的未來日句：回固定句、不寫入、不叫 AI；像重訓時留一行 log.
+func (h *WebhookHandler) rejectFuture(ctx context.Context, replyToken, text string) {
+	_ = h.line.ReplyText(ctx, replyToken, dayFutureMessage)
+	logWorkoutNotRecorded(exitDayFuture, aiSkipped, text)
 }
 
 // implausibleWorkoutMessage 數值不合理時的回覆.

@@ -243,17 +243,22 @@ func TestMultiDayAndUnsupportedDayReject(t *testing.T) {
 	}
 }
 
-// [F1203-37] 未來日（明天/後天）的句子是計畫：不寫入、不叫重訓 AI、不回教學句，落問答；
-// 「明天跑步 30 分鐘」不像重訓 → 0 行 log；「明天去划船 兩組」像重訓 → 恰 1 行 exit=day_future.
+// [F1203-37] R1-03（決策 c153cd5f）：未來日（明天/後天）且帶紀錄訊號的句子是計畫：不寫入、不叫重訓 AI、不落問答，
+// 回一句明說「這次沒有記錄」的固定句；沒有紀錄訊號的（「明天去健身」）維持落問答、不回固定句.
+// log：不像重訓 → 0 行；像重訓 → 恰 1 行 exit=day_future.
 func TestFutureDayPlanNotRecorded(t *testing.T) {
+	const notRecorded = "這次沒有記錄（看起來是之後的計畫）；要記今天的運動請直接傳，例如「跑步 30 分鐘」"
 	tests := []struct {
 		name, text string
+		wantFixed  bool
 		wantLines  int
 	}{
-		{"rule sentence with amount", "明天跑步 30 分鐘", 0},
-		{"strength sentence with sets", "明天去划船 兩組", 1},
-		{"day after tomorrow", "後天深蹲 3組10下", 1},
-		{"former hand-off sample with an amount", "明天划船 兩組10下 休息2分鐘", 1},
+		{"rule sentence with amount", "明天跑步 30 分鐘", true, 0},
+		{"strength sentence with sets", "明天去划船 兩組", true, 1},
+		{"day after tomorrow", "後天深蹲 3組10下", true, 1},
+		{"former hand-off sample with an amount", "明天划船 兩組10下 休息2分鐘", true, 1},
+		{"record then a future word", "跑步 30 分鐘，明天繼續", true, 0},
+		{"future chat without a record signal", "明天去健身", false, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -265,8 +270,20 @@ func TestFutureDayPlanNotRecorded(t *testing.T) {
 			if reply == workoutGuideMessage {
 				t.Errorf("a future-day plan must not get the teaching sentence: %q", reply)
 			}
-			if len(f.qa.asked) != 1 {
-				t.Errorf("qa calls = %d, want 1 (the plan falls through to the Q&A)", len(f.qa.asked))
+			if tt.wantFixed {
+				if reply != notRecorded {
+					t.Errorf("reply = %q, want the not-recorded sentence %q", reply, notRecorded)
+				}
+				if len(f.qa.asked) != 0 {
+					t.Errorf("qa calls = %d, want 0 (the fixed sentence ends the turn)", len(f.qa.asked))
+				}
+			} else {
+				if reply == notRecorded {
+					t.Errorf("chat without a record signal must not get the not-recorded sentence: %q", reply)
+				}
+				if len(f.qa.asked) != 1 {
+					t.Errorf("qa calls = %d, want 1 (the chat falls through to the Q&A)", len(f.qa.asked))
+				}
 			}
 			if len(f.workouts.Items) != 0 || f.fake.callCount() != 0 {
 				t.Errorf("workouts=%+v strengthAI=%d, want none/0", f.workouts.Items, f.fake.callCount())

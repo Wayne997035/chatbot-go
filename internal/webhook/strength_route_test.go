@@ -110,33 +110,34 @@ func TestStrengthPhraseNotSentToGeocoder(t *testing.T) {
 	}
 }
 
-// [F1203-06] AC-17 計畫句與問句不叫 AI、不記；只有運動名的計畫句仍回教學句.
+// [F1203-06] AC-17 問句不叫 AI、不記，落問答.
+// [F1203-37] 帶紀錄訊號的未來日句（「明天要練深蹲 3組」「明天去划船 兩組」）：原斷言「落問答（qa=1）」依決策 c153cd5f 改成
+// 回「這次沒有記錄」固定句、qa=0、strength AI=0、無寫入（明說沒記，免得使用者以為有記）.
 func TestStrengthSkipsPlanAndQuestion(t *testing.T) {
-	for _, text := range []string{"明天要練深蹲 3組", "深蹲3組要怎麼做？"} {
-		t.Run(text, func(t *testing.T) {
+	t.Run("question goes to QA", func(t *testing.T) {
+		f := newStrengthFixture(t, strengthSampleAnswer)
+
+		f.send(t, "深蹲3組要怎麼做？")
+
+		if n := f.fake.callCount(); n != 0 || len(f.workouts.Items) != 0 {
+			t.Errorf("AI calls = %d workouts = %+v, want 0 and none", n, f.workouts.Items)
+		}
+		if len(f.qa.asked) != 1 {
+			t.Errorf("qa calls = %d, want 1", len(f.qa.asked))
+		}
+	})
+	for _, text := range []string{"明天要練深蹲 3組", "明天去划船 兩組"} {
+		t.Run("future day plan gets the not-recorded sentence: "+text, func(t *testing.T) {
 			f := newStrengthFixture(t, strengthSampleAnswer)
 
-			f.send(t, text)
+			reply := f.send(t, text)
 
-			if n := f.fake.callCount(); n != 0 || len(f.workouts.Items) != 0 {
-				t.Errorf("AI calls = %d workouts = %+v, want 0 and none", n, f.workouts.Items)
-			}
-			if len(f.qa.asked) != 1 {
-				t.Errorf("qa calls = %d, want 1", len(f.qa.asked))
+			if reply != dayFutureMessage || f.fake.callCount() != 0 || len(f.qa.asked) != 0 || len(f.workouts.Items) != 0 {
+				t.Errorf("reply = %q AI calls = %d qa = %d workouts = %+v, want the not-recorded sentence, 0 AI, 0 qa, none recorded",
+					reply, f.fake.callCount(), len(f.qa.asked), f.workouts.Items)
 			}
 		})
 	}
-	// [F1203-37] 原「計畫句有運動名回教學句」改寫：明天屬未來日（決策 fc5d2c03），不記錄、不回教學句、不叫 AI，落問答.
-	t.Run("future day plan goes to QA without the guide", func(t *testing.T) {
-		f := newStrengthFixture(t, strengthSampleAnswer)
-
-		reply := f.send(t, "明天去划船 兩組")
-
-		if reply == workoutGuideMessage || f.fake.callCount() != 0 || len(f.qa.asked) != 1 || len(f.workouts.Items) != 0 {
-			t.Errorf("reply = %q AI calls = %d qa = %d workouts = %+v, want no guide, 0 AI, 1 qa, none recorded",
-				reply, f.fake.callCount(), len(f.qa.asked), f.workouts.Items)
-		}
-	})
 }
 
 // [F1203-12] AC-23 既有運動句的行為與 7a36084 一字相同（黃金值錄自改前 7a36084 的實際輸出）；AI 一律 0 次.
