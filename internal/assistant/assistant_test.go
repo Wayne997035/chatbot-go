@@ -909,6 +909,18 @@ func TestTodayLineWithoutMealsStatesNoNet(t *testing.T) {
 	}
 }
 
+// TestSystemPromptHasAnalysisTopicRule [F1203-43] 規則 10：收到【分析主題】以該主題為主；與規則 3「照值引用、不重算」並存.
+func TestSystemPromptHasAnalysisTopicRule(t *testing.T) {
+	for _, want := range []string{
+		"10. ", "【分析主題】", "不得因為今天沒有飲食紀錄就改分析飲食或反問有沒有吃", "重量沒有記錄",
+		"不要自己加減重算", // 規則 3 沒被放寬.
+	} {
+		if !strings.Contains(systemPrompt, want) {
+			t.Errorf("systemPrompt missing %q", want)
+		}
+	}
+}
+
 // TestTodayFoodsCarryRecordedCalories [F32-42] 正式環境實例：記錄是麵包 120、燴飯 500，模型只拿到品名就自己重估成 200、380；
 // 資料要附記錄的熱量，規則要求照引用不重估.
 func TestTodayFoodsCarryRecordedCalories(t *testing.T) {

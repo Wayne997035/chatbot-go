@@ -101,6 +101,14 @@ func (h *WebhookHandler) answer(ctx context.Context, userID, question, replyToke
 
 // answerQuickReplies 只說了一樣食物（「牛肉麵」）時多一個「記成一餐」，點了就直接記錄.
 func (h *WebhookHandler) answerQuickReplies(question string, reply *assistant.Reply) []models.QuickReplyItem {
+	// [F1203-44] 反問（想分析哪一部分？）只回程式組好的選項，不附「今日統計」與「記成一餐」.
+	if len(reply.Options) > 0 {
+		items := make([]models.QuickReplyItem, 0, len(reply.Options))
+		for _, o := range reply.Options {
+			items = append(items, models.MessageItem(truncateLabel(o.Label, maxQuickReplyLabelLen), o.Text))
+		}
+		return items
+	}
 	items := statsQuickReplies()[:3]
 	question = assistant.CleanQuestion(question)
 	if reply.MentionsFood && h.nutrition != nil && h.mealRepo != nil && question != "" &&

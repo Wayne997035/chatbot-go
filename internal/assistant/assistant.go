@@ -101,7 +101,9 @@ var systemPrompt = `你是「生活小幫手」LINE 機器人裡的健康生活�
 	`。在清單內：請他用一句完整的話說清楚要改哪一筆、改成什麼，例如「` + editableExample + `」。` +
 	`不在清單內：直接說目前做不到，不要編造做法。` +
 	`不要說已送出修改或確認、不要說會跳出或出現確認按鈕、不要說請按確認或按下後就會改好；` +
-	`不要叫客人輸入某句話來觸發系統，清單內那一個例句除外；不要建議客人改用「早餐：…」「午餐：…」格式重新記錄。你不要說已經改好。`
+	`不要叫客人輸入某句話來觸發系統，清單內那一個例句除外；不要建議客人改用「早餐：…」「午餐：…」格式重新記錄。你不要說已經改好。` +
+	// [F1203-43] 規則 10：分析類追問承接剛記的那一筆（analysis.go）.
+	"\n" + analysisRule10
 
 // editableFeatures [F34-01] 問答與固定句共用的「系統真的能改的項目」清單（單一來源）.
 // 只列已合併的 op（recordedit/contract.go）：列了沒合併的功能 = 重演「教客人一句系統接不住的話」的 bug.
@@ -243,6 +245,8 @@ type Reply struct {
 	Text string
 	// MentionsFood 使用者只說了一樣食物或飲料，可以提供「記成一餐」.
 	MentionsFood bool
+	// Options [F1203-44] 非空時只回這些快速選項（反問用，程式組、不經模型）；零值 = 現狀.
+	Options []Option
 }
 
 // splitMealMarker 移除所有標記，並回報是否出現過.
@@ -572,12 +576,26 @@ func (a *Assistant) AnswerWith(ctx context.Context, userID, question string, hin
 	if question == "" {
 		return nil, ErrUnavailable
 	}
+	userCtx, rec := a.userContext(ctx, userID)
+	// [F1203-43][F1203-44] 分析類追問：窗口內只有一類紀錄 → 以它為主題；上文不明 → 程式反問（不叫模型、不扣 AI 額度、
+	// 不寫 history；每日問答計數在 webhook 呼叫本函式之前已計）. log 不帶使用者原文.
+	topic := ""
+	if isBareAnalysis(question) {
+		t := resolveAnalysisTopic(&rec)
+		if t.Kind == topicAsk {
+			slog.Info("assistant analysis asked back")
+			return &Reply{Text: analysisAskBackText, Options: askBackOptions(&rec)}, nil
+		}
+		topic = t.topicBlock(&rec)
+	} else {
+		topic = scopeTopicBlock(question)
+	}
 	turns := a.history.Recent(ctx, userID)
 	note := ""
 	if hints.EditTried {
 		note = editTriedNote
 	}
-	prompt := "【使用者資料】\n" + a.userContext(ctx, userID) + formatHistory(turns) + note + "\n【問題】\n" + question
+	prompt := "【使用者資料】\n" + userCtx + formatHistory(turns) + note + topic + "\n【問題】\n" + question
 
 	ctx, cancel := context.WithTimeout(ctx, answerTimeout)
 	defer cancel()
@@ -658,14 +676,15 @@ func (a *Assistant) ConsumeEditOffer(ctx context.Context, userID, text string) {
 }
 
 // userContext 整理使用者自己的數據；任何一項讀取失敗都只是少一行，不影響回答.
-func (a *Assistant) userContext(ctx context.Context, userID string) string {
+// [F1203-43] 同時回傳 statsLines 已讀的紀錄（分析追問判主題用，不新增查詢）.
+func (a *Assistant) userContext(ctx context.Context, userID string) (string, analysisRecords) {
 	now := a.now()
 	local := now.In(nutrition.Taipei)
 	weekdays := []string{"日", "一", "二", "三", "四", "五", "六"}
 	lines := []string{fmt.Sprintf("現在：%s（週%s）%s 台灣時間", local.Format("2006-01-02"), weekdays[local.Weekday()], local.Format("15:04"))}
 
 	profileDesc, base, profileErr := a.profileLine(ctx, userID)
-	stats, statsErr := a.statsLines(ctx, userID, now, base)
+	stats, rec, statsErr := a.statsLines(ctx, userID, now, base)
 	lines = append(lines, recordLines(profileDesc, stats, profileErr, statsErr)...)
 	if a.weather != nil {
 		if w := a.weather.ForUser(ctx, userID); w != "" {
@@ -675,7 +694,7 @@ func (a *Assistant) userContext(ctx context.Context, userID string) string {
 	if line := a.alertLine(ctx, userID); line != "" {
 		lines = append(lines, line)
 	}
-	return strings.Join(lines, "\n") + "\n"
+	return strings.Join(lines, "\n") + "\n", rec
 }
 
 // maxAlertRegions [F24-85] 通知設定最多列出的地區數；一個人最多可訂 22 縣市加 368 鄉鎮，全列會讓每則問答多約 2 千字.
@@ -761,9 +780,10 @@ func (a *Assistant) profileLine(ctx context.Context, userID string) (desc string
 }
 
 // statsLines 今天與近 7 天的飲食運動摘要；沒有任何紀錄時回傳空字串.
-func (a *Assistant) statsLines(ctx context.Context, userID string, now time.Time, base float64) (string, error) {
+// [F1203-43] 第二個回傳值是讀到的紀錄（讀取失敗或沒有資料來源時是零值）.
+func (a *Assistant) statsLines(ctx context.Context, userID string, now time.Time, base float64) (string, analysisRecords, error) {
 	if a.meals == nil || a.workouts == nil {
-		return "", nil
+		return "", analysisRecords{now: now}, nil
 	}
 	todayStart, tomorrow := nutrition.DayRange(now)
 	days := make([]time.Time, statsDays)
@@ -773,19 +793,20 @@ func (a *Assistant) statsLines(ctx context.Context, userID string, now time.Time
 	meals, err := a.meals.FindByUserBetween(ctx, userID, days[0], tomorrow)
 	if err != nil {
 		slog.Warn("assistant read meals", "error", redact.Error(err))
-		return "", err
+		return "", analysisRecords{now: now}, err
 	}
 	workouts, err := a.workouts.FindByUserBetween(ctx, userID, days[0], tomorrow)
 	if err != nil {
 		slog.Warn("assistant read workouts", "error", redact.Error(err))
-		return "", err
+		return "", analysisRecords{now: now}, err
 	}
+	rec := analysisRecords{now: now, todayStart: todayStart, meals: meals, workouts: workouts}
 	if len(meals) == 0 && len(workouts) == 0 {
-		return "", nil
+		return "", rec, nil
 	}
 	stats := fitness.Summarize(days, meals, workouts)
 	today := todayLine(&stats[len(stats)-1], todayFoods(meals, todayStart), todayWorkouts(workouts, todayStart), base)
-	return today + pastFoods(meals, todayStart) + weekLine(stats), nil
+	return today + pastFoods(meals, todayStart) + weekLine(stats), rec, nil
 }
 
 // pastFoodsLimit 前幾天的紀錄最多列幾餐；pastItemNames 每餐最多列幾個品名（控制 prompt 長度）.
