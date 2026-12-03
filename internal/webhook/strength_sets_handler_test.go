@@ -4,6 +4,7 @@ import (
 	"chatbot-go/internal/conversation"
 	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/intent"
+	"chatbot-go/internal/storage/database/workout"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -115,7 +116,7 @@ func wpStrengthAnswerCases(t *testing.T) {
 		wpStrengthWantAsked(t, f, f.send(t, ask), ask)
 		f.send(t, "5組5下")
 		w := f.oneWorkout(t)
-		if w.Activity != "重訓" || w.DurationMin != 5 || w.Source != "text" {
+		if w.Activity != "重訓" || w.DurationMin != 5 || w.Source != workout.SourceText {
 			t.Errorf("workout = %+v, want 重訓 5 min Source=text", w)
 		}
 		wpStrengthWantNoPending(t, f)
@@ -269,7 +270,7 @@ func wpStrengthAnswerCases(t *testing.T) {
 		}
 		w := f.oneWorkout(t)
 		est, ok := fitness.EstimateFromCount(fitness.SetCount{Sets: 1})
-		if !ok || w.Source != "text" || w.DurationMin != est.DurationMin {
+		if !ok || w.Source != workout.SourceText || w.DurationMin != est.DurationMin {
 			t.Errorf("workout = %+v, want Source=text with the one-set duration %v", w, est.DurationMin)
 		}
 		wpStrengthWantNoPending(t, f)
@@ -283,7 +284,7 @@ func wpStrengthAnswerCases(t *testing.T) {
 		if reply := f.send(t, "3組"); reply == strengthSetsAskMessage {
 			t.Errorf("asked a second time: %q", reply)
 		}
-		if w := f.oneWorkout(t); w.DurationMin != 3 || w.Source != "text" {
+		if w := f.oneWorkout(t); w.DurationMin != 3 || w.Source != workout.SourceText {
 			t.Errorf("workout = %+v, want 3 min Source=text", w)
 		}
 		wpStrengthWantNoPending(t, f)
@@ -366,7 +367,7 @@ func TestOneRepAndRepsOnly(t *testing.T) {
 		reply := f.send(t, "硬舉 140kg 1下")
 		w := f.oneWorkout(t)
 		est, ok := fitness.EstimateFromCount(fitness.SetCount{Sets: 1})
-		if !ok || w.Source != "text" || w.DurationMin != est.DurationMin {
+		if !ok || w.Source != workout.SourceText || w.DurationMin != est.DurationMin {
 			t.Errorf("workout = %+v, want Source=text with the one-set duration %v", w, est.DurationMin)
 		}
 		mustNotContainAny(t, reply, "身體資料", "已更新")
