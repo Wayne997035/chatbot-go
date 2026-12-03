@@ -109,6 +109,16 @@ func ParseProfile(text string) (ProfileUpdate, bool) {
 	if isWorkoutSentence(text) {
 		return ProfileUpdate{}, false
 	}
+	u := keywordFields(s)
+	bodyOnly := isBodyOnly(s)
+	if bodyOnly {
+		u.fillFromUnits(s)
+	}
+	return u, u.hasField()
+}
+
+// keywordFields 只取有寫 體重/身高/年齡/性別 關鍵字的片段（數值在範圍內才算）；s 是 normalize 後的文字.
+func keywordFields(s string) ProfileUpdate {
 	u := ProfileUpdate{
 		WeightKG: inRange(firstNumber(s, reWeight), minWeight, maxWeight),
 		HeightCM: inRange(firstNumber(s, reHeight), minHeight, maxHeight),
@@ -117,11 +127,7 @@ func ParseProfile(text string) (ProfileUpdate, bool) {
 	if m := reSexKeyword.FindStringSubmatch(s); m != nil {
 		u.Sex = sexOf(m[1])
 	}
-	bodyOnly := isBodyOnly(s)
-	if bodyOnly {
-		u.fillFromUnits(s)
-	}
-	return u, u.WeightKG > 0 || u.HeightCM > 0 || u.Age > 0 || u.Sex != ""
+	return u
 }
 
 // fillFromUnits 整句只有身體資料時，補上單位型與單獨男/女的欄位（關鍵字已填的欄位不覆蓋）.
@@ -214,4 +220,14 @@ func ValidateProfile(p *profile.Profile) error {
 		return ErrInvalidProfile
 	}
 	return nil
+}
+
+// HasProfileKeyword [F1203-50] 文字有範圍內的 體重/身高/年齡/性別 關鍵字片段（單位型與單獨男/女不算）.
+func HasProfileKeyword(text string) bool {
+	return keywordFields(normalize(text)).hasField()
+}
+
+// hasField 是否至少有一個欄位.
+func (u ProfileUpdate) hasField() bool {
+	return u.WeightKG > 0 || u.HeightCM > 0 || u.Age > 0 || u.Sex != ""
 }

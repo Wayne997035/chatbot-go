@@ -116,3 +116,66 @@ func TestNonBodySentencesNeverUpdateProfile(t *testing.T) {
 		})
 	}
 }
+
+// [F1203-50] 重訓句同時寫了體重關鍵字：只記運動，回覆尾端提醒身體資料沒更新；沒有關鍵字的運動句不加提醒.
+func TestLiftWithKeywordRecordsWorkoutWithNote(t *testing.T) {
+	t.Run("row14 AI path lift then keyword", func(t *testing.T) {
+		f := newStrengthFixture(t, wpProfileLiftAnswer)
+		wpProfileSeedWeight(t, f)
+
+		reply := f.send(t, "今天深蹲 60公斤 5下 體重 70")
+
+		f.oneWorkout(t)
+		mustContainAll(t, reply, profileNotUpdatedNote)
+		wpProfileUntouched(t, f, "row14")
+	})
+	t.Run("row20 AI path keyword then lift", func(t *testing.T) {
+		f := newStrengthFixture(t, wpProfileLiftAnswer)
+		wpProfileSeedWeight(t, f)
+
+		reply := f.send(t, "體重 70 公斤 今天臥推 50公斤 5下")
+
+		f.oneWorkout(t)
+		mustContainAll(t, reply, profileNotUpdatedNote)
+		wpProfileUntouched(t, f, "row20")
+	})
+	t.Run("rule path lift with duration then keyword", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		wpProfileSeedWeight(t, f)
+
+		reply := f.send(t, "今天重訓 深蹲 1小時 體重 70")
+
+		w := f.oneWorkout(t)
+		if w.Activity != "重訓" || w.DurationMin != 60 {
+			t.Errorf("workout = %+v, want 重訓 60 minutes", w)
+		}
+		if got := f.fake.callCount(); got != 0 {
+			t.Errorf("strength AI calls = %d, want 0 on the rule path", got)
+		}
+		mustContainAll(t, reply, profileNotUpdatedNote)
+		wpProfileUntouched(t, f, "rule path")
+	})
+	t.Run("row1 lift without keyword has no note", func(t *testing.T) {
+		f := newStrengthFixture(t, wpProfileLiftAnswer)
+		wpProfileSeedWeight(t, f)
+
+		reply := f.send(t, "臥推 50公斤 5下")
+
+		f.oneWorkout(t)
+		mustNotContainAny(t, reply, profileNotUpdatedNote)
+		wpProfileUntouched(t, f, "row1")
+	})
+	t.Run("unit weight sport records workout only without note or ask", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		wpProfileSeedWeight(t, f)
+
+		reply := f.send(t, "我 65公斤 跑步 30分鐘")
+
+		w := f.oneWorkout(t)
+		if w.Activity != "跑步" {
+			t.Errorf("workout = %+v, want 跑步", w)
+		}
+		mustNotContainAny(t, reply, profileNotUpdatedNote, "這句同時有運動和身體資料")
+		wpProfileUntouched(t, f, "unit weight sport")
+	})
+}

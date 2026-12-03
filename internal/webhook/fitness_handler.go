@@ -121,8 +121,31 @@ func (h *WebhookHandler) handleFitnessKeyword(ctx context.Context, userID, text,
 	return true
 }
 
+// profileNotUpdatedNote [F1203-50] 句子同時有明寫的身體資料關鍵字、但被當成運動或餐點記錄時，附在記錄回覆尾端的固定提醒（不含使用者輸入）.
+const profileNotUpdatedNote = "\n（身體資料沒有更新；要改請另外傳「體重 70」）"
+
+// profileNoteKey [F1203-50] ctx 裡「這句帶身體資料關鍵字」旗標的 key.
+type profileNoteKey struct{}
+
+// withProfileNote [F1203-50] 句子有 體重/身高/年齡/性別 關鍵字時，在 ctx 記一個旗標，記錄回覆就會附上 profileNotUpdatedNote.
+func withProfileNote(ctx context.Context, text string) context.Context {
+	if !fitness.HasProfileKeyword(text) {
+		return ctx
+	}
+	return context.WithValue(ctx, profileNoteKey{}, true)
+}
+
+// profileNote [F1203-50] 回覆尾端要附的提醒；沒有旗標回空字串.
+func profileNote(ctx context.Context) string {
+	if on, _ := ctx.Value(profileNoteKey{}).(bool); on {
+		return profileNotUpdatedNote
+	}
+	return ""
+}
+
 // handleWorkoutText 規則解析身體資料或運動描述.
 func (h *WebhookHandler) handleWorkoutText(ctx context.Context, userID, text, replyToken string) bool {
+	ctx = withProfileNote(ctx, text)
 	if update, ok := fitness.ParseProfile(text); ok {
 		h.updateProfile(ctx, userID, replyToken, &update)
 		return true

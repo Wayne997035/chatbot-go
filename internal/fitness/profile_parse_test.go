@@ -74,3 +74,31 @@ func TestParseProfileWorkoutSentenceNeverProfile(t *testing.T) {
 		})
 	}
 }
+
+// [F1203-50] HasProfileKeyword：有範圍內的 體重/身高/年齡/性別 關鍵字片段才算；單位型與單獨男/女不算.
+func TestHasProfileKeyword(t *testing.T) {
+	tests := []struct {
+		text string
+		want bool
+	}{
+		{"體重 70", true},
+		{"身高 175", true},
+		{"年齡 30", true},
+		{"性別 女", true},
+		{"今天深蹲 60公斤 5下 體重 70", true},
+		{"我體重50公斤 午餐吃了牛肉麵", true},
+		{"體重 999", false},
+		{"65公斤", false},
+		{"男", false},
+		{"30歲", false},
+		{"跑步 30分鐘", false},
+		{"", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.text, func(t *testing.T) {
+			if got := HasProfileKeyword(tt.text); got != tt.want {
+				t.Errorf("HasProfileKeyword(%q) = %v, want %v", tt.text, got, tt.want)
+			}
+		})
+	}
+}

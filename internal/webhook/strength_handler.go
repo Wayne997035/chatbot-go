@@ -120,6 +120,7 @@ func (e *strengthEntry) durationBasis() string {
 // strengthStep [F1203-06] stepWorkout 通過既有前置後的重訓流程：回傳 true 表示已處理.
 // 順序：重訓訊號 → 計畫句 → AI（額度 → 每日計數 → 解析）→ 規則結果 → 非運動 → 依組數數的退路.
 func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool {
+	ctx = withProfileNote(ctx, m.text)
 	strong := fitness.LooksLikeStrength(m.text)
 	sport := fitness.LooksLikeWorkout(m.text)
 	// [F1203-37] 日期先判：未來日是計畫，不記錄、不叫 AI、不回教學句（取代 plan 與 guide 的出口）；
