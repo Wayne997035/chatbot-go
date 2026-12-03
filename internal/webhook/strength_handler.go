@@ -76,6 +76,7 @@ const (
 	exitImplausible    = "implausible"
 	exitWriteFailed    = "write_failed"
 	exitAskDuration    = "ask_duration"
+	exitAskSets        = "ask_sets" // [F1203-53] 回問組數（含 [F1203-54] 只有次數）
 )
 
 // [F1203-40] log 的 ai 欄取值.
@@ -134,6 +135,12 @@ func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool 
 	}
 	if nutrition.LooksLikePlan(m.text) {
 		return h.guideOrPass(ctx, m, sport, exitPlan, aiSkipped)
+	}
+	// [F1203-53] 動作詞加重量但完全沒有可數的東西（「我今天深蹲60公斤」）：回問組數、不寫入；
+	// 日期與計畫句已在前面判過，所以未來日與計畫不會被問.
+	if fitness.NeedsSetsAnswer(m.text) {
+		h.askStrengthSets(ctx, m)
+		return true
 	}
 	// [F1203-39] 有動作詞卻沒有任何數字：AI 不可能產生合法明細（估算會被擋），不燒額度與等待，直接放行.
 	if !fitness.HasRecordSignal(m.text) {
