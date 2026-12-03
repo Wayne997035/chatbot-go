@@ -261,13 +261,20 @@ const panicReplyTimeout = 3 * time.Second
 // replyAfterPanic [F1203-22] panic 後 best-effort 回固定句：沒有 ReplyToken（例如 unfollow）不回；
 // 回覆本身再 panic 也不外洩（先例 erasure.go 的 WithoutCancel 加逾時）.
 func (h *WebhookHandler) replyAfterPanic(ctx context.Context, replyToken string) {
-	defer func() { _ = recover() }()
+	defer func() {
+		if r := recover(); r != nil {
+			// [F1203-22] 內層 recover 不外洩，但要留痕（不帶使用者輸入、不帶 stack）.
+			slog.ErrorContext(ctx, "panic while replying after event panic", "panic", fmt.Sprint(r), reqid.Attr(ctx))
+		}
+	}()
 	if replyToken == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), panicReplyTimeout)
 	defer cancel()
-	_ = h.line.ReplyText(ctx, replyToken, panicReplyMessage)
+	if err := h.line.ReplyText(ctx, replyToken, panicReplyMessage); err != nil {
+		slog.WarnContext(ctx, "reply after event panic failed", "error", redact.Error(err), reqid.Attr(ctx)) // [F1203-22]
+	}
 }
 
 // handleEventSafely 處理一則事件；任何 panic 只影響這一則，不會讓整個服務結束.
