@@ -6,6 +6,7 @@ import (
 	"chatbot-go/internal/nutrition"
 	"chatbot-go/internal/storage/database/profile"
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -137,6 +138,40 @@ func TestWorkoutNotRecordedLogSilentOnAISuccess(t *testing.T) {
 	}
 }
 
+// logWithoutTime [F1203-40] SE48-02：把每行 JSON log 的 time 欄位拿掉，只留 msg 與其他屬性（鍵與值）的文字；
+// 時間戳的數字會偶然撞到使用者文字的片段，造成假紅.
+func logWithoutTime(t *testing.T, raw string) string {
+	t.Helper()
+	var sb strings.Builder
+	for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("bad log line %q: %v", line, err)
+		}
+		delete(rec, "time")
+		b, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sb.Write(b)
+		sb.WriteString("\n")
+	}
+	return sb.String()
+}
+
+// isDigitsOnly 片段全是阿拉伯數字（時間戳、text_len 之類的數字欄位會撞到，不算洩漏）.
+func isDigitsOnly(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
+}
+
 // [F1203-40] 規格 A28/A29：log 不含使用者原句的任一 3 字片段與 userID（以 user 原句與每個出口的輸入檢查）.
 func TestWorkoutNotRecordedLogHasNoUserText(t *testing.T) {
 	const userOriginal = "昨天運動\n\n五公斤兩個啞鈴 上舉過肩兩組10下 舉上去過肩再拉進下來上去三組 10下\n\n划船左右手跟兩組 10下\n\n棒式30秒撐住"
@@ -147,10 +182,10 @@ func TestWorkoutNotRecordedLogHasNoUserText(t *testing.T) {
 			if len(lines) == 0 {
 				t.Fatalf("expected a not-recorded log line to inspect: %s", raw)
 			}
-			joined := raw // 整份捕捉到的 log，不只是 not-recorded 那行
+			joined := logWithoutTime(t, raw) // 整份捕捉到的 log（不只是 not-recorded 那行），去掉 time 欄位避免撞到時間戳
 			runes := []rune(c.text)
 			for i := 0; i+3 <= len(runes); i++ {
-				if frag := string(runes[i : i+3]); !strings.ContainsAny(frag, " \n") && strings.Contains(joined, frag) {
+				if frag := string(runes[i : i+3]); !strings.ContainsAny(frag, " \n") && !isDigitsOnly(frag) && strings.Contains(joined, frag) {
 					t.Errorf("log leaks the 3-rune fragment %q of the user text: %s", frag, joined)
 				}
 			}
