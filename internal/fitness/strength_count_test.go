@@ -141,3 +141,31 @@ func TestCountSetsRuleTimedGroup(t *testing.T) {
 		t.Errorf("棒式 3組 每組30秒 estimate = %+v, %v, %v; want 1.5 分", est, ok, eok)
 	}
 }
+
+// [F1203-52] 沒有「N組」時只有「動作詞加重量加 1下」記一組；只有次數（N 至少 2）仍不猜組數.
+func TestCountSetsRuleOneRepOnly(t *testing.T) {
+	cases := []struct {
+		name   string
+		text   string
+		want   SetCount
+		wantOK bool
+	}{
+		{"硬舉 140kg 1下 記一組", "硬舉 140kg 1下", SetCount{Sets: 1}, true},
+		{"深蹲 60公斤 1下 記一組", "深蹲 60公斤 1下", SetCount{Sets: 1}, true},
+		{"槓鈴 20公斤 空槓 10下 不猜", "槓鈴 20公斤 空槓 10下", SetCount{}, false},
+		{"深蹲 60公斤 5下 不猜", "深蹲 60公斤 5下", SetCount{}, false},
+		{"沒有重量的 1下 不記", "深蹲 1下", SetCount{}, false},
+		{"只有器材的 1下 不記", "啞鈴 20公斤 1下", SetCount{}, false},
+		{"做一下深蹲 60公斤 不記", "做一下深蹲 60公斤", SetCount{}, false},
+		{"有組數時以組數為準", "硬舉 140kg 3組 1下", SetCount{Sets: 3}, true},
+		{"棒式 30秒撐住 仍 ok=false", "棒式 30秒撐住", SetCount{}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := CountSetsRule(tc.text)
+			if ok != tc.wantOK || got != tc.want {
+				t.Errorf("CountSetsRule(%q) = %+v, %v; want %+v, %v", tc.text, got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+}

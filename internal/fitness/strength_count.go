@@ -75,10 +75,18 @@ func CountSetsRule(text string) (SetCount, bool) {
 		}
 	}
 	if c.Sets == 0 && timedGroups == 0 {
+		// [F1203-52] 沒有組數也沒有計時組：只有「動作詞加重量加 1下」記一組；只有次數（N 至少 2）不猜.
+		if hasOneRepWithWeight(text) {
+			c.Sets = oneRepSets
+			return c, true
+		}
 		return SetCount{}, false
 	}
 	return c, true
 }
+
+// oneRepSets [F1203-52] 「硬舉 140kg 1下」這種只寫一下的句子算幾組.
+const oneRepSets = 1
 
 // secondsAt 取「N秒」比對結果的秒數（解析失敗當 0）.
 func secondsAt(s string, loc []int) float64 {
