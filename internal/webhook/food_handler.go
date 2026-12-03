@@ -257,17 +257,21 @@ func (h *WebhookHandler) dailyNow() time.Time {
 func (h *WebhookHandler) withinDailyLimit(ctx context.Context, kind, userID string, limit int64) bool {
 	key := kind + ":" + userID + ":" + h.dailyNow().In(nutrition.Taipei).Format("20060102")
 	if h.limiter == nil {
-		return h.daily.Incr(key, 26*time.Hour) <= limit
+		return h.daily.Incr(key, dailyLimitTTL) <= limit
 	}
-	count, err := h.limiter.Incr(ctx, key).Result()
-	if err != nil {
+	// [F1203-19] INCR 與 EXPIRE 放同一個 MULTI/EXEC，且每次都送 EXPIRE：行程在兩者之間被殺或 Expire 失敗
+	// 都不會留下永不過期的 key，也順便補上舊版漏出的無 TTL key（key 含日期，滑動 TTL 無副作用）.
+	pipe := h.limiter.TxPipeline()
+	incr := pipe.Incr(ctx, key)
+	pipe.Expire(ctx, key, dailyLimitTTL)
+	if _, err := pipe.Exec(ctx); err != nil {
 		if !errors.Is(err, context.Canceled) {
 			slog.Warn("daily limiter unavailable", "kind", kind, "error", err)
 		}
-		return h.daily.Incr(key, 26*time.Hour) <= limit
+		return h.daily.Incr(key, dailyLimitTTL) <= limit
 	}
-	if count == 1 {
-		h.limiter.Expire(ctx, key, 26*time.Hour)
-	}
-	return count <= limit
+	return incr.Val() <= limit
 }
+
+// dailyLimitTTL [F1203-19] 每日計數 key 的存活時間（跨過台北換日還有餘裕）；Redis 與本地計數共用.
+const dailyLimitTTL = 26 * time.Hour
