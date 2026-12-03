@@ -44,10 +44,13 @@ func ruleRecordable(p *fitness.Parsed) bool {
 	return p.Activity != nil && p.HasAmount()
 }
 
+// rowingActivityName 活動表（fitness.activities）裡划船的正名；與重訓同屬走重訓路徑的活動.
+const rowingActivityName = "划船"
+
 // activityIsStrength 文字對到的活動是重訓或划船.
 func activityIsStrength(text string) bool {
 	a := fitness.FindActivity(text)
-	return a != nil && (a.Name == "重訓" || a.Name == "划船")
+	return a != nil && (a.Name == "重訓" || a.Name == rowingActivityName)
 }
 
 // fallbackOK [F1203-06] 依組數數的退路只在句子有重訓訊號時啟用：只有句型的「我買了兩組沙發」不記成重訓.
