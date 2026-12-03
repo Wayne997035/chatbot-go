@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+	"unicode/utf8"
 )
 
 // 運動與統計關鍵字.
@@ -148,9 +149,48 @@ func (h *WebhookHandler) mealRoutable(text string) bool {
 	return h.mealRepo != nil && h.nutrition != nil && nutrition.LooksLikeMealLog(text) && fitness.HasProfileKeyword(text)
 }
 
+// 運動句同時帶身體資料關鍵字時的反問（固定句、固定按鈕名稱，不含使用者輸入）.
+const (
+	workoutOrProfileAskMessage   = "這句同時有運動和身體資料，要記哪一個？"
+	workoutOrProfileSplitMessage = "這句同時有運動和身體資料，請分開傳送"
+	labelRecordWorkout           = "記成運動"
+	labelUpdateProfile           = "更新身體資料"
+	// maxQuickReplyTextRunes LINE message action text 的上限.
+	maxQuickReplyTextRunes = 300
+)
+
+// askWorkoutOrProfile [F1203-56] 無狀態反問：什麼都不寫；按鈕把拆好的句子當一般訊息送回來，再走既有的規則解析與範圍檢查.
+// 按鈕 text 是唯一由使用者原文衍生的字串：空的、超過 300 字、或解析不出運動／身體資料的那顆不出；兩顆都不出就請使用者分開傳.
+func (h *WebhookHandler) askWorkoutOrProfile(ctx context.Context, replyToken, workoutText, profileText string) bool {
+	var items []models.QuickReplyItem
+	if p := fitness.Parse(workoutText); p.Activity != nil && p.HasAmount() && usableButtonText(workoutText) {
+		items = append(items, models.MessageItem(labelRecordWorkout, workoutText))
+	}
+	if _, ok := fitness.ParseProfile(profileText); ok && usableButtonText(profileText) {
+		items = append(items, models.MessageItem(labelUpdateProfile, profileText))
+	}
+	if len(items) == 0 {
+		_ = h.line.ReplyText(ctx, replyToken, workoutOrProfileSplitMessage)
+		return true
+	}
+	items = append(items, models.MessageItem("取消", keywordCancel))
+	_ = h.line.ReplyText(ctx, replyToken, workoutOrProfileAskMessage, items...)
+	return true
+}
+
+// usableButtonText 按鈕要送出的 text 不是空的、不超過 LINE 的 300 字上限.
+func usableButtonText(text string) bool {
+	n := utf8.RuneCountInString(text)
+	return n > 0 && n <= maxQuickReplyTextRunes
+}
+
 // handleWorkoutText 規則解析身體資料或運動描述.
 func (h *WebhookHandler) handleWorkoutText(ctx context.Context, userID, text, replyToken string) bool {
 	ctx = withProfileNote(ctx, text)
+	// [F1203-56] 非重訓運動句加身體資料關鍵字（「跑步 30分鐘 體重 70」）：反問要記運動還是更新身體資料，什麼都不先寫.
+	if workoutText, profileText, mixed := fitness.SplitMixedSport(text); mixed {
+		return h.askWorkoutOrProfile(ctx, replyToken, workoutText, profileText)
+	}
 	// [F1203-55] 體重等關鍵字加餐點（「我體重50公斤 午餐吃了牛肉麵」）：不在這裡寫身體資料，交給記餐步驟記餐點（回覆附提醒）.
 	if h.mealRoutable(text) {
 		return false

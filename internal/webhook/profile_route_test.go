@@ -3,6 +3,7 @@ package webhook
 import (
 	"chatbot-go/internal/storage/database/profile"
 	"chatbot-go/internal/storage/storagetest"
+	"context"
 	"strings"
 	"testing"
 )
@@ -266,6 +267,161 @@ func TestKeywordWithMealRecordsMealWithNote(t *testing.T) {
 		}
 		if got := profiles.Items[fromUser["userId"]].WeightKG; got != 70 {
 			t.Errorf("weight = %v, want 70 (unchanged)", got)
+		}
+	})
+}
+
+// wpProfileButtons 最後一則回覆的 quick reply：label → 按下去送出的 text（沒有 text 的動作略過）.
+func wpProfileButtons(t *testing.T, api *lineAPI) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	msgs, _ := api.replies[len(api.replies)-1]["messages"].([]any)
+	for _, m := range msgs {
+		qr, _ := m.(map[string]any)["quickReply"].(map[string]any)
+		items, _ := qr["items"].([]any)
+		for _, it := range items {
+			a, _ := it.(map[string]any)["action"].(map[string]any)
+			label, _ := a["label"].(string)
+			text, _ := a["text"].(string)
+			out[label] = text
+		}
+	}
+	return out
+}
+
+// wpProfileNoState 斷言使用者沒有任何對話狀態（反問是無狀態的）.
+func wpProfileNoState(t *testing.T, f *strengthFixture) {
+	t.Helper()
+	if st, err := f.h.convManager.Get(context.Background(), fromUser["userId"]); err != nil || st != nil {
+		t.Errorf("conversation state = %+v (err %v), want none", st, err)
+	}
+}
+
+// [F1203-56] 非重訓運動句加身體資料關鍵字：反問，兩顆按鈕加取消，什麼都不寫、不開狀態（規格列 44、51、M17-M19）.
+func TestSportWithKeywordAsksBack(t *testing.T) {
+	t.Run("row44 asks with two buttons and writes nothing", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		wpProfileSeedWeight(t, f)
+
+		reply := f.send(t, "跑步 30分鐘 體重 70")
+
+		if reply != workoutOrProfileAskMessage {
+			t.Fatalf("reply = %q, want the ask message", reply)
+		}
+		got := wpProfileButtons(t, f.api)
+		want := map[string]string{labelRecordWorkout: "跑步 30分鐘", labelUpdateProfile: "體重 70", "取消": keywordCancel}
+		if len(got) != len(want) || got[labelRecordWorkout] != want[labelRecordWorkout] ||
+			got[labelUpdateProfile] != want[labelUpdateProfile] || got["取消"] != want["取消"] {
+			t.Errorf("buttons = %v, want %v", got, want)
+		}
+		if len(f.workouts.Items) != 0 {
+			t.Errorf("workouts = %+v, want none", f.workouts.Items)
+		}
+		wpProfileUntouched(t, f, "row44")
+		wpProfileNoState(t, f)
+	})
+	t.Run("row51 offers only the keyword field", func(t *testing.T) {
+		f := newStrengthFixture(t)
+
+		reply := f.send(t, "跑步 30分鐘 身高 175 30歲")
+
+		if reply != workoutOrProfileAskMessage {
+			t.Fatalf("reply = %q, want the ask message", reply)
+		}
+		got := wpProfileButtons(t, f.api)
+		if got[labelRecordWorkout] != "跑步 30分鐘 30歲" || got[labelUpdateProfile] != "身高 175" {
+			t.Errorf("buttons = %v", got)
+		}
+		if len(f.workouts.Items) != 0 || len(f.profiles.Items) != 0 {
+			t.Errorf("wrote something: workouts=%+v profiles=%+v", f.workouts.Items, f.profiles.Items)
+		}
+		wpProfileNoState(t, f)
+	})
+	t.Run("row14 lift sentence is recorded, not asked", func(t *testing.T) {
+		f := newStrengthFixture(t, wpProfileLiftAnswer)
+
+		reply := f.send(t, "今天深蹲 60公斤 5下 體重 70")
+
+		f.oneWorkout(t)
+		mustNotContainAny(t, reply, workoutOrProfileAskMessage)
+	})
+	t.Run("M17 button 記成運動 records the run and leaves the profile", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		wpProfileSeedWeight(t, f)
+		f.send(t, "跑步 30分鐘 體重 70")
+		button := wpProfileButtons(t, f.api)[labelRecordWorkout]
+
+		f.send(t, button)
+
+		w := f.oneWorkout(t)
+		if w.Activity != "跑步" || w.DurationMin != 30 {
+			t.Errorf("workout = %+v, want 跑步 30 minutes", w)
+		}
+		wpProfileUntouched(t, f, "M17")
+	})
+	t.Run("M18 button 更新身體資料 updates the profile and records nothing", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		f.profiles.Items[fromUser["userId"]] = profile.Profile{UserID: fromUser["userId"], WeightKG: 65}
+		f.send(t, "跑步 30分鐘 體重 70")
+		button := wpProfileButtons(t, f.api)[labelUpdateProfile]
+
+		reply := f.send(t, button)
+
+		mustContainAll(t, reply, "已更新")
+		if got := f.profiles.Items[fromUser["userId"]].WeightKG; got != 70 {
+			t.Errorf("weight = %v, want 70", got)
+		}
+		if len(f.workouts.Items) != 0 {
+			t.Errorf("workouts = %+v, want none", f.workouts.Items)
+		}
+	})
+	t.Run("button 取消 writes nothing", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		wpProfileSeedWeight(t, f)
+		f.send(t, "跑步 30分鐘 體重 70")
+		button := wpProfileButtons(t, f.api)["取消"]
+
+		f.send(t, button)
+
+		if len(f.workouts.Items) != 0 {
+			t.Errorf("workouts = %+v, want none", f.workouts.Items)
+		}
+		wpProfileUntouched(t, f, "cancel")
+		wpProfileNoState(t, f)
+	})
+	t.Run("M19 button text over 300 runes is dropped", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		wpProfileSeedWeight(t, f)
+
+		reply := f.send(t, "跑步 30分鐘 體重 70 "+strings.Repeat("好", 320))
+
+		if reply != workoutOrProfileAskMessage {
+			t.Fatalf("reply = %q, want the ask message", reply)
+		}
+		got := wpProfileButtons(t, f.api)
+		if _, has := got[labelRecordWorkout]; has {
+			t.Errorf("the over-long workout button must be omitted: %v", got)
+		}
+		if got[labelUpdateProfile] != "體重 70" || got["取消"] != keywordCancel {
+			t.Errorf("buttons = %v", got)
+		}
+		if len(f.workouts.Items) != 0 {
+			t.Errorf("workouts = %+v, want none", f.workouts.Items)
+		}
+	})
+	t.Run("M19 both buttons unusable gives the split message without buttons", func(t *testing.T) {
+		f := newStrengthFixture(t)
+
+		long := strings.Repeat("好", 320)
+		if !f.h.askWorkoutOrProfile(context.Background(), "tok", long, long) {
+			t.Fatal("askWorkoutOrProfile must report the message as handled")
+		}
+
+		if reply := replyTextOf(t, f.api.lastReply(t)); reply != workoutOrProfileSplitMessage {
+			t.Errorf("reply = %q, want the split message", reply)
+		}
+		if got := wpProfileButtons(t, f.api); len(got) != 0 {
+			t.Errorf("buttons = %v, want none", got)
 		}
 	})
 }
