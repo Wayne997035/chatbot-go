@@ -193,8 +193,16 @@ func usableButtonText(text string) bool {
 // handleWorkoutText 規則解析身體資料或運動描述.
 func (h *WebhookHandler) handleWorkoutText(ctx context.Context, userID, text, replyToken string) bool {
 	ctx = withProfileNote(ctx, text)
+	workoutText, profileText, mixed := fitness.SplitMixedSport(text)
+	// [F1203-56] 問句（「跑步 30分鐘 體重 70 會瘦嗎」「體重 70 公斤 怎麼減肥?」）不反問、不寫身體資料，交給後面的步驟落問答.
+	// 只擋反問分支與身體資料分支；直接 return false 而不是只跳過兩個分支，否則運動加關鍵字的問句會落到下面的規則路徑被記成運動.
+	if nutrition.LooksLikeQuestion(text) {
+		if _, isProfile := fitness.ParseProfile(text); mixed || isProfile {
+			return false
+		}
+	}
 	// [F1203-56] 非重訓運動句加身體資料關鍵字（「跑步 30分鐘 體重 70」）：反問要記運動還是更新身體資料，什麼都不先寫.
-	if workoutText, profileText, mixed := fitness.SplitMixedSport(text); mixed {
+	if mixed {
 		return h.askWorkoutOrProfile(ctx, replyToken, workoutText, profileText)
 	}
 	// [F1203-55] 體重等關鍵字加餐點（「我體重50公斤 午餐吃了牛肉麵」）：不在這裡寫身體資料，交給記餐步驟記餐點（回覆附提醒）.

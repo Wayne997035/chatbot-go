@@ -494,3 +494,36 @@ func TestSportWithKeywordAsksBack(t *testing.T) {
 		}
 	})
 }
+
+// [F1203-56] 問句不反問、不寫身體資料：落問答（R1-01）。守門只擋「問句且（運動加關鍵字、或整句身體資料）」兩種，其餘分支不動.
+func TestQuestionWithBodyKeywordFallsToAssistant(t *testing.T) {
+	for _, input := range []string{
+		"跑步 30分鐘 體重 70 會瘦嗎",
+		"體重 70 公斤 怎麼減肥?",
+	} {
+		t.Run(input, func(t *testing.T) {
+			f := newStrengthFixture(t)
+			wpProfileSeedWeight(t, f)
+
+			reply := f.send(t, input)
+
+			if reply == workoutOrProfileAskMessage || strings.Contains(reply, "已更新") {
+				t.Errorf("reply = %q, a question must reach the assistant", reply)
+			}
+			got := wpProfileButtons(t, f.api)
+			if _, has := got[labelRecordWorkout]; has {
+				t.Errorf("a question must not get ask-back buttons: %v", got)
+			}
+			if _, has := got[labelUpdateProfile]; has {
+				t.Errorf("a question must not get ask-back buttons: %v", got)
+			}
+			if len(f.workouts.Items) != 0 {
+				t.Errorf("workouts = %+v, want none", f.workouts.Items)
+			}
+			wpProfileUntouched(t, f, input)
+			if len(f.qa.asked) != 1 {
+				t.Errorf("assistant calls = %d, want 1", len(f.qa.asked))
+			}
+		})
+	}
+}
