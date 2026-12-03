@@ -193,6 +193,7 @@ func wpProfileMealFixture(t *testing.T, mealTexts ...string) (*mealFixture, *sto
 }
 
 // [F1203-55] 體重關鍵字加餐點（規格 Input table 列 30）：記餐點、不動身體資料；只有體重關鍵字照舊更新.
+// [F1203-59] 記餐回覆（單餐、多餐、追問）尾端附 profileNotUpdatedNote；答完追問後的記錄回覆與沒有關鍵字的記餐不附.
 func TestKeywordWithMealRecordsMealWithNote(t *testing.T) {
 	t.Run("row30 meal recorded, profile unchanged", func(t *testing.T) {
 		f, profiles := wpProfileMealFixture(t, noodleText)

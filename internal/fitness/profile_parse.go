@@ -40,8 +40,8 @@ var (
 	reWeightFrag  = regexp.MustCompile(`體重\D{0,3}?\d{2,3}(?:\.\d+)?\s*(?:公斤|kg)?`)
 	reHeightFrag  = regexp.MustCompile(`身高\D{0,3}?\d{3}(?:\.\d+)?\s*(?:公分|cm)?`)
 	reAgeFrag     = regexp.MustCompile(`年齡\D{0,3}?\d{1,3}\s*歲?`)
-	reSexKeyword  = regexp.MustCompile(`性別\D{0,2}?(男|女)(?:生|性)?`)
-	reSexBare     = regexp.MustCompile(`(男|女)(?:生|性)?`)
+	reSexKeyword  = regexp.MustCompile(`性別\D{0,2}?([男女])[生性]?`)
+	reSexBare     = regexp.MustCompile(`([男女])[生性]?`)
 	keywordFrags  = []*regexp.Regexp{reWeightFrag, reHeightFrag, reAgeFrag, reSexKeyword}
 	unitFrags     = []*regexp.Regexp{reWeightUnit, reHeightUnit, reAge, reSexBare}
 	profileNoise  = "，,。.！!？?、～~：:；;（）()"
@@ -234,7 +234,7 @@ func (u ProfileUpdate) hasField() bool {
 
 // SplitMixedSport [F1203-60] 非重訓運動句又帶 體重/身高/年齡/性別 關鍵字時拆成兩句：
 // workoutText 是拿掉關鍵字片段的運動句；profileText 是採用的關鍵字欄位依「體重、身高、年齡、性別」順序重組（一定能被 ParseProfile 判為整句身體資料）.
-func SplitMixedSport(text string) (string, string, bool) {
+func SplitMixedSport(text string) (string, string, bool) { //nolint:gocritic // 簽名是開工單 F1203-60 指定的突變錨點，具名回傳會改掉這一行
 	if !HasProfileKeyword(text) || LooksLikeStrength(text) {
 		return "", "", false
 	}
