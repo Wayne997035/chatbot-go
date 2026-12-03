@@ -99,7 +99,8 @@ var textSteps = []textStep{
 	{"meal", (*WebhookHandler).stepMeal},
 	// 地名查天氣（精確 → 模糊 → [F38-02] 2–8 字單打短文字送地名服務出選項卡；含提示字的原文不送，見 stepIntent）；太長的不可能是地名.
 	{"weather", (*WebhookHandler).stepWeather},
-	// [F36-05] 像在描述運動但規則看不懂的：回固定教學句（不叫 AI、不落問答）.
+	// [F36-05] 像在描述運動但規則看不懂的：[F1203-18] 重訓句走 strengthStep（AI 解析 → 規則 → 依組數退路）；
+	// 只有運動名且規則看不懂的回固定教學句；兩者都不落問答.
 	{"workout", (*WebhookHandler).stepWorkout},
 	// [F30-61] 聊天意圖（一般說法開關通知、查地標天氣）：一定要在所有規則之後，才只會看到沒被任何規則或對話狀態接住的訊息；
 	// 又要在自由問答之前，否則問答會先吃掉它. AI 停用、沒過閘門、AI 失敗或意圖不明時回 false，照舊交給問答.
