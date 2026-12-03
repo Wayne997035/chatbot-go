@@ -44,3 +44,33 @@ func TestParseProfileWholeSentenceRule(t *testing.T) {
 		})
 	}
 }
+
+// [F1203-49] 任何運動句（重訓句，或規則抓得到運動與時間/距離/熱量的句子）ParseProfile 一律不當身體資料，連帶關鍵字的也是.
+func TestParseProfileWorkoutSentenceNeverProfile(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+	}{
+		{"row1 bench", "臥推 50公斤 5下"},
+		{"row2 squat sets", "深蹲 60kg 5組"},
+		{"row3 deadlift", "硬舉 100公斤 3組5下"},
+		{"row4 upper-case KG", "臥推 50KG 5下"},
+		{"row5 mixed-case Kg", "臥推 50Kg 5下"},
+		{"row6 full-width digits", "臥推 ５０公斤 ５下"},
+		{"row7 chinese numerals", "深蹲 六十公斤 5組"},
+		{"row12 chest day", "今天練胸 臥推 60公斤 4組8下 上斜 40公斤 3組10下"},
+		{"row14 lift with weight keyword", "今天深蹲 60公斤 5下 體重 70"},
+		{"row20 keyword first then lift", "體重 70 公斤 今天臥推 50公斤 5下"},
+		{"row35 spaced digits", "深蹲 80 公斤 3 組 5 下"},
+		{"row44 sport with weight keyword", "跑步 30分鐘 體重 70"},
+		{"sport with height keyword", "跑步 30分鐘 身高 175"},
+		{"three-way sentence", "體重 70 公斤 吃了牛肉麵 跑步 30分鐘"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got, ok := ParseProfile(tt.text); ok {
+				t.Errorf("ParseProfile(%q) = %+v, want ok=false", tt.text, got)
+			}
+		})
+	}
+}

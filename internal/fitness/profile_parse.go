@@ -80,6 +80,15 @@ func isBodyOnly(s string) bool {
 	return rest == ""
 }
 
+// isWorkoutSentence [F1203-49] 重訓句，或規則抓得到運動名稱且有時間/距離/熱量的句子.
+func isWorkoutSentence(text string) bool {
+	if LooksLikeStrength(text) {
+		return true
+	}
+	p := Parse(text)
+	return p.Activity != nil && p.HasAmount()
+}
+
 // inRange 在範圍內才回傳該值，否則 0.
 func inRange(v, lo, hi float64) float64 {
 	if v >= lo && v <= hi {
@@ -93,6 +102,11 @@ func inRange(v, lo, hi float64) float64 {
 func ParseProfile(text string) (ProfileUpdate, bool) {
 	s := normalize(text)
 	if !containsAny(s, profileTokens) {
+		return ProfileUpdate{}, false
+	}
+	// [F1203-49] 運動句（重訓句，或有運動名稱加時間/距離/熱量）一律不是身體資料：連帶關鍵字的也不寫，
+	// 由 webhook 依句型決定記運動加提醒、或反問.
+	if isWorkoutSentence(text) {
 		return ProfileUpdate{}, false
 	}
 	u := ProfileUpdate{

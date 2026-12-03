@@ -3,6 +3,7 @@ package webhook
 import (
 	"chatbot-go/internal/assistant/recordedit"
 	"chatbot-go/internal/intent"
+	"chatbot-go/internal/storage/storagetest"
 	"context"
 	"errors"
 	"fmt"
@@ -680,6 +681,45 @@ func TestWorkoutEditPhraseStillRecordsWhenPlannerNone(t *testing.T) {
 		mustContain(t, f.sayAs(t, "U1", "跑步改成 30 分鐘"), "已記錄")
 		if len(f.workouts.Items) != 2 || f.planner.calls.Load() != 0 {
 			t.Errorf("workouts=%d planner calls=%d, want 2/0", len(f.workouts.Items), f.planner.calls.Load())
+		}
+	})
+}
+
+// [F1203-49] 帶體重關鍵字的運動修改句不是身體資料：「跑步改成 30分鐘 體重 70」要送到修改規劃器，不能被當成設定體重；
+// 純身體資料句（「體重改成 70」）照舊更新身體資料、不呼叫規劃器.
+func TestEditRuleSentenceWithWeightKeywordReachesPlanner(t *testing.T) {
+	t.Run("workout edit with weight keyword reaches planner", func(t *testing.T) {
+		f := newEditFixture(t)
+		profiles := storagetest.NewProfiles()
+		f.h.WithFitness(f.workouts, profiles)
+		f.seedWorkout(t, time.Now().Add(-time.Hour))
+		f.plan.answers = []string{planWorkout30}
+
+		reply := f.sayAs(t, "U1", "跑步改成 30分鐘 體重 70")
+
+		mustContain(t, reply, `"type":"postback"`)
+		if got := f.planner.calls.Load(); got != 1 {
+			t.Errorf("PlanEdit calls = %d, want 1", got)
+		}
+		if len(profiles.Items) != 0 {
+			t.Errorf("profile written from a workout edit sentence: %+v", profiles.Items)
+		}
+		f.assertNothingWritten(t, 0, 1)
+	})
+	t.Run("pure body data edit still updates the profile", func(t *testing.T) {
+		f := newEditFixture(t)
+		profiles := storagetest.NewProfiles()
+		f.h.WithFitness(f.workouts, profiles)
+		f.seedWorkout(t, time.Now().Add(-time.Hour))
+
+		reply := f.sayAs(t, "U1", "體重改成 70")
+
+		mustContain(t, reply, "已更新")
+		if got := f.planner.calls.Load(); got != 0 {
+			t.Errorf("PlanEdit calls = %d, want 0", got)
+		}
+		if profiles.Items["U1"].WeightKG != 70 {
+			t.Errorf("profile = %+v, want weight 70", profiles.Items["U1"])
 		}
 	})
 }
