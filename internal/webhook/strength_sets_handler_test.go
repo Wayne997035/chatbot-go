@@ -2,10 +2,12 @@ package webhook
 
 import (
 	"chatbot-go/internal/conversation"
+	"chatbot-go/internal/fitness"
 	"context"
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 // wpStrengthState 目前使用者的對話狀態（沒有回 nil）.
@@ -88,6 +90,155 @@ func TestAskSetsFlow(t *testing.T) {
 		if f.fake.callCount() != 0 {
 			t.Errorf("ai calls = %d, want 0", f.fake.callCount())
 		}
+	})
+	wpStrengthAnswerCases(t)
+}
+
+// wpStrengthSquatAnswer 重訓 AI 的合法回答：深蹲 60 公斤 5 組 5 下.
+const wpStrengthSquatAnswer = `{"kind":"strength","exercises":[{"name":"深蹲","sets":5,"reps":5,"weight_kg":60}],"total_minutes":0,"comment":"深蹲練得很穩。"}`
+
+// wpStrengthWantNoPending 斷言沒有進行中的狀態.
+func wpStrengthWantNoPending(t *testing.T, f *strengthFixture) {
+	t.Helper()
+	if st := wpStrengthState(t, f); st != nil {
+		t.Errorf("state = %+v, want nil", st)
+	}
+}
+
+// wpStrengthAnswerCases [F1203-58] 回問之後的第二輪：接答案、取消、換話題、過期、改日期（規格 M1-M10、M13、M21、M22）.
+func wpStrengthAnswerCases(t *testing.T) {
+	const ask = "我今天深蹲60公斤"
+	t.Run("M1 answer is recorded from the combined sentence", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		wpStrengthWantAsked(t, f, f.send(t, ask), ask)
+		f.send(t, "5組5下")
+		w := f.oneWorkout(t)
+		if w.Activity != "重訓" || w.DurationMin != 5 || w.Source != "text" {
+			t.Errorf("workout = %+v, want 重訓 5 min Source=text", w)
+		}
+		wpStrengthWantNoPending(t, f)
+		if len(f.profiles.Items) != 0 {
+			t.Errorf("profile written: %+v", f.profiles.Items)
+		}
+	})
+	t.Run("M2 answer is parsed by the AI when it works", func(t *testing.T) {
+		f := newStrengthFixture(t, wpStrengthSquatAnswer)
+		f.send(t, ask)
+		if f.fake.callCount() != 0 {
+			t.Fatalf("the ask must not call the AI, calls = %d", f.fake.callCount())
+		}
+		f.send(t, "5組5下")
+		w := f.oneWorkout(t)
+		if w.Source != "ai" || len(w.Details) != 1 || w.Details[0].WeightKG != 60 {
+			t.Errorf("workout = %+v, want Source=ai with a 60 kg detail", w)
+		}
+		wpStrengthWantNoPending(t, f)
+	})
+	t.Run("M3 sets only", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		f.send(t, ask)
+		f.send(t, "3組")
+		if w := f.oneWorkout(t); w.DurationMin != 3 {
+			t.Errorf("workout = %+v, want 3 min", w)
+		}
+		wpStrengthWantNoPending(t, f)
+	})
+	t.Run("M5 cancel word", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		f.send(t, ask)
+		if reply := f.send(t, "不用了"); reply != strengthSetsCancelMessage {
+			t.Errorf("reply = %q, want strengthSetsCancelMessage", reply)
+		}
+		wpStrengthWantNoPending(t, f)
+		if len(f.workouts.Items) != 0 {
+			t.Errorf("workouts = %+v, want none", f.workouts.Items)
+		}
+	})
+	t.Run("M6 a question is a fresh message", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		f.send(t, ask)
+		reply := f.send(t, "今天天氣如何")
+		if reply == strengthSetsCancelMessage || reply == strengthSetsAskMessage {
+			t.Errorf("reply = %q, must be handled as a fresh message", reply)
+		}
+		wpStrengthWantNoPending(t, f)
+		if len(f.workouts.Items) != 0 {
+			t.Errorf("workouts = %+v, want none", f.workouts.Items)
+		}
+	})
+	t.Run("M7 body data is a fresh message", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		f.send(t, ask)
+		f.send(t, "體重 70")
+		wpStrengthWantNoPending(t, f)
+		if len(f.workouts.Items) != 0 {
+			t.Errorf("workouts = %+v, want none", f.workouts.Items)
+		}
+		if p := f.profiles.Items["U1"]; p.WeightKG != 70 {
+			t.Errorf("profile = %+v, want weight 70", p)
+		}
+	})
+	t.Run("M8 yesterday keeps its day", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		const yesterday = "昨天深蹲60公斤"
+		wpStrengthWantAsked(t, f, f.send(t, yesterday), yesterday)
+		reply := f.send(t, "5組5下")
+		w := f.oneWorkout(t)
+		want := f.now.AddDate(0, 0, -1)
+		if w.DoneAt.Year() != want.Year() || w.DoneAt.YearDay() != want.YearDay() {
+			t.Errorf("DoneAt = %v, want the day %v", w.DoneAt, want)
+		}
+		mustContainAll(t, reply, "昨天")
+	})
+	t.Run("M9 chinese numerals answer", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		f.send(t, ask)
+		f.send(t, "五組五下")
+		f.oneWorkout(t)
+		wpStrengthWantNoPending(t, f)
+	})
+	t.Run("M10 answer after the state is gone is a fresh message", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		f.send(t, ask)
+		if err := f.h.convManager.Delete(context.Background(), "U1"); err != nil {
+			t.Fatalf("delete state: %v", err)
+		}
+		f.send(t, "5組5下")
+		wpStrengthWantNoPending(t, f)
+		if len(f.workouts.Items) != 0 || len(f.qa.asked) != 1 {
+			t.Errorf("workouts=%d qa=%d, want 0/1", len(f.workouts.Items), len(f.qa.asked))
+		}
+	})
+	t.Run("M13 the same lift sentence again asks again", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		wpStrengthWantAsked(t, f, f.send(t, ask), ask)
+		wpStrengthWantAsked(t, f, f.send(t, ask), ask)
+	})
+	t.Run("M21 answer after five minutes is a fresh message", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+		f.h.convManager = conversation.NewMemoryManagerWithClock(func() time.Time { return now })
+		f.send(t, ask)
+		now = now.Add(6 * time.Minute)
+		f.send(t, "5組5下")
+		wpStrengthWantNoPending(t, f)
+		if len(f.workouts.Items) != 0 || len(f.qa.asked) != 1 {
+			t.Errorf("workouts=%d qa=%d, want 0/1", len(f.workouts.Items), len(f.qa.asked))
+		}
+	})
+	t.Run("M22 answering 1下 records one set", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		wpStrengthWantAsked(t, f, f.send(t, ask), ask)
+		reply := f.send(t, "1下")
+		if reply == strengthSetsAskMessage {
+			t.Fatalf("asked a second time: %q", reply)
+		}
+		w := f.oneWorkout(t)
+		est, ok := fitness.EstimateFromCount(fitness.SetCount{Sets: 1})
+		if !ok || w.Source != "text" || w.DurationMin != est.DurationMin {
+			t.Errorf("workout = %+v, want Source=text with the one-set duration %v", w, est.DurationMin)
+		}
+		wpStrengthWantNoPending(t, f)
 	})
 }
 

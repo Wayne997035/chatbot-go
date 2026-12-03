@@ -176,6 +176,9 @@ func (h *WebhookHandler) stepConversation(ctx context.Context, m *textMessage) b
 	case conversation.TypeMealClarify, conversation.TypeMealPlace:
 		// 回傳 false 表示使用者換了話題（狀態已清除），照一般流程處理這則訊息.
 		return h.handleMealConversation(ctx, m.userID, m.text, m.replyToken, m.state)
+	case conversation.TypeStrengthSets:
+		// [F1203-58] 回問組數的答案；回傳 false 表示取消以外的換話題或沒有紀錄訊號（狀態已清），照一般流程處理.
+		return h.answerStrengthSets(ctx, m)
 	case conversation.TypeRecordFix:
 		// [F34-64] 回傳 false 表示直通（選單指令、打字確認／取消）或規劃器沒出卡；狀態已清，照一般流程處理.
 		return h.handleRecordFixConversation(ctx, m)

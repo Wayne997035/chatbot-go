@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"chatbot-go/internal/conversation"
+	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/models"
 	"context"
 	"log/slog"
@@ -43,4 +44,29 @@ func (h *WebhookHandler) askStrengthSets(ctx context.Context, m *textMessage) {
 	}
 	logWorkoutNotRecorded(exitAskSets, aiSkipped, m.text)
 	_ = h.line.ReplyText(ctx, m.replyToken, strengthSetsAskMessage, strengthSetsQuickReplies()...)
+}
+
+// strengthSetsAnswerMaxRunes [F1203-58] 回問的答案（「3組10下」「5組」）的字數上限，超過視為換話題.
+const strengthSetsAnswerMaxRunes = 20
+
+// answerStrengthSets [F1203-58] 接回問組數的答案；回傳 false 表示這則訊息要當新訊息往下處理（狀態已清）.
+// 順序：清狀態 → 取消字 → 換話題（選單、問句、太長）→ 原句加答案整段沒有紀錄訊號 → 用「原句（補充：答案）」重跑 strengthStep.
+// 紀錄訊號看合併後的整句而不是只看答案：單看「1下」HasRecordSignal 是 false，但接在「深蹲60公斤」之後是一組一下.
+func (h *WebhookHandler) answerStrengthSets(ctx context.Context, m *textMessage) bool {
+	h.clearState(ctx, m.userID)
+	if cancelWords[m.text] {
+		_ = h.line.ReplyText(ctx, m.replyToken, strengthSetsCancelMessage)
+		return true
+	}
+	p := m.state.Strength
+	if p == nil || looksLikeNewTopic(m.text, strengthSetsAnswerMaxRunes) {
+		return false
+	}
+	combined := p.Text + "（補充：" + m.text + "）"
+	if !fitness.HasRecordSignal(combined) {
+		return false
+	}
+	merged := *m
+	merged.text = combined
+	return h.strengthStep(ctx, &merged)
 }
