@@ -109,6 +109,9 @@ func TestCountSetsRuleTimedGroup(t *testing.T) {
 		{"反例 休息秒數", "深蹲 3組 休息 30秒 臥推 3組", SetCount{Sets: 6, Seconds: 30}, true},
 		{"反例 片段含下是次數句型", "深蹲 3組 10下 30秒", SetCount{Sets: 3, Seconds: 30}, true},
 		{"反例 秒數前緊鄰休息", "休息30秒 3組", SetCount{Sets: 3, Seconds: 30}, true},
+		{"R1-02 別的動作的秒數不算進這個動作的組數", "深蹲 3組 棒式 30秒", SetCount{Sets: 3, Seconds: 30}, true},
+		{"R1-02 緊鄰每組秒數是計時組、後面的休息秒數另計", "棒式 3組 每組30秒 休息60秒", SetCount{Sets: 0, Seconds: 150}, true},
+		{"R1-02 組與秒數之間沒有空白", "棒式3組30秒", SetCount{Sets: 0, Seconds: 90}, true},
 		{"反例 秒數在上一行不跨行認領", "棒式 30秒\n深蹲 3組", SetCount{Sets: 3, Seconds: 30}, true},
 		{"只有秒數沒有組數", "棒式 30秒撐住", SetCount{}, false},
 	}

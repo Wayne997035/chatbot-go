@@ -89,18 +89,17 @@ func secondsAt(s string, loc []int) float64 {
 }
 
 // timedSecondsIndex [F1203-32] 這個「N組」（s[setStart:setEnd]，後段到 segEnd）有沒有對應的計時秒數；回傳 secLocs 的索引，沒有回 -1。
-// 先看後段（「3組 每組30秒」），再看緊鄰在前面的「30秒 3組」；後段含「休息」不認後段、含「下」視為有次數（timedBy 判不成計時）.
+// 先看緊鄰在後面的（「3組 每組30秒」，兩者之間只能有空白或「每組」），再看緊鄰在前面的「30秒 3組」；
+// 後段含「下」視為有次數（timedBy 判不成計時）；中間隔了動作名或「休息」的秒數不是這個 N組 的.
 func timedSecondsIndex(s string, secLocs [][]int, consumed []bool, setStart, setEnd, segEnd int) int {
 	seg := s[setEnd:segEnd]
 	reps := 0
 	if strings.Contains(seg, "下") {
 		reps = 1
 	}
-	if !strings.Contains(seg, "休息") {
-		for i, loc := range secLocs {
-			if !consumed[i] && loc[0] >= setEnd && loc[1] <= segEnd && timedBy(secondsAt(s, loc), reps) {
-				return i
-			}
+	for i, loc := range secLocs {
+		if !consumed[i] && loc[0] >= setEnd && loc[1] <= segEnd && adjacentAfterSets(s[setEnd:loc[0]]) && timedBy(secondsAt(s, loc), reps) {
+			return i
 		}
 	}
 	for i, loc := range secLocs {
@@ -115,6 +114,13 @@ func timedSecondsIndex(s string, secLocs [][]int, consumed []bool, setStart, set
 		}
 	}
 	return -1
+}
+
+// adjacentAfterSets 「N組」與後面的「N秒」之間只有空白或「每組」才算緊鄰.
+func adjacentAfterSets(gap string) bool {
+	g := strings.TrimSpace(gap)
+	g = strings.TrimSpace(strings.TrimPrefix(g, "每組"))
+	return g == ""
 }
 
 // maxCountedSets 單一「N組」的 N 上限；比這大的數字視為不是組數（避免 Atoi 之後乘法溢位，總量上限由 EstimateFromCount 擋）.
