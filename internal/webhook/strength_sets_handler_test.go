@@ -258,6 +258,20 @@ func wpStrengthAnswerCases(t *testing.T) {
 			t.Errorf("workouts=%d qa=%d, want 0/1", len(f.workouts.Items), len(f.qa.asked))
 		}
 	})
+	t.Run("M23 [F1203-58] an answer the AI calls not-strength falls through to the assistant", func(t *testing.T) {
+		f := newStrengthFixture(t, `{"kind":"other"}`)
+		const lift = "我今天臥推60公斤"
+		wpStrengthWantAsked(t, f, f.send(t, lift), lift)
+		before := len(f.api.replies)
+		f.send(t, "5組5下")
+		if got := len(f.api.replies) - before; got != 1 {
+			t.Errorf("replies to the answer = %d, want exactly 1", got)
+		}
+		wpStrengthWantNoPending(t, f)
+		if len(f.workouts.Items) != 0 || len(f.qa.asked) != 1 {
+			t.Errorf("workouts=%d qa=%d, want 0/1 (the unhandled answer reaches the assistant, not silence)", len(f.workouts.Items), len(f.qa.asked))
+		}
+	})
 	t.Run("M12 [F1203-58] keyword sentence asked then answered keeps the reminder", func(t *testing.T) {
 		f := newStrengthFixture(t)
 		const text = "深蹲60公斤 體重 70"
