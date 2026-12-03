@@ -56,3 +56,38 @@ func TestCountSetsRuleChineseNumbers(t *testing.T) {
 		})
 	}
 }
+
+// [F1203-17] maxCountedSets 邊界：1000 組算、1001 組不算（略過但不中止、不影響 prev）.
+func TestCountSetsRuleMaxCountedSetsBoundary(t *testing.T) {
+	cases := []struct {
+		name   string
+		text   string
+		want   int
+		wantOK bool
+	}{
+		{"17a 1001組不算", "深蹲 1001組", 0, false},
+		{"17b 1000組算", "深蹲 1000組", 1000, true},
+		{"17c 1001組略過後面照算", "深蹲 1001組 臥推 3組", 3, true},
+		{"17d 略過分支仍更新 prev 不翻倍", "左右 1001組 深蹲 3組", 3, true},
+		{"999組算", "深蹲 999組", 999, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := CountSetsRule(tc.text)
+			if ok != tc.wantOK || got.Sets != tc.want {
+				t.Errorf("CountSetsRule(%q) = %+v, %v; want sets %d, %v", tc.text, got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+}
+
+// [F1203-17] 1000 組過了 CountSetsRule，但總量由 EstimateFromCount 擋（>100 組 → ok=false）.
+func TestCountSetsRuleThousandSetsRejectedByEstimate(t *testing.T) {
+	c, ok := CountSetsRule("深蹲 1000組")
+	if !ok {
+		t.Fatalf("CountSetsRule(1000組) ok=false, want true")
+	}
+	if _, ok := EstimateFromCount(c); ok {
+		t.Errorf("EstimateFromCount(%+v) ok=true, want false (總組數上限)", c)
+	}
+}
