@@ -90,7 +90,7 @@ func secondsAt(s string, loc []int) float64 {
 }
 
 // timedSecondsIndex [F1203-32] 這個「N組」（s[setStart:setEnd]，後段到 segEnd）有沒有對應的計時秒數；回傳 secLocs 的索引，沒有回 -1。
-// 先看緊鄰在後面的（「3組 每組30秒」，兩者之間只能有空白或「每組」），再看緊鄰在前面的「30秒 3組」；
+// 先看緊鄰在後面的（「3組 每組30秒」，兩者之間只能有空白、一個分隔標點、一個連接詞，見 adjacentAfterSets），再看緊鄰在前面的「30秒 3組」；
 // 後段含「下」視為有次數（timedBy 判不成計時）；中間隔了動作名或「休息」的秒數不是這個 N組 的.
 func timedSecondsIndex(s string, secLocs [][]int, consumed []bool, setStart, setEnd, segEnd int) int {
 	seg := s[setEnd:segEnd]
