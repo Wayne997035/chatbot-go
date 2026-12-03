@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // wpStrengthState 目前使用者的對話狀態（沒有回 nil）.
@@ -256,6 +257,25 @@ func wpStrengthAnswerCases(t *testing.T) {
 		wpStrengthWantNoPending(t, f)
 		if len(f.workouts.Items) != 0 || len(f.qa.asked) != 1 {
 			t.Errorf("workouts=%d qa=%d, want 0/1", len(f.workouts.Items), len(f.qa.asked))
+		}
+	})
+	t.Run("M26 [F1203-58] the combined sentence stays within the input limit", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		long := ask + strings.Repeat("。", maxInputRunes-utf8.RuneCountInString(ask)-1)
+		if n := utf8.RuneCountInString(long); n >= maxInputRunes {
+			t.Fatalf("setup: the ask sentence has %d runes, want just under %d", n, maxInputRunes)
+		}
+		wpStrengthWantAsked(t, f, f.send(t, long), long)
+		f.send(t, "5下") // 只有次數，AI 失敗：再問，合併句存回狀態
+		st := wpStrengthState(t, f)
+		if st == nil || st.Strength == nil {
+			t.Fatalf("state = %+v, want strength_sets asked again", st)
+		}
+		if n := utf8.RuneCountInString(st.Strength.Text); n > maxInputRunes {
+			t.Errorf("stored sentence has %d runes, want <= %d", n, maxInputRunes)
+		}
+		if !strings.Contains(st.Strength.Text, "5下") {
+			t.Errorf("the answer was cut off the stored sentence")
 		}
 	})
 	t.Run("M25 [F1203-53] an ask after data erasure writes no state", func(t *testing.T) {

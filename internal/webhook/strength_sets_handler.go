@@ -6,6 +6,7 @@ import (
 	"chatbot-go/internal/models"
 	"context"
 	"log/slog"
+	"unicode/utf8"
 )
 
 // [F1203-53] 回問組數的固定字串（不含使用者輸入）.
@@ -66,7 +67,11 @@ func (h *WebhookHandler) answerStrengthSets(ctx context.Context, m *textMessage)
 	if p == nil || looksLikeNewTopic(m.text, strengthSetsAnswerMaxRunes) {
 		return false
 	}
-	combined := p.Text + "（補充：" + m.text + "）"
+	// 合併句不超過 router 的輸入上限（只回次數又被再問時，合併句會存回狀態、逐輪變長）；
+	// 截的是原句的尾巴，答案留著（沿用 truncateRunes，不另寫截斷）.
+	suffix := "（補充：" + m.text + "）"
+	// 答案已被 looksLikeNewTopic 限在 strengthSetsAnswerMaxRunes 以內，suffix 不會吃光預算.
+	combined := truncateRunes(p.Text, maxInputRunes-utf8.RuneCountInString(suffix)) + suffix
 	if !fitness.HasRecordSignal(combined) {
 		// [F1203-58] 答案只是「60公斤」這種單位型身體資料：不放行成新訊息（會把體重改成 60、待記的重訓也丟了），
 		// 原句重新回問；答案帶 體重/身高/年齡/性別 關鍵字（「體重 70」）才是明確在設定身體資料，照舊當新訊息.
