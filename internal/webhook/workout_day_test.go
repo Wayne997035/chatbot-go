@@ -259,6 +259,8 @@ func TestFutureDayPlanNotRecorded(t *testing.T) {
 		{"former hand-off sample with an amount", "明天划船 兩組10下 休息2分鐘", true, 1},
 		{"record then a future word", "跑步 30 分鐘，明天繼續", true, 0},
 		{"future chat without a record signal", "明天去健身", false, 0},
+		{"R2-01 non-workout future sentence with an amount", "明天開會 2 小時", false, 0},
+		{"R2-01 non-workout future wait with an amount", "後天等 30 分鐘", false, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
