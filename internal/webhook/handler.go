@@ -251,6 +251,24 @@ func (h *WebhookHandler) stopNotifications(ctx context.Context, userID string) {
 // groupNotice 被加進群組或聊天室時的說明（回覆免費，不佔推播額度）.
 const groupNotice = "我目前只支援一對一聊天，請加我好友後私訊我 😊"
 
+// panicReplyMessage [F1203-22] panic 後的固定回覆：不含使用者輸入，不宣稱已記錄或失敗，請使用者先確認再決定要不要重送.
+const panicReplyMessage = "處理時出了點狀況，請輸入「今日統計」確認內容，確認後再決定要不要重送。"
+
+// panicReplyTimeout [F1203-22] panic 後回覆的期限：脫離事件取消，只給短時間.
+const panicReplyTimeout = 3 * time.Second
+
+// replyAfterPanic [F1203-22] panic 後 best-effort 回固定句：沒有 ReplyToken（例如 unfollow）不回；
+// 回覆本身再 panic 也不外洩（先例 erasure.go 的 WithoutCancel 加逾時）.
+func (h *WebhookHandler) replyAfterPanic(ctx context.Context, replyToken string) {
+	defer func() { _ = recover() }()
+	if replyToken == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), panicReplyTimeout)
+	defer cancel()
+	_ = h.line.ReplyText(ctx, replyToken, panicReplyMessage)
+}
+
 // handleEventSafely 處理一則事件；任何 panic 只影響這一則，不會讓整個服務結束.
 func (h *WebhookHandler) handleEventSafely(ctx context.Context, event *models.Event) {
 	// [F37-08] 每個 LINE 事件一個隨機請求代號，同一則訊息的步驟 log 與 DB 寫入 log 共用.
@@ -258,6 +276,7 @@ func (h *WebhookHandler) handleEventSafely(ctx context.Context, event *models.Ev
 	defer func() {
 		if r := recover(); r != nil {
 			slog.ErrorContext(ctx, "panic while handling LINE event", "panic", fmt.Sprint(r), "stack", string(debug.Stack()), reqid.Attr(ctx))
+			h.replyAfterPanic(ctx, event.ReplyToken) // [F1203-22]
 		}
 	}()
 	if event.Type == "join" {
