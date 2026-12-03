@@ -124,14 +124,9 @@ func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool 
 	sport := fitness.LooksLikeWorkout(m.text)
 	// [F1203-37] 日期先判：未來日是計畫，不記錄、不叫 AI、不回教學句（取代 plan 與 guide 的出口）；
 	// 一句兩個日期或大前天（像運動才處理）回固定句、不寫入、不叫 AI.
-	offset, day := fitness.ParseDay(m.text)
-	switch {
-	case day == fitness.DayFuture:
-		logWorkoutNotRecorded(exitDayFuture, aiSkipped, m.text)
-		return false
-	case (day == fitness.DayConflict || day == fitness.DayUnsupported) && (strong || sport):
-		h.rejectDay(ctx, m.replyToken, m.text, day)
-		return true
+	offset, stop, handled := h.dayRoute(ctx, m, strong, sport)
+	if stop {
+		return handled
 	}
 	if !strong {
 		return h.guideOrPass(ctx, m, sport, exitPassed, aiSkipped)
@@ -157,7 +152,8 @@ func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool 
 	}
 	parsed := fitness.Parse(m.text)
 	if ruleRecordable(parsed) {
-		logWorkoutNotRecorded(exitOrOK(h.recordWorkout(ctx, m.userID, m.replyToken, parsed, workout.SourceText, offset), exitRuleRecorded), aiState, m.text)
+		exit := h.recordWorkout(ctx, m.userID, m.replyToken, parsed, workout.SourceText, offset)
+		logWorkoutNotRecorded(exitOrOK(exit, exitRuleRecorded), aiState, m.text)
 		return true
 	}
 	if res.Kind != "" {
@@ -170,6 +166,22 @@ func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool 
 		}
 	}
 	return h.guideOrPass(ctx, m, sport, exitPassed, aiState)
+}
+
+// dayRoute [F1203-37] strengthStep 最前面的日期判斷：stop=true 時 handled 就是 strengthStep 的回傳值.
+// 未來日是計畫：不記錄、不叫 AI、不回教學句（取代 plan 與 guide 的出口），落意圖/問答；
+// 一句兩個日期或大前天（像運動才處理）回固定句、不寫入、不叫 AI；其餘回要寫入的日期偏移（0、-1、-2）.
+func (h *WebhookHandler) dayRoute(ctx context.Context, m *textMessage, strong, sport bool) (offset int, stop, handled bool) {
+	offset, day := fitness.ParseDay(m.text)
+	switch {
+	case day == fitness.DayFuture:
+		logWorkoutNotRecorded(exitDayFuture, aiSkipped, m.text)
+		return 0, true, false
+	case (day == fitness.DayConflict || day == fitness.DayUnsupported) && (strong || sport):
+		h.rejectDay(ctx, m.replyToken, m.text, day)
+		return 0, true, true
+	}
+	return offset, false, false
 }
 
 // exitOrOK [F1203-40] 寫入函式回 "" = 寫入成功，這時 log 的出口取 ok 值（規則記成、組數退路記成）；否則沿用沒寫入的出口.
