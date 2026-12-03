@@ -1,9 +1,8 @@
 package workout_test
 
 import (
-	"testing"
-
 	"chatbot-go/internal/storage/database/workout"
+	"testing"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
