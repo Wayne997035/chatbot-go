@@ -27,6 +27,10 @@ func strengthSetsQuickReplies() []models.QuickReplyItem {
 // askStrengthSets [F1203-53] 動作與重量都寫了卻沒有可數的東西：回問組數，不寫入.
 // 仿 askDuration：沒有狀態後端或寫入失敗時回「請一次輸入」固定句；待記的原句只存在狀態裡，NEVER 進 log.
 func (h *WebhookHandler) askStrengthSets(ctx context.Context, m *textMessage) {
+	// [F1203-53] 對話狀態含重訓原句：刪除之後才處理到的回問不寫（與記餐追問同一個前置檢查）；寫入後仍有 guardAfterWrite.
+	if h.blockedByErasure(ctx, m.userID, m.replyToken) {
+		return
+	}
 	if !h.convManager.Available() {
 		_ = h.line.ReplyText(ctx, m.replyToken, strengthSetsNoStateMessage)
 		return

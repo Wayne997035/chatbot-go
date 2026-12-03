@@ -258,6 +258,24 @@ func wpStrengthAnswerCases(t *testing.T) {
 			t.Errorf("workouts=%d qa=%d, want 0/1", len(f.workouts.Items), len(f.qa.asked))
 		}
 	})
+	t.Run("M25 [F1203-53] an ask after data erasure writes no state", func(t *testing.T) {
+		fake := newHookRedis()
+		f := newStrengthFixture(t)
+		f.h.convManager = conversation.NewManager(fake.client(t))
+		markErased(t, f.h.erased, context.Background(), "U1")
+
+		f.h.handleTextMessage(sentMinuteAgo(), "U1", ask, "tok")
+
+		if reply := replyTextOf(t, f.api.lastReply(t)); !strings.Contains(reply, erasedMessage) {
+			t.Errorf("reply = %s, want erasedMessage", reply)
+		}
+		if n := fake.sets("conv:"); n != 0 || fake.has("conv:U1") {
+			t.Errorf("SET conv:* count = %d, conv:U1 present = %v, want 0/false (the pre-check must stop the write)", n, fake.has("conv:U1"))
+		}
+		if len(f.workouts.Items) != 0 {
+			t.Errorf("workouts = %+v, want none", f.workouts.Items)
+		}
+	})
 	t.Run("M24 [F1203-58] a bare weight answer neither changes the profile nor drops the pending lift", func(t *testing.T) {
 		f := newStrengthFixture(t)
 		wpStrengthWantAsked(t, f, f.send(t, ask), ask)
