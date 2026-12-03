@@ -106,6 +106,12 @@ func TestNonBodySentencesNeverUpdateProfile(t *testing.T) {
 		{"row29 food weight", "晚餐吃了50公斤的西瓜"},
 		{"row31 boyfriend age", "我男友 30歲 請我吃飯"},
 		{"row39 described weight", "我最近瘦到 65公斤"},
+		// 以下幾列的記錄行為屬於 F 節（回問組數、1下照記），這裡只斷言「不寫身體資料」.
+		{"row13 lift without count", "我今天深蹲60公斤"},
+		{"row34 one rep deadlift", "硬舉 140kg 1下"},
+		{"row36 gym sentence", "我健身房練深蹲 蹲了 100kg"},
+		{"row42 bought dumbbells", "我買了 20公斤啞鈴"},
+		{"row43 a moment then squat", "做一下深蹲 60公斤"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
