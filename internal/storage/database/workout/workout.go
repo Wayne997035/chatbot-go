@@ -16,17 +16,29 @@ const (
 	SourceScreenshot = "screenshot"
 )
 
+// Exercise [F1203-05] 一筆運動紀錄裡的單一動作明細（重訓）.
+type Exercise struct {
+	Name     string  `bson:"name"`
+	Sets     int     `bson:"sets,omitempty"` // 使用者寫的組數（預設 1 已套用）；EachSide 時為每側
+	Reps     int     `bson:"reps,omitempty"`
+	Seconds  int     `bson:"seconds,omitempty"`
+	WeightKG float64 `bson:"weightKg,omitempty"`
+	EachSide bool    `bson:"eachSide,omitempty"`
+}
+
 // Workout 一筆運動紀錄.
 type Workout struct {
-	ID          string    `bson:"_id"`
-	UserID      string    `bson:"userId"`
-	Activity    string    `bson:"activity"`
-	DurationMin float64   `bson:"durationMin"`
-	DistanceKM  float64   `bson:"distanceKm,omitempty"`
-	Calories    float64   `bson:"calories"`
-	Source      string    `bson:"source"`
-	DoneAt      time.Time `bson:"doneAt"`
-	CreateTime  time.Time `bson:"createTime"`
+	ID          string  `bson:"_id"`
+	UserID      string  `bson:"userId"`
+	Activity    string  `bson:"activity"`
+	DurationMin float64 `bson:"durationMin"`
+	DistanceKM  float64 `bson:"distanceKm,omitempty"`
+	Calories    float64 `bson:"calories"`
+	Source      string  `bson:"source"`
+	// Details [F1203-05] 重訓動作明細（選填）；舊文件沒有這個欄位解碼為 nil，不遷移.
+	Details    []Exercise `bson:"details,omitempty"`
+	DoneAt     time.Time  `bson:"doneAt"`
+	CreateTime time.Time  `bson:"createTime"`
 	// Version [F33-20] 樂觀鎖版本；舊文件沒有這個欄位視為 0. Update 成功時加 1.
 	Version int64 `bson:"version"`
 }

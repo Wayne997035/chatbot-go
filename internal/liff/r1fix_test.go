@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -188,7 +189,7 @@ func TestPutWorkoutNonZeroDurationCannotBecomeZero(t *testing.T) {
 	if res.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400: %s", res.Code, res.Body.String())
 	}
-	if f.workouts.Items[0] != before {
+	if !reflect.DeepEqual(f.workouts.Items[0], before) {
 		t.Errorf("a rejected edit must not change the record: %+v", f.workouts.Items[0])
 	}
 }

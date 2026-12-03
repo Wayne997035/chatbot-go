@@ -6,6 +6,7 @@ import (
 	"chatbot-go/internal/storage/database/workout"
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -325,6 +326,51 @@ func WorkoutRepositoryContract(t *testing.T, newRepo func(t *testing.T) workout.
 		again, _ := repo.FindByID(ctx, "U1", w.ID)
 		if !again.DoneAt.Equal(at(7, 30)) || !again.CreateTime.Equal(at(12, 5)) {
 			t.Errorf("stored %+v", again)
+		}
+	})
+
+	// [F1203-05] 動作明細可存可讀，且儲存庫與呼叫端不共用 slice.
+	t.Run("details round trip", func(t *testing.T) {
+		repo := newRepo(t)
+		want := []workout.Exercise{
+			{Name: "划船", Sets: 2, Reps: 10, Seconds: 30, WeightKG: 5.5, EachSide: true},
+			{Name: "棒式", Seconds: 30},
+		}
+		w := newWorkout("U1", at(12, 0), 48)
+		w.Activity = "重訓"
+		w.Details = []workout.Exercise{want[0], want[1]}
+		insert(t, repo, w)
+
+		got, err := repo.FindByUserBetween(ctx, "U1", day, at(24, 0))
+		if err != nil || len(got) != 1 {
+			t.Fatalf("find: %+v err %v", got, err)
+		}
+		if !reflect.DeepEqual(got[0].Details, want) {
+			t.Fatalf("details after round trip = %+v, want %+v", got[0].Details, want)
+		}
+
+		// 存入方向：改呼叫端那筆的 slice，讀回值不變.
+		w.Details[0].Sets = 99
+		again, _ := repo.FindByUserBetween(ctx, "U1", day, at(24, 0))
+		if len(again) != 1 || !reflect.DeepEqual(again[0].Details, want) {
+			t.Fatalf("changing the caller's slice after insert changed the stored details: %+v", again)
+		}
+
+		// 讀出方向：改回傳的 slice，再讀一次不變.
+		got[0].Details[0].Name = "改掉"
+		third, _ := repo.FindByUserBetween(ctx, "U1", day, at(24, 0))
+		if len(third) != 1 || !reflect.DeepEqual(third[0].Details, want) {
+			t.Fatalf("changing a returned slice changed the stored details: %+v", third)
+		}
+
+		// 沒帶明細的紀錄讀回 nil（len==0 不夠；Mongo 版 omitempty 解碼同為 nil）.
+		plain := insert(t, repo, newWorkout("U2", at(13, 0), 100))
+		found, err := repo.FindByID(ctx, "U2", plain.ID)
+		if err != nil || found == nil {
+			t.Fatalf("find by ID: %+v err %v", found, err)
+		}
+		if found.Details != nil {
+			t.Errorf("a workout without details must read back Details == nil, got %#v", found.Details)
 		}
 	})
 }
