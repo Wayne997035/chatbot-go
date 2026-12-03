@@ -104,3 +104,39 @@ func TestNeedsStrengthAI(t *testing.T) {
 		})
 	}
 }
+
+// [F1203-38] TestHasRecordSignal 規格 A24：有「數字＋單位」才算紀錄訊號；沒有數字的運動句、「1下」「兩個啞鈴」「五公斤」「3點」都不算.
+func TestHasRecordSignal(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+		want bool
+	}{
+		{"minutes", "30分鐘", true},
+		{"hours", "1小時", true},
+		{"half hour", "半小時", true},
+		{"km", "5公里", true},
+		{"sets", "2組", true},
+		{"reps", "10下", true},
+		{"seconds", "30秒", true},
+		{"times in chinese numerals", "三次", true},
+		{"calories", "200大卡", true},
+		{"chinese minutes", "跑了三十分鐘", true},
+		{"one rep is not a signal", "1下", false},
+		{"afternoon is not reps", "3下午", false},
+		{"two dumbbells has no unit", "兩個啞鈴", false},
+		{"weight only", "五公斤", false},
+		{"o'clock", "3點", false},
+		{"sport word only", "運動", false},
+		{"user chat sentence", "看來運動不夠多", false},
+		{"lexicon without number", "今天練了深蹲", false},
+		{"empty", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := HasRecordSignal(tc.text); got != tc.want {
+				t.Errorf("HasRecordSignal(%q) = %v, want %v", tc.text, got, tc.want)
+			}
+		})
+	}
+}

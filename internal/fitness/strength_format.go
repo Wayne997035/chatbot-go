@@ -18,6 +18,8 @@ type StrengthReply struct {
 	Estimate    *StrengthEstimate
 	Fallback    bool
 	Comment     string
+	// DayLabel [F1203-34] 補記的日期字（「昨天的」「前天的」），今天為空.
+	DayLabel string
 }
 
 // strengthEstimateLabel 估算行開頭，標明分鐘是依組數估的.
@@ -36,7 +38,7 @@ const strengthLinesBudget = 2500
 //
 // 整則不自行截斷（最後一道保險是 models.NewText）.
 func FormatStrengthReply(r StrengthReply) string {
-	base := FormatRecorded(r.Workout, r.WeightKG, r.TodayBurned, false)
+	base := FormatRecordedAt(r.Workout, r.WeightKG, r.TodayBurned, false, r.DayLabel)
 	head, rest, found := strings.Cut(base, "\n")
 	if !found {
 		return base

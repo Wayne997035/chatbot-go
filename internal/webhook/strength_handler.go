@@ -8,7 +8,6 @@ import (
 	"chatbot-go/internal/storage/database/workout"
 	"context"
 	"log/slog"
-	"math"
 	"time"
 )
 
@@ -142,16 +141,16 @@ func (h *WebhookHandler) parseStrength(ctx context.Context, m *textMessage) (fit
 // applyStrengthResult [F1203-06] AI 回了重訓明細：使用者寫了總時間照寫的記，否則依組數估算；回傳 false = 估算不成立（視同 AI 失敗）.
 func (h *WebhookHandler) applyStrengthResult(ctx context.Context, m *textMessage, res *fitness.StrengthResult) bool {
 	var est *fitness.StrengthEstimate
-	duration := 0.0
-	if res.TotalMinutes > 0 {
-		duration = math.Round(res.TotalMinutes*10) / 10
-	} else {
-		e, good := fitness.EstimateFromExercises(res.Exercises)
-		if !good {
+	var e fitness.StrengthEstimate
+	if res.TotalMinutes <= 0 {
+		var good bool
+		if e, good = fitness.EstimateFromExercises(res.Exercises); !good {
 			return false
 		}
-		duration, est = e.DurationMin, &e
+		est = &e
 	}
+	// [F1203-41] 最終分鐘的決策抽到 fitness.FinalMinutes（評測共用）.
+	duration := fitness.FinalMinutes(*res, e)
 	h.recordStrength(ctx, m.userID, m.replyToken, res, duration, est)
 	return true
 }
