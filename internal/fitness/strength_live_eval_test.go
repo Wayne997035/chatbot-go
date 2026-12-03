@@ -4,7 +4,7 @@ package fitness
 
 // [F1203-11] 重訓解析真模型重播：期望值來自規格與決策（每組 1 分鐘、秒數照給、單邊 ×2），不是模型輸出的觀測值.
 // 平常的 go test 與 CI 不會編進來；由使用者在場時手動跑（金鑰放在自己的憑證目錄，用 *_API_KEY_FILE 指過去）：
-//   bash scripts/liveeval/run_liveeval.sh <worktree> ./internal/fitness/ TestLive
+//   go test -tags liveeval -run TestLive -count=1 ./internal/fitness/
 // 金鑰只在程式內使用，不印出；一把都沒有直接失敗，不准 SKIP.
 
 import (

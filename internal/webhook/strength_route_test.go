@@ -137,7 +137,7 @@ func TestStrengthSkipsPlanAndQuestion(t *testing.T) {
 	})
 }
 
-// [F1203-12] AC-23 既有運動句的行為與 7a36084 一字相同（黃金值錄自改前的樹：.reviews/strength/golden-7a36084.txt）；AI 一律 0 次.
+// [F1203-12] AC-23 既有運動句的行為與 7a36084 一字相同（黃金值錄自改前 7a36084 的實際輸出）；AI 一律 0 次.
 func TestStrengthRegressionTable(t *testing.T) {
 	tests := []struct {
 		text     string
