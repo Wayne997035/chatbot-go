@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // ProfileUpdate 從文字解析出的身體資料；0 / 空字串表示這次沒提到.
@@ -34,29 +35,104 @@ const (
 	minAge, maxAge       = 10, 100
 )
 
+// [F1203-48] 整句規則：關鍵字片段（含它後面可有可無的單位）與單位型、單獨男/女片段；殘留字分析時，片段不論數值是否在範圍內都先拿掉.
+var (
+	reWeightFrag  = regexp.MustCompile(`體重\D{0,3}?\d{2,3}(?:\.\d+)?\s*(?:公斤|kg)?`)
+	reHeightFrag  = regexp.MustCompile(`身高\D{0,3}?\d{3}(?:\.\d+)?\s*(?:公分|cm)?`)
+	reAgeFrag     = regexp.MustCompile(`年齡\D{0,3}?\d{1,3}\s*歲?`)
+	reSexKeyword  = regexp.MustCompile(`性別\D{0,2}?(男|女)(?:生|性)?`)
+	reSexBare     = regexp.MustCompile(`(男|女)(?:生|性)?`)
+	keywordFrags  = []*regexp.Regexp{reWeightFrag, reHeightFrag, reAgeFrag, reSexKeyword}
+	unitFrags     = []*regexp.Regexp{reWeightUnit, reHeightUnit, reAge, reSexBare}
+	profileNoise  = "，,。.！!？?、～~：:；;（）()"
+	profileFiller = strings.NewReplacer(profileFillerPairs()...)
+)
+
+// profileFillers 身體資料句裡不影響意思的贅字；整句還剩這些以外的字就不是單純的身體資料.
+var profileFillers = []string{
+	"我", "現在", "目前", "是", "有", "的", "了", "約", "大概", "今年", "已經",
+	"喔", "啦", "囉", "哦", "唷", "呢", "吧",
+}
+
+func profileFillerPairs() []string {
+	pairs := make([]string, 0, len(profileFillers)*2)
+	for _, w := range profileFillers {
+		pairs = append(pairs, w, "")
+	}
+	return pairs
+}
+
+// isBodyOnly 拿掉所有片段、贅字、空白與標點後什麼都不剩 = 整句只有身體資料.
+func isBodyOnly(s string) bool {
+	for _, re := range keywordFrags {
+		s = re.ReplaceAllString(s, "")
+	}
+	for _, re := range unitFrags {
+		s = re.ReplaceAllString(s, "")
+	}
+	s = profileFiller.Replace(s)
+	rest := strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || strings.ContainsRune(profileNoise, r) {
+			return -1
+		}
+		return r
+	}, s)
+	return rest == ""
+}
+
+// inRange 在範圍內才回傳該值，否則 0.
+func inRange(v, lo, hi float64) float64 {
+	if v >= lo && v <= hi {
+		return v
+	}
+	return 0
+}
+
 // ParseProfile 解析「體重 70 身高 170 30歲 男」之類的設定；沒有可用欄位時 ok 為 false.
+// [F1203-48] 有寫關鍵字的片段一律採用；單位型（65公斤）與單獨的男/女只在整句都是身體資料時採用.
 func ParseProfile(text string) (ProfileUpdate, bool) {
 	s := normalize(text)
 	if !containsAny(s, profileTokens) {
 		return ProfileUpdate{}, false
 	}
-	var u ProfileUpdate
-	if v := firstNumber(s, reWeight, reWeightUnit); v >= minWeight && v <= maxWeight {
-		u.WeightKG = v
+	u := ProfileUpdate{
+		WeightKG: inRange(firstNumber(s, reWeight), minWeight, maxWeight),
+		HeightCM: inRange(firstNumber(s, reHeight), minHeight, maxHeight),
+		Age:      int(inRange(firstNumber(s, reAgeKeyword), minAge, maxAge)),
 	}
-	if v := firstNumber(s, reHeight, reHeightUnit); v >= minHeight && v <= maxHeight {
-		u.HeightCM = v
+	if m := reSexKeyword.FindStringSubmatch(s); m != nil {
+		u.Sex = sexOf(m[1])
 	}
-	if v := int(firstNumber(s, reAge, reAgeKeyword)); v >= minAge && v <= maxAge {
-		u.Age = v
-	}
-	switch {
-	case strings.Contains(s, "男"):
-		u.Sex = profile.SexMale
-	case strings.Contains(s, "女"):
-		u.Sex = profile.SexFemale
+	bodyOnly := isBodyOnly(s)
+	if bodyOnly {
+		u.fillFromUnits(s)
 	}
 	return u, u.WeightKG > 0 || u.HeightCM > 0 || u.Age > 0 || u.Sex != ""
+}
+
+// fillFromUnits 整句只有身體資料時，補上單位型與單獨男/女的欄位（關鍵字已填的欄位不覆蓋）.
+func (u *ProfileUpdate) fillFromUnits(s string) {
+	if u.WeightKG == 0 {
+		u.WeightKG = inRange(firstNumber(s, reWeightUnit), minWeight, maxWeight)
+	}
+	if u.HeightCM == 0 {
+		u.HeightCM = inRange(firstNumber(s, reHeightUnit), minHeight, maxHeight)
+	}
+	if u.Age == 0 {
+		u.Age = int(inRange(firstNumber(s, reAge), minAge, maxAge))
+	}
+	if u.Sex == "" {
+		if m := reSexBare.FindStringSubmatch(s); m != nil {
+			u.Sex = sexOf(m[1])
+		}
+	}
+}
+
+func sexOf(c string) string {
+	if c == "男" {
+		return profile.SexMale
+	}
+	return profile.SexFemale
 }
 
 func firstNumber(s string, patterns ...*regexp.Regexp) float64 {
