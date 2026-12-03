@@ -3,8 +3,10 @@ package webhook
 import (
 	"chatbot-go/internal/conversation"
 	"chatbot-go/internal/fitness"
+	"chatbot-go/internal/intent"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -375,4 +377,69 @@ func TestOneRepAndRepsOnly(t *testing.T) {
 			t.Errorf("reply=%q workouts=%d state=%+v, want no ask, no write, no state", reply, len(f.workouts.Items), wpStrengthState(t, f))
 		}
 	})
+}
+
+// wpStrengthIntentFixture 重訓 fixture 加上固定結果的意圖分類器（只有分類器是假的，其餘照真實路由）.
+func wpStrengthIntentFixture(t *testing.T, res intent.Result, answers ...string) (*strengthFixture, *fakeClassifier) {
+	t.Helper()
+	f := newStrengthFixture(t, answers...)
+	fc := &fakeClassifier{res: res}
+	f.h.WithIntent(fc)
+	return f, fc
+}
+
+// wpStrengthLogWorkout 分類器判成「記運動、高信心」.
+var wpStrengthLogWorkout = intent.Result{Intent: intent.LogWorkout, Confidence: intent.ConfidenceHigh}
+
+// [F1203-57] 含時段字的重訓句：意圖判成記運動時走重訓路徑；餐點、問句、修改句、未來計畫不記成重訓（規格 Input table 45-49、M20）.
+func TestTimeOfDayLiftViaIntent(t *testing.T) {
+	const lift = "今天下午臥推 50公斤 5下"
+	t.Run("row45 log_workout records via the lift path", func(t *testing.T) {
+		f, fc := wpStrengthIntentFixture(t, wpStrengthLogWorkout, wpStrengthSquatAnswer)
+		f.send(t, lift)
+		if w := f.oneWorkout(t); w.Source != "ai" || w.Activity != "重訓" {
+			t.Errorf("workout = %+v, want a 重訓 record from the AI", w)
+		}
+		if len(fc.remaining) != 1 || len(f.profiles.Items) != 0 {
+			t.Errorf("intent calls=%d profiles=%+v, want 1 call and no profile", len(fc.remaining), f.profiles.Items)
+		}
+	})
+	t.Run("M20 intent none falls to the assistant", func(t *testing.T) {
+		f, fc := wpStrengthIntentFixture(t, intent.Result{Intent: intent.None, Confidence: intent.ConfidenceHigh}, wpStrengthSquatAnswer)
+		f.send(t, lift)
+		if len(f.workouts.Items) != 0 || len(f.profiles.Items) != 0 || len(f.qa.asked) != 1 || f.fake.callCount() != 0 || len(fc.remaining) != 1 {
+			t.Errorf("workouts=%d profiles=%d qa=%d strengthAI=%d intent=%d, want 0/0/1/0/1",
+				len(f.workouts.Items), len(f.profiles.Items), len(f.qa.asked), f.fake.callCount(), len(fc.remaining))
+		}
+	})
+	t.Run("row46 meal sentence is not recorded as a lift", func(t *testing.T) {
+		f, _ := wpStrengthIntentFixture(t, wpStrengthLogWorkout, wpStrengthSquatAnswer)
+		f.send(t, "晚上吃了雞胸肉 深蹲 3組")
+		wpStrengthNothingRecorded(t, f)
+	})
+	t.Run("row47 question is not recorded as a lift", func(t *testing.T) {
+		f, _ := wpStrengthIntentFixture(t, wpStrengthLogWorkout, wpStrengthSquatAnswer)
+		f.send(t, "下午臥推 50公斤 5下 熱量多少？")
+		wpStrengthNothingRecorded(t, f)
+	})
+	t.Run("row49 tomorrow plan is rejected", func(t *testing.T) {
+		f, _ := wpStrengthIntentFixture(t, wpStrengthLogWorkout, wpStrengthSquatAnswer)
+		f.send(t, "明天下午深蹲 60公斤 5下")
+		wpStrengthNothingRecorded(t, f)
+	})
+	for i, text := range []string{"中午深蹲改成 5組", "晚上深蹲改成 3組"} {
+		t.Run(fmt.Sprintf("M20-edit-%d edit sentence is not recorded as a new lift", i+1), func(t *testing.T) {
+			f, _ := wpStrengthIntentFixture(t, wpStrengthLogWorkout, wpStrengthSquatAnswer)
+			f.send(t, text)
+			wpStrengthNothingRecorded(t, f)
+		})
+	}
+}
+
+// wpStrengthNothingRecorded 斷言沒有運動紀錄、沒有身體資料、沒叫重訓 AI.
+func wpStrengthNothingRecorded(t *testing.T, f *strengthFixture) {
+	t.Helper()
+	if len(f.workouts.Items) != 0 || len(f.profiles.Items) != 0 || f.fake.callCount() != 0 {
+		t.Errorf("workouts=%+v profiles=%+v strengthAI=%d, want none", f.workouts.Items, f.profiles.Items, f.fake.callCount())
+	}
 }
