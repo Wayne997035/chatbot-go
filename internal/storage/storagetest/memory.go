@@ -223,17 +223,17 @@ func (s *Workouts) FindByUserBetween(_ context.Context, userID string, from, to 
 	return out, nil
 }
 
-// DeleteLatest 刪除 since 之後運動時間最晚的一筆.
+// DeleteLatest 刪除 since 之後最後「記錄」的一筆（依建立時間，與 Mongo 實作、Meals 假件一致）.
 func (s *Workouts) DeleteLatest(_ context.Context, userID string, since time.Time) (*workout.Workout, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	latest := -1
 	for i := range s.Items {
 		w := &s.Items[i]
-		if w.UserID != userID || w.DoneAt.Before(since) {
+		if w.UserID != userID || w.CreateTime.Before(since) {
 			continue
 		}
-		if latest < 0 || !w.DoneAt.Before(s.Items[latest].DoneAt) {
+		if latest < 0 || !w.CreateTime.Before(s.Items[latest].CreateTime) {
 			latest = i
 		}
 	}

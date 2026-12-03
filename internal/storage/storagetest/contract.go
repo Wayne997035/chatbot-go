@@ -217,7 +217,7 @@ func MealRepositoryContract(t *testing.T, newRepo func(t *testing.T) meal.MealRe
 func WorkoutRepositoryContract(t *testing.T, newRepo func(t *testing.T) workout.WorkoutRepository) {
 	ctx := context.Background()
 	newWorkout := func(userID string, doneAt time.Time, calories float64) *workout.Workout {
-		return &workout.Workout{UserID: userID, Activity: "跑步", DurationMin: 30, Calories: calories, Source: workout.SourceText, DoneAt: doneAt}
+		return &workout.Workout{UserID: userID, Activity: "跑步", DurationMin: 30, Calories: calories, Source: workout.SourceText, DoneAt: doneAt, CreateTime: doneAt}
 	}
 	insert := func(t *testing.T, repo workout.WorkoutRepository, w *workout.Workout) *workout.Workout {
 		t.Helper()
@@ -264,6 +264,22 @@ func WorkoutRepositoryContract(t *testing.T, newRepo func(t *testing.T) workout.
 		theirs, _ := repo.FindByUserBetween(ctx, "U2", day, at(24, 0))
 		if len(mine) != 0 || len(theirs) != 1 {
 			t.Errorf("mine=%d theirs=%d", len(mine), len(theirs))
+		}
+	})
+
+	// [F1203-35] SE48-01：「最後記錄的一筆」依建立時間，不是 doneAt：補記早上那筆（doneAt 09:00、記錄在 19:00）要先被刪到.
+	t.Run("delete latest picks the last one logged, not the latest doneAt", func(t *testing.T) {
+		repo := newRepo(t)
+		insert(t, repo, newWorkout("U1", at(18, 0), 300)) // 今天傍晚那筆，18:00 記錄
+		backfill := newWorkout("U1", at(9, 0), 200)       // 補記早上的運動，19:00 才記錄
+		backfill.CreateTime = at(19, 0)
+		insert(t, repo, backfill)
+		got, err := repo.DeleteLatest(ctx, "U1", at(10, 0))
+		if err != nil || got == nil || got.Calories != 200 {
+			t.Fatalf("deleted %+v err %v, want the back-filled workout (200 kcal)", got, err)
+		}
+		if left, _ := repo.FindByUserBetween(ctx, "U1", day, at(24, 0)); len(left) != 1 || left[0].Calories != 300 {
+			t.Errorf("the evening workout must stay: %+v", left)
 		}
 	})
 
