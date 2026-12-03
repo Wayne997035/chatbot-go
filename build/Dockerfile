@@ -9,7 +9,8 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
 
 # Runtime
 FROM alpine:3.23
-RUN apk add --no-cache tzdata ca-certificates wget
+# [F1203-28] 上游修正版（busybox、openssl）先於官方 alpine 映像重建；先 upgrade，映像掃描才不會掃到已修正的基底漏洞.
+RUN apk upgrade --no-cache && apk add --no-cache tzdata ca-certificates wget
 ENV TZ=Asia/Taipei
 WORKDIR /app
 RUN addgroup -S appgroup \
