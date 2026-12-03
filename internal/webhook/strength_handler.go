@@ -44,13 +44,16 @@ func ruleRecordable(p *fitness.Parsed) bool {
 	return p.Activity != nil && p.HasAmount()
 }
 
-// rowingActivityName 活動表（fitness.activities）裡划船的正名；與重訓同屬走重訓路徑的活動.
-const rowingActivityName = "划船"
+// 活動表（fitness.activities）裡重訓與划船的正名；兩者同屬走重訓路徑的活動.
+const (
+	strengthActivityName = "重訓"
+	rowingActivityName   = "划船"
+)
 
 // activityIsStrength 文字對到的活動是重訓或划船.
 func activityIsStrength(text string) bool {
 	a := fitness.FindActivity(text)
-	return a != nil && (a.Name == "重訓" || a.Name == rowingActivityName)
+	return a != nil && (a.Name == strengthActivityName || a.Name == rowingActivityName)
 }
 
 // fallbackOK [F1203-06] 依組數數的退路只在句子有重訓訊號時啟用：只有句型的「我買了兩組沙發」不記成重訓.
@@ -190,7 +193,7 @@ func (h *WebhookHandler) writeStrength(ctx context.Context, userID, replyToken s
 	}
 	now := time.Now()
 	w := &workout.Workout{
-		UserID: userID, Activity: "重訓", DurationMin: e.durationMin, Calories: calories,
+		UserID: userID, Activity: strengthActivityName, DurationMin: e.durationMin, Calories: calories,
 		Source: e.source, Details: e.details, DurationBasis: e.durationBasis(), DoneAt: now, CreateTime: now,
 	}
 	// [F1203-16] 寫入段走共用 helper（與 recordWorkout 同一份）.
