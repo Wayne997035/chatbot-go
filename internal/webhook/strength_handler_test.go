@@ -321,10 +321,10 @@ func strengthWriteVariants() []guardVariant {
 				Kind: fitness.StrengthKindStrength, Comment: "評價",
 				Exercises: []workout.Exercise{{Name: "深蹲", Sets: 3, Reps: 10}},
 			}
-			e.h.recordStrength(ctx, guardUID, "tok", res, 30, nil)
+			e.h.recordStrength(ctx, guardUID, "tok", res, 30, nil, 0)
 		}},
 		{name: "sets_fallback", act: func(e *guardEnv, ctx context.Context) {
-			e.h.recordSetsFallback(ctx, guardUID, "tok", strengthSampleEstimate())
+			e.h.recordSetsFallback(ctx, guardUID, "tok", strengthSampleEstimate(), 0)
 		}},
 	}
 }
@@ -366,7 +366,7 @@ func TestWriteGuardRecordStrength(t *testing.T) {
 func TestWriteGuardRecordStrengthBlockedBeforeInsert(t *testing.T) {
 	// [F1203-16] 加一般運動 variant（rule_workout）：第一層防護原本只測重訓兩條路徑.
 	ruleWorkout := guardVariant{name: "rule_workout", act: func(e *guardEnv, ctx context.Context) {
-		e.h.recordWorkout(ctx, guardUID, "tok", &fitness.Parsed{Activity: fitness.ActivityByName("跑步"), DurationMin: 30}, workout.SourceText)
+		e.h.recordWorkout(ctx, guardUID, "tok", &fitness.Parsed{Activity: fitness.ActivityByName("跑步"), DurationMin: 30}, workout.SourceText, 0)
 	}}
 	for _, v := range append(strengthWriteVariants(), ruleWorkout) {
 		t.Run(v.name, func(t *testing.T) {

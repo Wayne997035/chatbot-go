@@ -60,6 +60,35 @@ func fallbackOK(text string) bool {
 	return fitness.HasStrengthLexicon(text) || activityIsStrength(text)
 }
 
+// [F1203-40] 沒寫入（或非 AI 寫入）的出口名稱，log 與回傳值共用.
+const (
+	exitQuestion       = "question"
+	exitIntentGate     = "intent_gate"
+	exitPlan           = "plan"
+	exitDayFuture      = "day_future"
+	exitDayConflict    = "day_conflict"
+	exitDayUnsupported = "day_unsupported"
+	exitPassed         = "passed"
+	exitGuide          = "guide"
+	exitRuleRecorded   = "rule_recorded"
+	exitSetsFallback   = "sets_fallback"
+	exitImplausible    = "implausible"
+	exitWriteFailed    = "write_failed"
+	exitAskDuration    = "ask_duration"
+)
+
+// [F1203-40] log 的 ai 欄取值.
+const (
+	aiOK          = "ok"
+	aiOff         = "off"
+	aiBudget      = "budget"
+	aiDailyLimit  = "daily_limit"
+	aiFailed      = "failed"
+	aiNotStrength = "not_strength"
+	aiEstInvalid  = "estimate_invalid"
+	aiSkipped     = "skipped"
+)
+
 // strengthEntry 一筆要寫入的重訓紀錄的材料.
 type strengthEntry struct {
 	details     []workout.Exercise
@@ -89,16 +118,17 @@ func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool 
 	if nutrition.LooksLikePlan(m.text) {
 		return h.guideOrPass(ctx, m, sport)
 	}
-	res, ok := h.parseStrength(ctx, m)
+	offset, _ := fitness.ParseDay(m.text)
+	res, ok, _ := h.parseStrength(ctx, m)
 	if ok {
-		if h.applyStrengthResult(ctx, m, &res) {
+		if _, good := h.applyStrengthResult(ctx, m, &res, offset); good {
 			return true
 		}
 		res.Kind = "" // 估算失敗視同 AI 失敗（不是「AI 答了非重訓」）
 	}
 	parsed := fitness.Parse(m.text)
 	if ruleRecordable(parsed) {
-		h.recordWorkout(ctx, m.userID, m.replyToken, parsed, workout.SourceText)
+		h.recordWorkout(ctx, m.userID, m.replyToken, parsed, workout.SourceText, offset)
 		return true
 	}
 	if res.Kind != "" {
@@ -106,7 +136,7 @@ func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool 
 	}
 	if fallbackOK(m.text) {
 		if c, good := fitness.CountSetsRule(m.text); good {
-			h.replyFallback(ctx, m, c)
+			h.replyFallback(ctx, m, c, offset)
 			return true
 		}
 	}
@@ -124,81 +154,107 @@ func (h *WebhookHandler) guideOrPass(ctx context.Context, m *textMessage, sport 
 
 // parseStrength [F1203-06] 叫 AI 一次；任一前置不過（parser 為 nil、這則訊息的額度用完、每日 20 次用完）都視為失敗（Kind 為空）.
 // 順序固定：額度 → 每日計數 → 輸入中 → 解析；額度用完不白扣每日計數.
-func (h *WebhookHandler) parseStrength(ctx context.Context, m *textMessage) (fitness.StrengthResult, bool) {
-	if h.strength == nil || !ai.CanSpend(ctx, false) || !h.withinDailyLimit(ctx, "strength:count", m.userID, h.limits.strength()) {
-		return fitness.StrengthResult{}, false
+// aiState 是 [F1203-40] log 的 ai 欄：ok / off / budget / daily_limit / failed / not_strength.
+func (h *WebhookHandler) parseStrength(ctx context.Context, m *textMessage) (res fitness.StrengthResult, ok bool, aiState string) {
+	switch {
+	case h.strength == nil:
+		return fitness.StrengthResult{}, false, aiOff
+	case !ai.CanSpend(ctx, false):
+		return fitness.StrengthResult{}, false, aiBudget
+	case !h.withinDailyLimit(ctx, "strength:count", m.userID, h.limits.strength()):
+		return fitness.StrengthResult{}, false, aiDailyLimit
 	}
 	// [F1203-23] 動畫秒數由 AI 逾時推得，涵蓋整段等待.
 	if err := h.line.StartLoading(ctx, m.userID, loadingSecondsFor(h.strength.Timeout())); err != nil {
 		slog.Debug("start loading animation", "error", err)
 	}
-	res, parsed := h.strength.Parse(ctx, m.text)
+	res, ok = h.strength.Parse(ctx, m.text)
 	// log 只記類別、動作數與供應商，不記原文、動作名、評價或 userID.
 	slog.Info("strength parsed", "kind", res.Kind, "exercises", len(res.Exercises), "provider", res.Provider)
-	return res, parsed
+	switch {
+	case ok:
+		return res, true, aiOK
+	case res.Kind != "":
+		return res, false, aiNotStrength
+	default:
+		return res, false, aiFailed
+	}
 }
 
-// applyStrengthResult [F1203-06] AI 回了重訓明細：使用者寫了總時間照寫的記，否則依組數估算；回傳 false = 估算不成立（視同 AI 失敗）.
-func (h *WebhookHandler) applyStrengthResult(ctx context.Context, m *textMessage, res *fitness.StrengthResult) bool {
+// applyStrengthResult [F1203-06] AI 回了重訓明細：使用者寫了總時間照寫的記，否則依組數估算.
+// good=false = 估算不成立（視同 AI 失敗）；good=true 時 exit 為 "" = 寫入成功，否則是沒寫入的 exit.
+func (h *WebhookHandler) applyStrengthResult(
+	ctx context.Context, m *textMessage, res *fitness.StrengthResult, dayOffset int,
+) (exit string, good bool) {
 	var est *fitness.StrengthEstimate
 	var e fitness.StrengthEstimate
 	if res.TotalMinutes <= 0 {
-		var good bool
-		if e, good = fitness.EstimateFromExercises(res.Exercises); !good {
-			return false
+		var estOK bool
+		if e, estOK = fitness.EstimateFromExercises(res.Exercises); !estOK {
+			return "", false
 		}
 		est = &e
 	}
 	// [F1203-41] 最終分鐘的決策抽到 fitness.FinalMinutes（評測共用）.
 	duration := fitness.FinalMinutes(*res, e)
-	h.recordStrength(ctx, m.userID, m.replyToken, res, duration, est)
-	return true
+	return h.recordStrength(ctx, m.userID, m.replyToken, res, duration, est, dayOffset), true
 }
 
-// replyFallback [F1203-06] AI 不可用時依組數數：超出範圍回數字不合理句、不記.
-func (h *WebhookHandler) replyFallback(ctx context.Context, m *textMessage, c fitness.SetCount) {
+// replyFallback [F1203-06] AI 不可用時依組數數：超出範圍回數字不合理句、不記；回傳 "" = 已寫入，否則是沒寫入的 exit.
+func (h *WebhookHandler) replyFallback(ctx context.Context, m *textMessage, c fitness.SetCount, dayOffset int) string {
 	est, good := fitness.EstimateFromCount(c)
 	if !good {
 		_ = h.line.ReplyText(ctx, m.replyToken, implausibleWorkoutMessage, activityQuickReplies()...)
-		return
+		return exitImplausible
 	}
-	h.recordSetsFallback(ctx, m.userID, m.replyToken, &est)
+	return h.recordSetsFallback(ctx, m.userID, m.replyToken, &est, dayOffset)
 }
 
-// recordStrength [F1203-06] AI 解析成功的重訓紀錄：Source=ai、附動作明細與評價.
+// recordStrength [F1203-06] AI 解析成功的重訓紀錄：Source=ai、附動作明細與評價；回傳值同 writeStrength.
 func (h *WebhookHandler) recordStrength(
 	ctx context.Context, userID, replyToken string, res *fitness.StrengthResult, durationMin float64, est *fitness.StrengthEstimate,
-) {
-	h.writeStrength(ctx, userID, replyToken, &strengthEntry{
+	dayOffset int,
+) string {
+	return h.writeStrength(ctx, userID, replyToken, &strengthEntry{
 		details: res.Exercises, durationMin: durationMin, estimate: est, comment: res.Comment, source: workout.SourceAI,
-	})
+	}, dayOffset)
 }
 
-// recordSetsFallback [F1203-06] 依組數數的退路：Source=text、沒有明細與評價.
-func (h *WebhookHandler) recordSetsFallback(ctx context.Context, userID, replyToken string, est *fitness.StrengthEstimate) {
-	h.writeStrength(ctx, userID, replyToken, &strengthEntry{
+// recordSetsFallback [F1203-06] 依組數數的退路：Source=text、沒有明細與評價；回傳值同 writeStrength.
+func (h *WebhookHandler) recordSetsFallback(
+	ctx context.Context, userID, replyToken string, est *fitness.StrengthEstimate, dayOffset int,
+) string {
+	return h.writeStrength(ctx, userID, replyToken, &strengthEntry{
 		durationMin: est.DurationMin, estimate: est, source: workout.SourceText, fallback: true,
-	})
+	}, dayOffset)
 }
 
 // writeStrength [F1203-06] 兩條重訓寫入路徑共用的寫入段，順序與 recordWorkout 相同：
 // 數值檢查 → blockedByErasure → Insert → guardAfterWrite（只補刪這次寫的那筆）→ 失敗回覆 → 今日合計 → 快速回覆.
-func (h *WebhookHandler) writeStrength(ctx context.Context, userID, replyToken string, e *strengthEntry) {
+// 回傳 "" = 已寫入；否則是沒寫入的 exit（implausible / write_failed）.
+func (h *WebhookHandler) writeStrength(ctx context.Context, userID, replyToken string, e *strengthEntry, dayOffset int) string {
 	weight := h.weightOf(ctx, userID)
 	calories := fitness.StrengthCalories(e.durationMin, weight)
 	if !fitness.Plausible(e.durationMin, 0, calories) {
 		_ = h.line.ReplyText(ctx, replyToken, implausibleWorkoutMessage, activityQuickReplies()...)
-		return
+		return exitImplausible
 	}
-	now := time.Now()
+	// [F1203-34] now 取一次（h.dailyNow），DoneAt 依日期往前推，CreateTime 與今日合計用同一個 now.
+	now := h.dailyNow()
+	doneAt := nutrition.MealTime(now, "", dayOffset)
 	w := &workout.Workout{
 		UserID: userID, Activity: strengthActivityName, DurationMin: e.durationMin, Calories: calories,
-		Source: e.source, Details: e.details, DurationBasis: e.durationBasis(), DoneAt: now, CreateTime: now,
+		Source: e.source, Details: e.details, DurationBasis: e.durationBasis(), DoneAt: doneAt, CreateTime: now,
 	}
+	dayLabel := nutrition.DayPrefix(doneAt, now)
 	// [F1203-16] 寫入段走共用 helper（與 recordWorkout 同一份）.
-	h.writeWorkoutRecord(ctx, userID, replyToken, w, func(todayBurned float64) string {
+	if !h.writeWorkoutRecord(ctx, userID, replyToken, w, now, func(todayBurned float64) string {
 		return fitness.FormatStrengthReply(fitness.StrengthReply{
 			Workout: w, WeightKG: weight, TodayBurned: todayBurned, Estimate: e.estimate, Fallback: e.fallback, Comment: e.comment,
+			DayLabel: dayLabel,
 		})
-	})
+	}) {
+		return exitWriteFailed
+	}
+	return ""
 }

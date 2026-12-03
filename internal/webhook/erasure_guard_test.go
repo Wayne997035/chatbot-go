@@ -1390,7 +1390,7 @@ func TestWriteGuardRecordWorkout(t *testing.T) {
 		act: func(e *guardEnv, ctx context.Context) {
 			e.h.recordWorkout(ctx, guardUID, "tok", &fitness.Parsed{
 				Activity: fitness.ActivityByName("跑步"), DurationMin: 30, DistanceKM: 5,
-			}, workout.SourceText)
+			}, workout.SourceText, 0)
 		},
 		present: mine, ok: "已記錄", undo: []string{"workout"},
 		canErr: true, errReply: "記錄失敗",
