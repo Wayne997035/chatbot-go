@@ -29,7 +29,7 @@ type Exercise struct {
 	Name     string  `bson:"name"`
 	Sets     int     `bson:"sets,omitempty"` // 使用者寫的組數（預設 1 已套用）；EachSide 時為每側
 	Reps     int     `bson:"reps,omitempty"`
-	Seconds  int     `bson:"seconds,omitempty"`
+	Seconds  int     `bson:"seconds,omitempty"` // [F1203-29] 計時動作每組持續秒數（Reps==0 才是計時動作）；舊紀錄 Sets 0/1 + Seconds = 1 組，數值相同
 	WeightKG float64 `bson:"weightKg,omitempty"`
 	EachSide bool    `bson:"eachSide,omitempty"`
 }

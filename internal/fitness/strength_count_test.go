@@ -91,3 +91,44 @@ func TestCountSetsRuleThousandSetsRejectedByEstimate(t *testing.T) {
 		t.Errorf("EstimateFromCount(%+v) ok=true, want false (總組數上限)", c)
 	}
 }
+
+// [F1203-32] 「N組」後接「N秒」（非次數、非休息）是計時組：秒數乘組數、不加組數；其餘位置的秒數維持現行語意.
+func TestCountSetsRuleTimedGroup(t *testing.T) {
+	cases := []struct {
+		name   string
+		text   string
+		want   SetCount
+		wantOK bool
+	}{
+		{"A11 棒式 3組 每組30秒", "棒式 3組 每組30秒", SetCount{Sets: 0, Seconds: 90}, true},
+		{"A12 計次組加計時組", "深蹲 3組 棒式 3組 每組30秒", SetCount{Sets: 3, Seconds: 90}, true},
+		{"秒數在前緊鄰", "棒式 30秒 3組", SetCount{Sets: 0, Seconds: 90}, true},
+		{"左右各計時組", "單腳站立 左右各3組 每組30秒", SetCount{Sets: 0, Seconds: 180}, true},
+		{"反例 秒數後面接撐住不緊鄰", "棒式 30秒撐住 深蹲 3組 10下", SetCount{Sets: 3, Seconds: 30}, true},
+		{"反例 秒數在前但中間隔字", "跑步 30秒 衝刺 3組", SetCount{Sets: 3, Seconds: 30}, true},
+		{"反例 休息秒數", "深蹲 3組 休息 30秒 臥推 3組", SetCount{Sets: 6, Seconds: 30}, true},
+		{"反例 片段含下是次數句型", "深蹲 3組 10下 30秒", SetCount{Sets: 3, Seconds: 30}, true},
+		{"反例 秒數前緊鄰休息", "休息30秒 3組", SetCount{Sets: 3, Seconds: 30}, true},
+		{"反例 秒數在上一行不跨行認領", "棒式 30秒\n深蹲 3組", SetCount{Sets: 3, Seconds: 30}, true},
+		{"只有秒數沒有組數", "棒式 30秒撐住", SetCount{}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := CountSetsRule(tc.text)
+			if ok != tc.wantOK || got != tc.want {
+				t.Errorf("CountSetsRule(%q) = %+v, %v; want %+v, %v", tc.text, got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+	// 只有計時組（0 組、有秒數）可估算；0 組 0 秒仍拒.
+	if e, ok := EstimateFromCount(SetCount{Sets: 0, Seconds: 90}); !ok || e.DurationMin != 1.5 {
+		t.Errorf("EstimateFromCount({0,90}) = %+v, %v; want 1.5 分 ok", e, ok)
+	}
+	if _, ok := EstimateFromCount(SetCount{}); ok {
+		t.Error("EstimateFromCount({0,0}) ok = true, want false")
+	}
+	c, ok := CountSetsRule("棒式 3組 每組30秒")
+	if est, eok := EstimateFromCount(c); !ok || !eok || est.DurationMin != 1.5 {
+		t.Errorf("棒式 3組 每組30秒 estimate = %+v, %v, %v; want 1.5 分", est, ok, eok)
+	}
+}

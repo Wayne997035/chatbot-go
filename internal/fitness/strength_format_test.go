@@ -189,3 +189,55 @@ func TestDescribeWithDetailsOutput(t *testing.T) {
 		}
 	})
 }
+
+// [F1203-30] 回覆動作行：計時動作只印每組秒數（含組數與左右各），不再出現「1 組」或「＋ N 秒」.
+func TestExerciseLineTimed(t *testing.T) {
+	cases := []struct {
+		name string
+		e    workout.Exercise
+		want string
+	}{
+		{"沒寫組數", workout.Exercise{Name: "棒式", Seconds: 30}, "・棒式 30 秒"},
+		{"AI 回 1 組", workout.Exercise{Name: "棒式", Sets: 1, Seconds: 30}, "・棒式 30 秒"},
+		{"左右各單組", workout.Exercise{Name: "單腳站立", Sets: 1, Seconds: 30, EachSide: true}, "・單腳站立 左右各 30 秒"},
+		{"3 組", workout.Exercise{Name: "棒式", Sets: 3, Seconds: 30}, "・棒式 3 組 × 30 秒"},
+		{"左右各 3 組", workout.Exercise{Name: "單腳站立", Sets: 3, Seconds: 30, EachSide: true}, "・單腳站立 左右各 3 組 × 30 秒"},
+		{"計時加重量保留重量", workout.Exercise{Name: "負重棒式", Sets: 2, Seconds: 30, WeightKG: 10}, "・負重棒式 2 組 × 30 秒（10 公斤）"},
+		{"計次加秒數維持現行格式", workout.Exercise{Name: "x", Sets: 3, Reps: 10, Seconds: 5}, "・x 3 組 × 10 下 ＋ 5 秒"},
+		{"計次不受影響", workout.Exercise{Name: "深蹲", Sets: 3, Reps: 10, WeightKG: 20}, "・深蹲 3 組 × 10 下（20 公斤）"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := exerciseLine(&tc.e); got != tc.want {
+				t.Errorf("exerciseLine(%+v) = %q, want %q", tc.e, got, tc.want)
+			}
+		})
+	}
+}
+
+// [F1203-30] 問答明細：計時動作「棒式 30秒」「棒式 3組×30秒」，不得「3組＋30秒」.
+func TestDetailItemTimed(t *testing.T) {
+	cases := []struct {
+		name string
+		e    workout.Exercise
+		want string
+	}{
+		{"沒寫組數", workout.Exercise{Name: "棒式", Seconds: 30}, "棒式 30秒"},
+		{"AI 回 1 組", workout.Exercise{Name: "棒式", Sets: 1, Seconds: 30}, "棒式 30秒"},
+		{"3 組", workout.Exercise{Name: "棒式", Sets: 3, Seconds: 30}, "棒式 3組×30秒"},
+		{"左右各 3 組", workout.Exercise{Name: "單腳站立", Sets: 3, Seconds: 30, EachSide: true}, "單腳站立 左右各3組×30秒"},
+		{"左右各單組", workout.Exercise{Name: "單腳站立", Seconds: 30, EachSide: true}, "單腳站立 左右各30秒"},
+		{"計次加秒數維持現行", workout.Exercise{Name: "x", Sets: 3, Reps: 10, Seconds: 5}, "x 3組×10下＋5秒"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := detailItem(&tc.e); got != tc.want {
+				t.Errorf("detailItem(%+v) = %q, want %q", tc.e, got, tc.want)
+			}
+		})
+	}
+	w := &workout.Workout{Activity: "重訓", DurationMin: 1.5, Details: []workout.Exercise{{Name: "棒式", Sets: 3, Seconds: 30}}}
+	if got := DescribeWithDetails(w); !strings.Contains(got, "（棒式 3組×30秒）") || strings.Contains(got, "＋30秒") {
+		t.Errorf("DescribeWithDetails = %q, want it to contain （棒式 3組×30秒） and no ＋30秒", got)
+	}
+}
