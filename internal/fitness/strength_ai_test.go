@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // fakeCompleter 回罐頭答案；比照 ai.Router，答案沒過 Accept 就當失敗（回空結果）.
@@ -231,7 +232,7 @@ func commentWithEnds(total int, mark string, ends ...int) string {
 	for i := range r {
 		r[i] = '好'
 	}
-	m := []rune(mark)[0]
+	m, _ := utf8.DecodeRuneInString(mark)
 	for _, e := range ends {
 		r[e-1] = m
 	}
