@@ -196,14 +196,52 @@ func TestKeywordWithMealRecordsMealWithNote(t *testing.T) {
 	t.Run("row30 meal recorded, profile unchanged", func(t *testing.T) {
 		f, profiles := wpProfileMealFixture(t, noodleText)
 
-		f.say(t, "我體重50公斤 午餐吃了牛肉麵")
+		reply := replyTextOf(t, f.say(t, "我體重50公斤 午餐吃了牛肉麵"))
 
 		if len(f.meals.Items) != 1 {
 			t.Fatalf("meals = %+v, want exactly 1", f.meals.Items)
 		}
+		mustContainAll(t, reply, "已記錄", profileNotUpdatedNote)
 		if got := profiles.Items[fromUser["userId"]].WeightKG; got != 70 {
 			t.Errorf("weight = %v, want 70 (unchanged)", got)
 		}
+	})
+	t.Run("multi-meal reply carries the note", func(t *testing.T) {
+		f, profiles := wpProfileMealFixture(t, shotJSON)
+
+		reply := replyTextOf(t, f.say(t, screenshotText+"\n體重 50"))
+
+		if len(f.meals.Items) != 3 {
+			t.Fatalf("meals = %d, want 3", len(f.meals.Items))
+		}
+		mustContainAll(t, reply, profileNotUpdatedNote)
+		if got := profiles.Items[fromUser["userId"]].WeightKG; got != 70 {
+			t.Errorf("weight = %v, want 70 (unchanged)", got)
+		}
+	})
+	t.Run("clarify reply carries the note, the answer reply does not", func(t *testing.T) {
+		f, profiles := wpProfileMealFixture(t, bentoClarify, porkBentoText)
+
+		ask := replyTextOf(t, f.say(t, "晚餐吃便當 體重 50"))
+
+		mustContainAll(t, ask, "便當差很多，是哪一種？", profileNotUpdatedNote)
+		if len(f.meals.Items) != 0 {
+			t.Fatalf("nothing is saved before the answer: %+v", f.meals.Items)
+		}
+		done := replyTextOf(t, f.say(t, "排骨便當"))
+		mustContainAll(t, done, "已記錄")
+		mustNotContainAny(t, done, profileNotUpdatedNote)
+		if got := profiles.Items[fromUser["userId"]].WeightKG; got != 70 {
+			t.Errorf("weight = %v, want 70 (unchanged)", got)
+		}
+	})
+	t.Run("meal without keyword has no note", func(t *testing.T) {
+		f, _ := wpProfileMealFixture(t, noodleText)
+
+		reply := replyTextOf(t, f.say(t, "午餐吃了牛肉麵"))
+
+		mustContainAll(t, reply, "已記錄")
+		mustNotContainAny(t, reply, profileNotUpdatedNote)
 	})
 	t.Run("weight keyword alone still updates the profile", func(t *testing.T) {
 		f, profiles := wpProfileMealFixture(t, noodleText)
