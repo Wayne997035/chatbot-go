@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeCompleter 回罐頭答案；比照 ai.Router，答案沒過 Accept 就當失敗（回空結果）.
@@ -284,5 +285,55 @@ func TestStrengthSystemPromptCommentLength(t *testing.T) {
 				t.Errorf("Contains(prompt, %q) = %v, want %v", tc.needle, got, tc.present)
 			}
 		})
+	}
+}
+
+// deadlineCompleter [F1203-23] 記下 Complete 收到的 ctx 期限剩餘時間.
+type deadlineCompleter struct {
+	remaining time.Duration
+	hasDL     bool
+}
+
+func (d *deadlineCompleter) Complete(ctx context.Context, _ *ai.Request) ai.Result {
+	dl, ok := ctx.Deadline()
+	d.hasDL = ok
+	d.remaining = time.Until(dl)
+	return ai.Result{}
+}
+
+// [F1203-23] 預設逾時 18 秒；WithTimeout 可覆寫；d<=0 與 nil 接收者回預設.
+func TestStrengthParserTimeoutDefaultsAndOverride(t *testing.T) {
+	var nilParser *StrengthParser
+	tests := []struct {
+		name string
+		p    *StrengthParser
+		want time.Duration
+	}{
+		{"default", NewStrengthParser(&fakeCompleter{}), 18 * time.Second},
+		{"override 25s", NewStrengthParser(&fakeCompleter{}).WithTimeout(25 * time.Second), 25 * time.Second},
+		{"zero falls back", NewStrengthParser(&fakeCompleter{}).WithTimeout(0), 18 * time.Second},
+		{"negative falls back", NewStrengthParser(&fakeCompleter{}).WithTimeout(-time.Second), 18 * time.Second},
+		{"nil receiver", nilParser, 18 * time.Second},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.p.Timeout(); got != tc.want {
+				t.Errorf("Timeout() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if nilParser.WithTimeout(time.Second) != nil {
+		t.Error("nil receiver WithTimeout must return nil")
+	}
+
+	dc := &deadlineCompleter{}
+	NewStrengthParser(dc).Parse(context.Background(), "深蹲 3組")
+	if !dc.hasDL || dc.remaining <= 17*time.Second || dc.remaining > 18*time.Second {
+		t.Errorf("default ctx deadline remaining = %v (has=%v), want in (17s, 18s]", dc.remaining, dc.hasDL)
+	}
+	dc2 := &deadlineCompleter{}
+	NewStrengthParser(dc2).WithTimeout(25*time.Second).Parse(context.Background(), "深蹲 3組")
+	if dc2.remaining <= 24*time.Second || dc2.remaining > 25*time.Second {
+		t.Errorf("override ctx deadline remaining = %v, want in (24s, 25s]", dc2.remaining)
 	}
 }

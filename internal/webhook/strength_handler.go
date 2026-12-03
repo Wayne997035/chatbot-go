@@ -16,9 +16,15 @@ import (
 const (
 	// strengthDailyLimit [F1203-06] 每人每天（台灣日）最多叫幾次重訓 AI；超過走依組數數的退路（決策 81a5d4b4）.
 	strengthDailyLimit = 20
-	// strengthLoadingSeconds 叫 AI 前顯示「輸入中」的秒數（best-effort）.
-	strengthLoadingSeconds = 10
 )
+
+// loadingSecondsFor [F1203-23] 輸入中動畫秒數由 AI 逾時推得：向上取 5 的倍數，夾在 LINE 允許的 5–60 秒
+// （https://developers.line.biz/en/docs/messaging-api/use-loading-indicator/；5 的倍數見 meal_text_handler.go）.
+func loadingSecondsFor(timeout time.Duration) int {
+	secs := int((timeout + time.Second - 1) / time.Second)
+	secs = (secs + 4) / 5 * 5
+	return min(max(secs, 5), 60)
+}
 
 // WithStrength [F1203-10] 啟用重訓 AI 解析；p 為 nil（AI 停用）時重訓句照規則與依組數數的退路處理.
 func (h *WebhookHandler) WithStrength(p *fitness.StrengthParser) *WebhookHandler {
@@ -117,7 +123,8 @@ func (h *WebhookHandler) parseStrength(ctx context.Context, m *textMessage) (fit
 	if h.strength == nil || !ai.CanSpend(ctx, false) || !h.withinDailyLimit(ctx, "strength:count", m.userID, strengthDailyLimit) {
 		return fitness.StrengthResult{}, false
 	}
-	if err := h.line.StartLoading(ctx, m.userID, strengthLoadingSeconds); err != nil {
+	// [F1203-23] 動畫秒數由 AI 逾時推得，涵蓋整段等待.
+	if err := h.line.StartLoading(ctx, m.userID, loadingSecondsFor(h.strength.Timeout())); err != nil {
 		slog.Debug("start loading animation", "error", err)
 	}
 	res, parsed := h.strength.Parse(ctx, m.text)
