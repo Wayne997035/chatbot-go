@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"chatbot-go/internal/ai"
+	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/nutrition"
 	"chatbot-go/internal/storage/database/profile"
 	"context"
@@ -115,6 +116,9 @@ func TestWorkoutNotRecordedLogPerExit(t *testing.T) {
 				t.Fatalf("log lines = %d, want exactly 1: %s", len(lines), raw)
 			}
 			got := lines[0]
+			if got["level"] != "INFO" { // 正式環境預設只印 INFO 以上，DEBUG 看不到
+				t.Errorf("level = %v, want INFO", got["level"])
+			}
 			if got["exit"] != c.wantExit || got["ai"] != c.wantAI {
 				t.Errorf("exit/ai = %v/%v, want %s/%s", got["exit"], got["ai"], c.wantExit, c.wantAI)
 			}
@@ -154,5 +158,18 @@ func TestWorkoutNotRecordedLogHasNoUserText(t *testing.T) {
 				t.Errorf("log leaks the user ID: %s", joined)
 			}
 		})
+	}
+}
+
+// [F1203-40] ai=estimate_invalid 的來源：AI 回了重訓但沒總時間、明細又估不出分鐘 → applyStrengthResult 回 good=false 且不寫入.
+// 黑箱送不出這種答案（解析器自己就會擋掉），所以在這一層直接驗；strengthStep 據此把 ai 欄記成 estimate_invalid.
+func TestApplyStrengthResultEstimateInvalid(t *testing.T) {
+	f := newStrengthFixture(t)
+	res := &fitness.StrengthResult{Kind: fitness.StrengthKindStrength} // 沒有動作、沒有總時間
+
+	exit, good := f.h.applyStrengthResult(context.Background(), &textMessage{userID: "U1", replyToken: "tok", text: "深蹲 3組"}, res, 0)
+
+	if good || exit != "" || len(f.workouts.Items) != 0 {
+		t.Errorf("good=%v exit=%q workouts=%+v, want good=false, no exit, nothing written", good, exit, f.workouts.Items)
 	}
 }
