@@ -122,17 +122,21 @@ func (h *WebhookHandler) dispatchIntent(ctx context.Context, m *textMessage, res
 		}
 		return h.handleTextMeal(ctx, m.userID, m.text, m.replyToken, true)
 	case intent.LogWorkout:
-		// [F1203-57] 含時段字的重訓句（「今天下午臥推 50公斤 5下」）擋在 stepWorkout 的閘門外，分類器判成記運動時改走重訓路徑；
-		// 非問句、非餐點、非修改句（沿用 EditGate）、像重訓才處理，其餘（教學、非重訓運動句）照舊落問答.
-		// strengthStep 自己會套日期（未來日拒記）、計畫句、回問組數與 AI. 通知句沒有可重用的判斷，分類器誤判時會被記成重訓（已接受）.
-		if h.workoutRepo == nil || nutrition.LooksLikeQuestion(m.text) || nutrition.LooksLikeMealLog(m.text) ||
-			EditGate(m.text) || !fitness.LooksLikeStrength(m.text) {
-			return false
-		}
-		return h.strengthStep(ctx, m)
+		return h.intentLogWorkout(ctx, m)
 	default:
 		return false
 	}
+}
+
+// intentLogWorkout [F1203-57] 含時段字的重訓句（「今天下午臥推 50公斤 5下」）擋在 stepWorkout 的閘門外，分類器判成記運動時改走重訓路徑；
+// 非問句、非餐點、非修改句（沿用 EditGate）、像重訓才處理，其餘（教學、非重訓運動句）照舊落問答.
+// strengthStep 自己會套日期（未來日拒記）、計畫句、回問組數與 AI. 通知句沒有可重用的判斷，分類器誤判時會被記成重訓（已接受）.
+func (h *WebhookHandler) intentLogWorkout(ctx context.Context, m *textMessage) bool {
+	if h.workoutRepo == nil || nutrition.LooksLikeQuestion(m.text) || nutrition.LooksLikeMealLog(m.text) ||
+		EditGate(m.text) || !fitness.LooksLikeStrength(m.text) {
+		return false
+	}
+	return h.strengthStep(ctx, m)
 }
 
 // subscriptionItem 傳訊者的某一種訂閱；沒有這筆或 Enabled=false 都算沒開. 讀取失敗回 err（呼叫端不得當成沒開）.

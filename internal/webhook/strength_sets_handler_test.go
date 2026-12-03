@@ -293,13 +293,13 @@ func TestStrengthStateBackCompat(t *testing.T) {
 			t.Errorf("Meal = %+v, want it kept", st.Meal)
 		}
 	})
-	t.Run("nil Strength is omitted when marshalled", func(t *testing.T) {
+	t.Run("nil Strength is omitted when marshaled", func(t *testing.T) {
 		raw, err := json.Marshal(conversation.State{Type: conversation.TypeMealClarify})
 		if err != nil {
 			t.Fatalf("marshal: %v", err)
 		}
 		if strings.Contains(string(raw), "strength") {
-			t.Errorf("marshalled state = %s, must not contain \"strength\"", raw)
+			t.Errorf("marshaled state = %s, must not contain \"strength\"", raw)
 		}
 	})
 	t.Run("pending strength round-trips", func(t *testing.T) {
@@ -380,16 +380,16 @@ func TestOneRepAndRepsOnly(t *testing.T) {
 }
 
 // wpStrengthIntentFixture 重訓 fixture 加上固定結果的意圖分類器（只有分類器是假的，其餘照真實路由）.
-func wpStrengthIntentFixture(t *testing.T, res intent.Result, answers ...string) (*strengthFixture, *fakeClassifier) {
+func wpStrengthIntentFixture(t *testing.T, res *intent.Result, answers ...string) (*strengthFixture, *fakeClassifier) {
 	t.Helper()
 	f := newStrengthFixture(t, answers...)
-	fc := &fakeClassifier{res: res}
+	fc := &fakeClassifier{res: *res}
 	f.h.WithIntent(fc)
 	return f, fc
 }
 
 // wpStrengthLogWorkout 分類器判成「記運動、高信心」.
-var wpStrengthLogWorkout = intent.Result{Intent: intent.LogWorkout, Confidence: intent.ConfidenceHigh}
+var wpStrengthLogWorkout = &intent.Result{Intent: intent.LogWorkout, Confidence: intent.ConfidenceHigh}
 
 // [F1203-57] 含時段字的重訓句：意圖判成記運動時走重訓路徑；餐點、問句、修改句、未來計畫不記成重訓（規格 Input table 45-49、M20）.
 func TestTimeOfDayLiftViaIntent(t *testing.T) {
@@ -405,7 +405,7 @@ func TestTimeOfDayLiftViaIntent(t *testing.T) {
 		}
 	})
 	t.Run("M20 intent none falls to the assistant", func(t *testing.T) {
-		f, fc := wpStrengthIntentFixture(t, intent.Result{Intent: intent.None, Confidence: intent.ConfidenceHigh}, wpStrengthSquatAnswer)
+		f, fc := wpStrengthIntentFixture(t, &intent.Result{Intent: intent.None, Confidence: intent.ConfidenceHigh}, wpStrengthSquatAnswer)
 		f.send(t, lift)
 		if len(f.workouts.Items) != 0 || len(f.profiles.Items) != 0 || len(f.qa.asked) != 1 || f.fake.callCount() != 0 || len(fc.remaining) != 1 {
 			t.Errorf("workouts=%d profiles=%d qa=%d strengthAI=%d intent=%d, want 0/0/1/0/1",
