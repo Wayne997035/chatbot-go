@@ -133,3 +133,52 @@ func TestRedisCommandHonorsContextDeadline(t *testing.T) {
 		t.Errorf("GET took %v, want <= %v (ctx deadline not honored)", elapsed, redisCtxBudget)
 	}
 }
+
+// redisRefusedBudget 是拒連案允許的最長返回時間.
+// 依據:規格 AC 20b <=500 毫秒;DialerRetries 為 1 時實測 50-145 毫秒,預設 5 次重撥約 1 秒.
+const redisRefusedBudget = 500 * time.Millisecond
+
+// [F1203-27] 拒絕連線時不在連線池內重撥,要在 500 毫秒內回錯.
+func TestConnectRedisFailsFastWhenRefused(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	start := time.Now()
+	client, err := ConnectRedis(ctx, &config.RedisConfig{Addr: "127.0.0.1:1"})
+	elapsed := time.Since(start)
+
+	if err == nil {
+		CloseRedis(client)
+		t.Fatal("expected error against refused address, got nil")
+	}
+	if client != nil {
+		t.Errorf("expected nil client on failure, got %v", client)
+	}
+	if elapsed > redisRefusedBudget {
+		t.Errorf("ConnectRedis took %v, want <= %v (dial retried in pool)", elapsed, redisRefusedBudget)
+	}
+}
+
+// [F1203-27] 欄位值釘住:RedisOptions 與 ConnectRedis 實際用的選項都要撥號失敗不重撥.
+func TestRedisOptionsDialOnce(t *testing.T) {
+	opts := RedisOptions(&config.RedisConfig{Addr: "a:1", Password: "p", DB: 2})
+	if opts.DialerRetries != 1 {
+		t.Errorf("RedisOptions DialerRetries = %d, want 1", opts.DialerRetries)
+	}
+	if !opts.ContextTimeoutEnabled {
+		t.Error("RedisOptions ContextTimeoutEnabled = false, want true")
+	}
+	if opts.Addr != "a:1" || opts.Password != "p" || opts.DB != 2 {
+		t.Errorf("RedisOptions Addr/Password/DB = %q/%q/%d, want a:1/p/2", opts.Addr, opts.Password, opts.DB)
+	}
+
+	m := miniredis.RunT(t)
+	client, err := ConnectRedis(context.Background(), &config.RedisConfig{Addr: m.Addr()})
+	if err != nil {
+		t.Fatalf("ConnectRedis: %v", err)
+	}
+	t.Cleanup(func() { CloseRedis(client) })
+	if got := client.Options().DialerRetries; got != 1 {
+		t.Errorf("ConnectRedis client DialerRetries = %d, want 1", got)
+	}
+}
