@@ -25,6 +25,7 @@ type Config struct {
 	Logging  LoggingConfig  `yaml:"logging"`
 	Security SecurityConfig `yaml:"security"`
 	CWA      CWAConfig      `yaml:"cwa"`
+	Limits   LimitsConfig   `yaml:"limits"` // [F1203-24]
 }
 
 type SecurityConfig struct {
@@ -213,6 +214,8 @@ func Load() (*Config, error) {
 	applyCWASettings(c)
 	// [F33-08] AI 路由設定：非法值清空並 Warn（不含值），不讓 Load 失敗.
 	sanitizeAI(c)
+	// [F1203-24] 每日上限與重訓 AI 逾時：非法值清空並 Warn（不含值），不讓 Load 失敗.
+	sanitizeLimits(c)
 
 	if err := validate(c, env); err != nil {
 		return nil, fmt.Errorf("config validation: %w", err)

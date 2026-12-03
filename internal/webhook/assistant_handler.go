@@ -74,8 +74,9 @@ func (h *WebhookHandler) answer(ctx context.Context, userID, question, replyToke
 		_ = h.line.ReplyText(ctx, replyToken, "找不到「"+question+"」的天氣資料，請改打所在鄉鎮區（如：大安區）或直接傳送位置", weatherQuickReplies()...)
 		return
 	}
-	if !h.withinDailyLimit(ctx, "qa:count", userID, questionDailyLimit) {
-		_ = h.line.ReplyText(ctx, replyToken, fmt.Sprintf("今天的 AI 問答已達 %d 次上限，明天再來喔！", questionDailyLimit))
+	limit := h.limits.question() // [F1203-24]
+	if !h.withinDailyLimit(ctx, "qa:count", userID, limit) {
+		_ = h.line.ReplyText(ctx, replyToken, fmt.Sprintf("今天的 AI 問答已達 %d 次上限，明天再來喔！", limit))
 		return
 	}
 	if err := h.line.StartLoading(ctx, userID, loadingSeconds); err != nil {

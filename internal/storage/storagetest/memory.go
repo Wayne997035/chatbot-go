@@ -177,6 +177,14 @@ func cloneMeal(m *meal.Meal) meal.Meal {
 	return c
 }
 
+// cloneWorkout [F1203-05] 深層複製（動作明細），呼叫端修改複本不會影響儲存的資料.
+// 用指標參數：workout.Workout 加 Details 後超過 gocritic hugeParam 門檻.
+func cloneWorkout(w *workout.Workout) workout.Workout {
+	c := *w
+	c.Details = slices.Clone(w.Details)
+	return c
+}
+
 // Workouts 記憶體版的 workout.WorkoutRepository.
 type Workouts struct {
 	mu     sync.Mutex
@@ -197,7 +205,7 @@ func (s *Workouts) Insert(_ context.Context, w *workout.Workout) error {
 		s.nextID++
 		w.ID = fmt.Sprintf("w%d", s.nextID)
 	}
-	s.Items = append(s.Items, *w)
+	s.Items = append(s.Items, cloneWorkout(w))
 	return nil
 }
 
@@ -207,8 +215,8 @@ func (s *Workouts) FindByUserBetween(_ context.Context, userID string, from, to 
 	defer s.mu.Unlock()
 	var out []workout.Workout
 	for i := range s.Items {
-		if w := s.Items[i]; w.UserID == userID && !w.DoneAt.Before(from) && w.DoneAt.Before(to) {
-			out = append(out, w)
+		if w := &s.Items[i]; w.UserID == userID && !w.DoneAt.Before(from) && w.DoneAt.Before(to) {
+			out = append(out, cloneWorkout(w))
 		}
 	}
 	slices.SortStableFunc(out, func(a, b workout.Workout) int { return a.DoneAt.Compare(b.DoneAt) })
@@ -232,7 +240,7 @@ func (s *Workouts) DeleteLatest(_ context.Context, userID string, since time.Tim
 	if latest < 0 {
 		return nil, nil
 	}
-	deleted := s.Items[latest]
+	deleted := cloneWorkout(&s.Items[latest])
 	s.Items = slices.Delete(s.Items, latest, latest+1)
 	return &deleted, nil
 }
@@ -263,7 +271,7 @@ func (s *Workouts) FindByID(_ context.Context, userID, id string) (*workout.Work
 	defer s.mu.Unlock()
 	for i := range s.Items {
 		if s.Items[i].ID == id && s.Items[i].UserID == userID {
-			w := s.Items[i]
+			w := cloneWorkout(&s.Items[i])
 			return &w, nil
 		}
 	}
@@ -283,7 +291,7 @@ func (s *Workouts) Update(_ context.Context, w *workout.Workout) (bool, error) {
 		return false, workout.ErrConflict
 	}
 	w.Version++
-	s.Items[i] = *w
+	s.Items[i] = cloneWorkout(w)
 	return true, nil
 }
 
@@ -291,8 +299,10 @@ func (s *Workouts) Update(_ context.Context, w *workout.Workout) (bool, error) {
 func (s *Workouts) EditStored(i int, change func(*workout.Workout)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	change(&s.Items[i])
-	s.Items[i].Version++
+	c := cloneWorkout(&s.Items[i])
+	change(&c)
+	c.Version++
+	s.Items[i] = cloneWorkout(&c)
 }
 
 // Profiles 記憶體版的 profile.ProfileRepository.

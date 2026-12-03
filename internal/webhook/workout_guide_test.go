@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// [F36-05] 運動拔 AI 之後 stepWorkout 的教學句行為.
+// [F36-05] stepWorkout 的教學句行為：規則優先；重訓句規則記不了、或含組數句型的重訓句才叫 AI，只有運動名的句子仍回教學句且不叫 AI.
 // 用「真」ai.Router + 假 Provider（newBudgetFixture）：任何 AI 呼叫（規劃器 / 記餐 / 意圖 / 問答）都會被 budgetProvider 計次.
 
 const (

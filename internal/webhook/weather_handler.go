@@ -363,7 +363,7 @@ func (h *WebhookHandler) replyGeocodeForecast(ctx context.Context, userID, reply
 // [F38-07] 這條路是「猜它可能是地名」：每人每天最多 barePlaceDailyLimit 次、每次最多等 barePlaceGeocodeTimeout，
 // 超過都照舊往下 —— 一個人連發短訊息不能佔滿全服務共用的 Nominatim 限速（1 req/s）與事件 worker.
 func (h *WebhookHandler) handleBarePlaceGeocode(ctx context.Context, userID, text, replyToken string) bool {
-	if !h.withinDailyLimit(ctx, "geocode:count", userID, barePlaceDailyLimit) {
+	if !h.withinDailyLimit(ctx, "geocode:count", userID, h.limits.geocode()) {
 		return false
 	}
 	gctx, cancel := context.WithTimeout(ctx, barePlaceGeocodeTimeout)

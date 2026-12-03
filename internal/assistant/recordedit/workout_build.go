@@ -74,6 +74,9 @@ func (p *Proposal) ApplyWorkout(w *workout.Workout) error {
 	if !validWorkoutValues(r.DurationMin, r.DistanceKM, r.Calories) || r.DoneAt.IsZero() {
 		return outOfRange("運動數值不合理")
 	}
+	if r.DurationMin != w.DurationMin {
+		w.DurationBasis = workout.DurationBasisUser // [F1203-25] 使用者改了分鐘：日後不得被「重算」蓋掉
+	}
 	w.DurationMin, w.DistanceKM, w.Calories, w.DoneAt = r.DurationMin, r.DistanceKM, r.Calories, r.DoneAt
 	return nil
 }

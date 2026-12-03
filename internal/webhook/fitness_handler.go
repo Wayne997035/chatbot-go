@@ -36,7 +36,7 @@ var (
 	confirmWords   = map[string]bool{keywordConfirm: true, "確認記錄": true, "確認刪除": true, "好": true, "對": true, "是": true, "ok": true}
 )
 
-// WithFitness 啟用運動紀錄；[F36-05] 運動解析只用規則（fitness.Parse），不再叫 AI.
+// WithFitness 啟用運動紀錄；規則優先：重訓句規則記不了、或含組數句型的重訓句才叫 AI（見 WithStrength）.
 func (h *WebhookHandler) WithFitness(workoutRepo WorkoutStore, profileRepo ProfileStore) *WebhookHandler {
 	h.workoutRepo = workoutRepo
 	h.profileRepo = profileRepo
@@ -131,6 +131,10 @@ func (h *WebhookHandler) handleWorkoutText(ctx context.Context, userID, text, re
 	if parsed.Activity == nil {
 		return false
 	}
+	// [F1203-13] 含組數句型的重訓句即使規則抓得到時間也交給 stepWorkout 的 AI 路徑；AI 失敗時它會退回這裡本來會記的結果.
+	if strengthRoutable(text) {
+		return false
+	}
 	if parsed.HasAmount() {
 		h.recordWorkout(ctx, userID, replyToken, parsed, workout.SourceText)
 		return true
@@ -218,8 +222,16 @@ const implausibleWorkoutMessage = "這筆數字看起來不太對（時間超過
 func (h *WebhookHandler) recordWorkout(ctx context.Context, userID, replyToken string, p *fitness.Parsed, source string) {
 	weight := h.weightOf(ctx, userID)
 	duration := p.DurationMin
+	// [F1203-25] 分鐘來源：使用者／App 給的 → user；距離換算出來的 → estimate；兩者皆無（只有熱量）→ 留空.
+	basis := ""
+	if duration > 0 {
+		basis = workout.DurationBasisUser
+	}
 	if duration == 0 {
 		duration = fitness.EstimateDuration(p.Activity, p.DistanceKM)
+		if duration > 0 {
+			basis = workout.DurationBasisEstimate
+		}
 	}
 	calories := p.Calories
 	fromApp := calories > 0
@@ -237,36 +249,12 @@ func (h *WebhookHandler) recordWorkout(ctx context.Context, userID, replyToken s
 	now := time.Now()
 	w := &workout.Workout{
 		UserID: userID, Activity: p.Activity.Name, DurationMin: duration, DistanceKM: p.DistanceKM,
-		Calories: calories, Source: source, DoneAt: now, CreateTime: now,
+		Calories: calories, Source: source, DurationBasis: basis, DoneAt: now, CreateTime: now,
 	}
-	if h.blockedByErasure(ctx, userID, replyToken) {
-		return
-	}
-	err := h.workoutRepo.Insert(ctx, w)
-	// [F291-04] 寫後再查（回錯也查）：只補刪這次寫的那筆（Insert 在寫入前就設好 ID），刪除後新送的運動不受影響.
-	if h.guardAfterWrite(ctx, userID, replyToken, func(cctx context.Context) error {
-		_, delErr := h.workoutRepo.DeleteByID(cctx, userID, w.ID)
-		return delErr
-	}) {
-		return
-	}
-	if err != nil {
-		slog.Error("save workout", "error", redact.Error(err))
-		_ = h.line.ReplyText(ctx, replyToken, "記錄失敗，請稍後再試")
-		return
-	}
-	todayBurned := calories
-	if workouts, err := h.todayWorkouts(ctx, userID); err == nil {
-		todayBurned = 0
-		for i := range workouts {
-			todayBurned += workouts[i].Calories
-		}
-	}
-	// [F34-62] 聊天改紀錄啟用時多一顆「修正這筆」.
-	items := append([]models.QuickReplyItem{}, statsQuickReplies()[:2]...)
-	items = append(items, models.MessageItem("刪除這筆", keywordDeleteWorkout))
-	items = append(items, h.fixThisButtons()...)
-	_ = h.line.ReplyText(ctx, replyToken, fitness.FormatRecorded(w, weight, todayBurned, fromApp), items...)
+	// [F1203-16] 寫入段（擋刪除 → 寫入 → 補刪 → 失敗回覆 → 今日合計 → 快速回覆）走共用 helper.
+	h.writeWorkoutRecord(ctx, userID, replyToken, w, func(todayBurned float64) string {
+		return fitness.FormatRecorded(w, weight, todayBurned, fromApp)
+	})
 }
 
 // recordScreenshot 存下運動 App 截圖讀出的紀錄.

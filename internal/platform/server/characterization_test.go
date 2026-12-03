@@ -534,3 +534,35 @@ func TestCharacterizeMethodNotAllowedAllowHeader(t *testing.T) {
 		}
 	}
 }
+
+// [F1203-28] 上線映像（Dockerfile 最後一個 FROM 之後）的 RUN apk add 之前要先 apk upgrade --no-cache，否則映像會帶著未修正的基底套件.
+func TestRuntimeImageUpgradesBasePackages(t *testing.T) {
+	raw, err := os.ReadFile("../../../build/Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(raw), "\n")
+	last := -1
+	for i, l := range lines {
+		if strings.HasPrefix(l, "FROM ") {
+			last = i
+		}
+	}
+	if last < 0 {
+		t.Fatal("Dockerfile has no FROM line")
+	}
+	var addLines []string
+	for _, l := range lines[last+1:] {
+		if strings.HasPrefix(strings.TrimSpace(l), "RUN") && strings.Contains(l, "apk add") {
+			addLines = append(addLines, l)
+		}
+	}
+	if len(addLines) != 1 {
+		t.Fatalf("runtime stage has %d RUN lines with apk add, want exactly 1: %q", len(addLines), addLines)
+	}
+	run := addLines[0]
+	upgrade, add := strings.Index(run, "apk upgrade --no-cache"), strings.Index(run, "apk add")
+	if upgrade < 0 || upgrade > add {
+		t.Errorf("執行階段要先 apk upgrade 再 apk add(F1203-28): %q", run)
+	}
+}

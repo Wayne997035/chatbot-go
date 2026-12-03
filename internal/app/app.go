@@ -7,6 +7,7 @@ import (
 	"chatbot-go/internal/alert"
 	"chatbot-go/internal/assistant"
 	"chatbot-go/internal/conversation"
+	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/geocoding"
 	"chatbot-go/internal/intent"
 	"chatbot-go/internal/liff"
@@ -134,6 +135,8 @@ func build(cfg *config.Config, db *mongo.Database, redisClient *redis.Client) (*
 	).WithSubscription(subscriptions).WithAdvisor(weather.NewAdvisor()).
 		WithNutrition(analyzer, repos.Meal, redisClient).
 		WithFitness(repos.Workout, repos.Profile).
+		WithStrength(newStrengthParser(aiRouter).WithTimeout(cfg.Limits.Settings().StrengthAITimeout)). // [F1203-24] nil 安全
+		WithLimits(limitsOf(&cfg.Limits)).
 		WithAssistant(helper, locations).WithIntent(classify).
 		WithRecordEdit(pendingedit.Select(redisClient, repos.PendingEdit)) // [F33-25] 啟動時依 Redis 有沒有連上選暫存後端
 	if cfg.LIFF.Enabled() {
@@ -271,6 +274,24 @@ func aiSettings(c *config.AIConfig) ai.Settings {
 		ProviderBudget:   s.ProviderBudget,
 		ProviderCooldown: s.ProviderCooldown,
 		RateLimitWait:    s.RateLimitWait,
+	}
+}
+
+// newStrengthParser [F1203-10] 重訓解析器；AI 停用（r 為 nil）時回 nil parser：
+// 直接把 nil *ai.Router 傳給 NewStrengthParser 會得到「非 nil 的 Completer 介面裝著 nil 指標」，Parse 時 panic.
+func newStrengthParser(r *ai.Router) *fitness.StrengthParser {
+	if r == nil { // [F1203-10]
+		return nil
+	}
+	return fitness.NewStrengthParser(r)
+}
+
+// limitsOf [F1203-24] 把設定檔的 limits 區段映射成 webhook.DailyLimits（七欄一一對應）；0 值交給 webhook 補預設.
+func limitsOf(c *config.LimitsConfig) webhook.DailyLimits {
+	s := c.Settings()
+	return webhook.DailyLimits{
+		Question: s.QADaily, Photo: s.PhotoDaily, Intent: s.IntentDaily, MealText: s.MealTextDaily,
+		RecordEdit: s.RecordEditDaily, Geocode: s.GeocodeDaily, Strength: s.StrengthDaily,
 	}
 }
 

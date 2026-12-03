@@ -71,7 +71,7 @@ func (h *WebhookHandler) stepIntent(ctx context.Context, m *textMessage) bool {
 		return false
 	}
 	// 閘門通過、真的要呼叫 AI 之前才計次；額度用完靜默交給問答.
-	if !h.withinDailyLimit(ctx, "intent:count", m.userID, intentDailyLimit) {
+	if !h.withinDailyLimit(ctx, "intent:count", m.userID, h.limits.intent()) {
 		return false
 	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)

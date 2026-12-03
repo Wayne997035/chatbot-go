@@ -5,6 +5,7 @@ import (
 	"chatbot-go/internal/assistant"
 	"chatbot-go/internal/assistant/recordedit"
 	"chatbot-go/internal/conversation"
+	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/geocoding"
 	"chatbot-go/internal/httputil"
 	"chatbot-go/internal/line"
@@ -71,6 +72,8 @@ type WebhookHandler struct {
 	clock         func() time.Time    // 僅供測試注入；nil 時用 time.Now
 	loadingDelay  time.Duration       // [F40-03] 僅供測試注入「輸入中」延遲；<=0 時用 geocodeLoadingDelay
 	workoutRepo   WorkoutStore
+	strength      *fitness.StrengthParser // [F1203-10] 可為 nil（AI 停用或接線缺）：退路照規則
+	limits        DailyLimits             // [F1203-24] 每日上限；零值 = 全預設
 	profileRepo   ProfileStore
 	liffURL       string // 空字串表示未啟用 LIFF
 	assistant     *assistant.Assistant
@@ -249,6 +252,31 @@ func (h *WebhookHandler) stopNotifications(ctx context.Context, userID string) {
 // groupNotice 被加進群組或聊天室時的說明（回覆免費，不佔推播額度）.
 const groupNotice = "我目前只支援一對一聊天，請加我好友後私訊我 😊"
 
+// panicReplyMessage [F1203-22] panic 後的固定回覆：不含使用者輸入，不宣稱已記錄或失敗，請使用者先確認再決定要不要重送.
+const panicReplyMessage = "處理時出了點狀況，請輸入「今日統計」確認內容，確認後再決定要不要重送。"
+
+// panicReplyTimeout [F1203-22] panic 後回覆的期限：脫離事件取消，只給短時間.
+const panicReplyTimeout = 3 * time.Second
+
+// replyAfterPanic [F1203-22] panic 後 best-effort 回固定句：沒有 ReplyToken（例如 unfollow）不回；
+// 回覆本身再 panic 也不外洩（先例 erasure.go 的 WithoutCancel 加逾時）.
+func (h *WebhookHandler) replyAfterPanic(ctx context.Context, replyToken string) {
+	defer func() {
+		if r := recover(); r != nil {
+			// [F1203-22] 內層 recover 不外洩，但要留痕（不帶使用者輸入、不帶 stack）.
+			slog.ErrorContext(ctx, "panic while replying after event panic", "panic", fmt.Sprint(r), reqid.Attr(ctx))
+		}
+	}()
+	if replyToken == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), panicReplyTimeout)
+	defer cancel()
+	if err := h.line.ReplyText(ctx, replyToken, panicReplyMessage); err != nil {
+		slog.WarnContext(ctx, "reply after event panic failed", "error", redact.Error(err), reqid.Attr(ctx)) // [F1203-22]
+	}
+}
+
 // handleEventSafely 處理一則事件；任何 panic 只影響這一則，不會讓整個服務結束.
 func (h *WebhookHandler) handleEventSafely(ctx context.Context, event *models.Event) {
 	// [F37-08] 每個 LINE 事件一個隨機請求代號，同一則訊息的步驟 log 與 DB 寫入 log 共用.
@@ -256,6 +284,7 @@ func (h *WebhookHandler) handleEventSafely(ctx context.Context, event *models.Ev
 	defer func() {
 		if r := recover(); r != nil {
 			slog.ErrorContext(ctx, "panic while handling LINE event", "panic", fmt.Sprint(r), "stack", string(debug.Stack()), reqid.Attr(ctx))
+			h.replyAfterPanic(ctx, event.ReplyToken) // [F1203-22]
 		}
 	}()
 	if event.Type == "join" {

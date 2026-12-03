@@ -901,7 +901,7 @@ func todayWorkouts(workouts []workout.Workout, since time.Time) string {
 	var descs []string
 	for i := range workouts {
 		if !workouts[i].DoneAt.Before(since) {
-			descs = append(descs, fitness.Describe(&workouts[i]))
+			descs = append(descs, fitness.DescribeWithDetails(&workouts[i])) // [F1203-09] 帶出重訓動作明細.
 		}
 	}
 	return strings.Join(first(descs, 6), "、")

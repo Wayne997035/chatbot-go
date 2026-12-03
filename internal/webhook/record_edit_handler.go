@@ -196,8 +196,9 @@ func (h *WebhookHandler) runRecordEdit(ctx context.Context, m *textMessage) bool
 			return false
 		}
 	}
-	if !h.withinDailyLimit(ctx, "edit:count", m.userID, editDailyLimit) {
-		_ = h.line.ReplyText(ctx, m.replyToken, fmt.Sprintf("今天的修改次數已達上限（%d 次），明天再來喔！", editDailyLimit))
+	limit := h.limits.recordEdit() // [F1203-24]
+	if !h.withinDailyLimit(ctx, "edit:count", m.userID, limit) {
+		_ = h.line.ReplyText(ctx, m.replyToken, fmt.Sprintf("今天的修改次數已達上限（%d 次），明天再來喔！", limit))
 		return true
 	}
 	if err := h.line.StartLoading(ctx, m.userID, loadingSeconds); err != nil {

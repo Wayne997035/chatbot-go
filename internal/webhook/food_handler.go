@@ -83,8 +83,9 @@ func (h *WebhookHandler) handleImageMessage(ctx context.Context, event *models.E
 		_ = h.line.ReplyText(ctx, replyToken, "請直接用 LINE 拍照或從相簿傳送照片", foodQuickReplies()[:2]...)
 		return
 	}
-	if !h.withinDailyLimit(ctx, "photo", userID, photoDailyLimit) {
-		_ = h.line.ReplyText(ctx, replyToken, fmt.Sprintf("今天的照片分析已達 %d 張上限，明天再來喔！", photoDailyLimit))
+	limit := h.limits.photo() // [F1203-24]
+	if !h.withinDailyLimit(ctx, "photo", userID, limit) {
+		_ = h.line.ReplyText(ctx, replyToken, fmt.Sprintf("今天的照片分析已達 %d 張上限，明天再來喔！", limit))
 		return
 	}
 	if err := h.line.StartLoading(ctx, userID, loadingSeconds); err != nil {
@@ -257,17 +258,28 @@ func (h *WebhookHandler) dailyNow() time.Time {
 func (h *WebhookHandler) withinDailyLimit(ctx context.Context, kind, userID string, limit int64) bool {
 	key := kind + ":" + userID + ":" + h.dailyNow().In(nutrition.Taipei).Format("20060102")
 	if h.limiter == nil {
-		return h.daily.Incr(key, 26*time.Hour) <= limit
+		return h.daily.Incr(key, dailyLimitTTL) <= limit
 	}
-	count, err := h.limiter.Incr(ctx, key).Result()
-	if err != nil {
+	// [F1203-19] INCR 與 EXPIRE 放同一個 MULTI/EXEC，且每次都送 EXPIRE：行程在兩者之間被殺或 Expire 失敗
+	// 都不會留下永不過期的 key，也順便補上舊版漏出的無 TTL key（key 含日期，滑動 TTL 無副作用）.
+	// [F1203-20] 計數用獨立短 ctx：Redis 黑洞時不拖住整則訊息（55 秒事件 ctx 加上 go-redis 預設重試最壞數十秒），
+	// 逾時視同出錯，走本地計數（決策：Redis 掛時照常用每實例本地計數）.
+	lctx, cancel := context.WithTimeout(ctx, dailyLimiterTimeout)
+	defer cancel()
+	pipe := h.limiter.TxPipeline()
+	incr := pipe.Incr(lctx, key)
+	pipe.Expire(lctx, key, dailyLimitTTL)
+	if _, err := pipe.Exec(lctx); err != nil {
 		if !errors.Is(err, context.Canceled) {
 			slog.Warn("daily limiter unavailable", "kind", kind, "error", err)
 		}
-		return h.daily.Incr(key, 26*time.Hour) <= limit
+		return h.daily.Incr(key, dailyLimitTTL) <= limit
 	}
-	if count == 1 {
-		h.limiter.Expire(ctx, key, 26*time.Hour)
-	}
-	return count <= limit
+	return incr.Val() <= limit
 }
+
+// dailyLimiterTimeout [F1203-20] 每日計數單次 Redis 往返的逾時（估值，Redis RTT 未量測）.
+const dailyLimiterTimeout = time.Second
+
+// dailyLimitTTL [F1203-19] 每日計數 key 的存活時間（跨過台北換日還有餘裕）；Redis 與本地計數共用.
+const dailyLimitTTL = 26 * time.Hour

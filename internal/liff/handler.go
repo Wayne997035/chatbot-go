@@ -487,6 +487,9 @@ func (h *Handler) PutWorkout(c *echo.Context) error {
 	next := *w
 	next.Activity = editedActivity(w.Activity, &in)
 	next.DurationMin, next.DistanceKM = in.DurationMin, in.DistanceKM
+	if in.DurationMin != w.DurationMin {
+		next.DurationBasis = workout.DurationBasisUser // [F1203-25] 使用者改了分鐘：日後不得被「重算」蓋掉
+	}
 	calories, changed, err := h.editedCalories(ctx, userID(c), w, &next, &in)
 	if err != nil {
 		return serverError(c, "load profile", err)

@@ -78,8 +78,16 @@ func TestPanicInOneEventDoesNotStopTheBatch(t *testing.T) {
 
 	h.processEvents(context.Background(), webhookBody(t, textEvent(fromUser, "某個小地方天氣"), textEvent(fromUser, "說明")))
 
-	if len(api.replies) != 1 || !strings.Contains(api.lastReply(t), "我可以幫你") {
-		t.Errorf("the second event must still be answered: %d replies", len(api.replies))
+	// [F1203-22] 第一則事件 panic 後回固定句，第二則照常處理.
+	if len(api.replies) != 2 {
+		t.Fatalf("want panic reply + second answer, got %d replies", len(api.replies))
+	}
+	first, _ := json.Marshal(api.replies[0])
+	if !strings.Contains(string(first), panicReplyMessage) {
+		t.Errorf("first reply must be panicReplyMessage: %s", first)
+	}
+	if !strings.Contains(api.lastReply(t), "我可以幫你") {
+		t.Errorf("the second event must still be answered: %s", api.lastReply(t))
 	}
 }
 

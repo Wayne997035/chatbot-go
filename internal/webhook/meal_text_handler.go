@@ -211,7 +211,7 @@ func (h *WebhookHandler) handleTextMeal(ctx context.Context, userID, text, reply
 func (h *WebhookHandler) estimateText(
 	ctx context.Context, userID, text, replyToken string, allowClarify bool,
 ) (*nutrition.TextEstimate, bool) {
-	if !h.withinDailyLimit(ctx, "mealtext", userID, textMealDailyLimit) {
+	if !h.withinDailyLimit(ctx, "mealtext", userID, h.limits.mealText()) {
 		_ = h.line.ReplyText(ctx, replyToken, "今天的飲食估算次數已達上限，明天再來喔！")
 		return nil, false
 	}
