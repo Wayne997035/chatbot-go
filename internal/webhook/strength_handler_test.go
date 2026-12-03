@@ -206,8 +206,13 @@ func TestStrengthDailyLimit20(t *testing.T) {
 func TestStrengthSkipsWhenBudgetSpent(t *testing.T) {
 	f := newStrengthFixture(t, strengthSampleAnswer)
 	ctx := ai.EnsureBudget(context.Background())
-	if !ai.Take(ctx, false) || !ai.Take(ctx, false) || ai.CanSpend(ctx, false) {
-		t.Fatal("precondition: the two pre-final calls must be spent")
+	for i := 0; i < ai.PreFinalCalls; i++ {
+		if !ai.Take(ctx, false) {
+			t.Fatalf("precondition: pre-final call %d must be available", i+1)
+		}
+	}
+	if ai.CanSpend(ctx, false) {
+		t.Fatal("precondition: the pre-final calls must be spent")
 	}
 
 	f.h.handleTextMessage(ctx, "U1", strengthSample, "tok")
