@@ -72,7 +72,7 @@ func isBodyOnly(s string) bool {
 	}
 	s = profileFiller.Replace(s)
 	rest := strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) || strings.ContainsRune(profileNoise, r) {
+		if isProfileNoise(r) {
 			return -1
 		}
 		return r
@@ -230,4 +230,49 @@ func HasProfileKeyword(text string) bool {
 // hasField 是否至少有一個欄位.
 func (u ProfileUpdate) hasField() bool {
 	return u.WeightKG > 0 || u.HeightCM > 0 || u.Age > 0 || u.Sex != ""
+}
+
+// SplitMixedSport [F1203-60] 非重訓運動句又帶 體重/身高/年齡/性別 關鍵字時拆成兩句：
+// workoutText 是拿掉關鍵字片段的運動句；profileText 是採用的關鍵字欄位依「體重、身高、年齡、性別」順序重組（一定能被 ParseProfile 判為整句身體資料）.
+func SplitMixedSport(text string) (string, string, bool) {
+	if !HasProfileKeyword(text) || LooksLikeStrength(text) {
+		return "", "", false
+	}
+	s := normalize(text)
+	rest := s
+	for _, re := range keywordFrags {
+		rest = re.ReplaceAllString(rest, " ")
+	}
+	workoutText := strings.TrimFunc(strings.Join(strings.Fields(rest), " "), isProfileNoise)
+	// 拆出來的運動句要真的能記成運動（有運動名稱與時間/距離/熱量），否則反問的按鈕按下去會落空.
+	if p := Parse(workoutText); p.Activity == nil || !p.HasAmount() {
+		return "", "", false
+	}
+	return workoutText, canonicalProfileText(keywordFields(s)), true
+}
+
+// isProfileNoise 空白或標點.
+func isProfileNoise(r rune) bool {
+	return unicode.IsSpace(r) || strings.ContainsRune(profileNoise, r)
+}
+
+// canonicalProfileText 欄位依「體重、身高、年齡、性別」順序重組成 ParseProfile 一定判為整句身體資料的句子.
+func canonicalProfileText(u ProfileUpdate) string {
+	var parts []string
+	if u.WeightKG > 0 {
+		parts = append(parts, "體重 "+num(u.WeightKG))
+	}
+	if u.HeightCM > 0 {
+		parts = append(parts, "身高 "+num(u.HeightCM))
+	}
+	if u.Age > 0 {
+		parts = append(parts, "年齡 "+strconv.Itoa(u.Age))
+	}
+	switch u.Sex {
+	case profile.SexMale:
+		parts = append(parts, "性別 男")
+	case profile.SexFemale:
+		parts = append(parts, "性別 女")
+	}
+	return strings.Join(parts, " ")
 }

@@ -102,3 +102,47 @@ func TestHasProfileKeyword(t *testing.T) {
 		})
 	}
 }
+
+// [F1203-60] SplitMixedSport：只有「非重訓運動句 + 關鍵字」才拆；profileText 重組後一定被 ParseProfile 當整句身體資料.
+func TestSplitMixedSport(t *testing.T) {
+	tests := []struct {
+		name        string
+		text        string
+		wantWorkout string
+		wantProfile string
+		wantMixed   bool
+	}{
+		{"row44 sport with weight", "跑步 30分鐘 體重 70", "跑步 30分鐘", "體重 70", true},
+		{"row51 sport with height", "跑步 30分鐘 身高 175 30歲", "跑步 30分鐘 30歲", "身高 175", true},
+		{"weight with unit is removed whole", "跑步 30分鐘 體重 70公斤", "跑步 30分鐘", "體重 70", true},
+		{"keyword first", "體重 70.5 公斤 跑步 30分鐘", "跑步 30分鐘", "體重 70.5", true},
+		{"several keywords in canonical order", "性別 女 年齡 30 身高 160 體重 55 跑步 30分鐘", "跑步 30分鐘", "體重 55 身高 160 年齡 30 性別 女", true},
+		{"three-way sentence", "體重 70 公斤 吃了牛肉麵 跑步 30分鐘", "吃了牛肉麵 跑步 30分鐘", "體重 70", true},
+		{"lift sentence is not mixed (row14)", "今天深蹲 60公斤 5下 體重 70", "", "", false},
+		{"lift sentence keyword first (row20)", "體重 70 公斤 今天臥推 50公斤 5下", "", "", false},
+		{"no keyword (row32 run)", "跑步 30分鐘", "", "", false},
+		{"no keyword (row32 weights)", "重訓 1小時", "", "", false},
+		{"unit weight is not a keyword", "我 65公斤 跑步 30分鐘", "", "", false},
+		{"keyword without a sport", "體重 70", "", "", false},
+		{"sport without an amount", "我今天跑步 體重 70", "", "", false},
+		{"keyword out of range", "跑步 30分鐘 體重 999", "", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			workoutText, profileText, mixed := SplitMixedSport(tt.text)
+			if workoutText != tt.wantWorkout || profileText != tt.wantProfile || mixed != tt.wantMixed {
+				t.Fatalf("SplitMixedSport(%q) = %q, %q, %v; want %q, %q, %v",
+					tt.text, workoutText, profileText, mixed, tt.wantWorkout, tt.wantProfile, tt.wantMixed)
+			}
+			if !mixed {
+				return
+			}
+			if p := Parse(workoutText); p.Activity == nil || !p.HasAmount() {
+				t.Errorf("workoutText %q must still parse as a workout", workoutText)
+			}
+			if _, ok := ParseProfile(profileText); !ok || !isBodyOnly(normalize(profileText)) {
+				t.Errorf("profileText %q must be accepted as a whole-sentence profile", profileText)
+			}
+		})
+	}
+}
