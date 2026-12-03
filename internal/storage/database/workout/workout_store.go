@@ -49,6 +49,9 @@ func (r *WorkoutRepo) Insert(ctx context.Context, w *Workout) error {
 	if w.ID == "" {
 		w.ID = bson.NewObjectID().Hex()
 	}
+	if w.CreateTime.IsZero() { // DeleteLatest 依建立時間；零值（西元 1 年）的紀錄會永遠刪不到
+		w.CreateTime = time.Now()
+	}
 	_, err := r.collection.InsertOne(ctx, w)
 	dblog.Write(ctx, "workout", dblog.ActionInsert, err) // [F37-08]
 	if err != nil {

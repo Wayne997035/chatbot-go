@@ -205,6 +205,9 @@ func (s *Workouts) Insert(_ context.Context, w *workout.Workout) error {
 		s.nextID++
 		w.ID = fmt.Sprintf("w%d", s.nextID)
 	}
+	if w.CreateTime.IsZero() {
+		w.CreateTime = time.Now()
+	}
 	s.Items = append(s.Items, cloneWorkout(w))
 	return nil
 }
@@ -223,14 +226,6 @@ func (s *Workouts) FindByUserBetween(_ context.Context, userID string, from, to 
 	return out, nil
 }
 
-// loggedAt 運動紀錄的「記錄時間」：建立時間；舊資料沒有建立時間（零值）退回 DoneAt.
-func loggedAt(w *workout.Workout) time.Time {
-	if w.CreateTime.IsZero() {
-		return w.DoneAt
-	}
-	return w.CreateTime
-}
-
 // DeleteLatest 刪除 since 之後最後「記錄」的一筆（依建立時間，與 Mongo 實作、Meals 假件一致）.
 func (s *Workouts) DeleteLatest(_ context.Context, userID string, since time.Time) (*workout.Workout, error) {
 	s.mu.Lock()
@@ -238,10 +233,10 @@ func (s *Workouts) DeleteLatest(_ context.Context, userID string, since time.Tim
 	latest := -1
 	for i := range s.Items {
 		w := &s.Items[i]
-		if w.UserID != userID || loggedAt(w).Before(since) {
+		if w.UserID != userID || w.CreateTime.Before(since) {
 			continue
 		}
-		if latest < 0 || !loggedAt(w).Before(loggedAt(&s.Items[latest])) {
+		if latest < 0 || !w.CreateTime.Before(s.Items[latest].CreateTime) {
 			latest = i
 		}
 	}

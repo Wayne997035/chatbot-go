@@ -286,6 +286,23 @@ func WorkoutRepositoryContract(t *testing.T, newRepo func(t *testing.T) workout.
 		}
 	})
 
+	// [F1203-35] SE48-04：寫入沒帶建立時間時 store 補上現在；否則依建立時間刪除的 DeleteLatest 會永遠刪不到它（零值是西元 1 年）.
+	t.Run("insert fills a missing createTime so delete latest can find it", func(t *testing.T) {
+		repo := newRepo(t)
+		before := time.Now().Add(-time.Minute)
+		w := newWorkout("U1", at(12, 0), 150)
+		w.CreateTime = time.Time{}
+		insert(t, repo, w)
+		got, err := repo.FindByUserBetween(ctx, "U1", day, at(24, 0))
+		if err != nil || len(got) != 1 || got[0].CreateTime.IsZero() {
+			t.Fatalf("read back %+v err %v, want one record with a non-zero createTime", got, err)
+		}
+		deleted, err := repo.DeleteLatest(ctx, "U1", before)
+		if err != nil || deleted == nil || deleted.Calories != 150 {
+			t.Fatalf("delete latest = %+v err %v, want the record inserted without createTime (150 kcal)", deleted, err)
+		}
+	})
+
 	t.Run("update, find and delete by ID are scoped to the owner", func(t *testing.T) {
 		repo := newRepo(t)
 		w := insert(t, repo, newWorkout("U1", at(12, 0), 200))
