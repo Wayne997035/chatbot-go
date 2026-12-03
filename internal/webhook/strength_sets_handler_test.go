@@ -248,6 +248,18 @@ func wpStrengthAnswerCases(t *testing.T) {
 			t.Errorf("workouts=%d qa=%d, want 0/1", len(f.workouts.Items), len(f.qa.asked))
 		}
 	})
+	t.Run("M12 [F1203-58] keyword sentence asked then answered keeps the reminder", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		const text = "深蹲60公斤 體重 70"
+		wpStrengthWantAsked(t, f, f.send(t, text), text)
+		reply := f.send(t, "5組5下")
+		f.oneWorkout(t)
+		mustContainAll(t, reply, strings.TrimPrefix(profileNotUpdatedNote, "\n"))
+		if len(f.profiles.Items) != 0 {
+			t.Errorf("profile written: %+v", f.profiles.Items)
+		}
+		wpStrengthWantNoPending(t, f)
+	})
 	t.Run("M22 answering 1下 records one set", func(t *testing.T) {
 		f := newStrengthFixture(t)
 		wpStrengthWantAsked(t, f, f.send(t, ask), ask)
