@@ -143,9 +143,18 @@ func profileNote(ctx context.Context) string {
 	return ""
 }
 
+// mealRoutable [F1203-55] 這句是「帶身體資料關鍵字的記餐句」且記餐步驟可用（有記餐儲存與 AI）.
+func (h *WebhookHandler) mealRoutable(text string) bool {
+	return h.mealRepo != nil && h.nutrition != nil && nutrition.LooksLikeMealLog(text) && fitness.HasProfileKeyword(text)
+}
+
 // handleWorkoutText 規則解析身體資料或運動描述.
 func (h *WebhookHandler) handleWorkoutText(ctx context.Context, userID, text, replyToken string) bool {
 	ctx = withProfileNote(ctx, text)
+	// [F1203-55] 體重等關鍵字加餐點（「我體重50公斤 午餐吃了牛肉麵」）：不在這裡寫身體資料，交給記餐步驟記餐點（回覆附提醒）.
+	if h.mealRoutable(text) {
+		return false
+	}
 	if update, ok := fitness.ParseProfile(text); ok {
 		h.updateProfile(ctx, userID, replyToken, &update)
 		return true

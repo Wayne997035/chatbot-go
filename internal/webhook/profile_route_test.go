@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"chatbot-go/internal/storage/database/profile"
+	"chatbot-go/internal/storage/storagetest"
 	"strings"
 	"testing"
 )
@@ -177,5 +178,56 @@ func TestLiftWithKeywordRecordsWorkoutWithNote(t *testing.T) {
 		}
 		mustNotContainAny(t, reply, profileNotUpdatedNote, "這句同時有運動和身體資料")
 		wpProfileUntouched(t, f, "unit weight sport")
+	})
+}
+
+// wpProfileMealFixture 記餐設備加上運動與身體資料儲存（體重先放 70）.
+func wpProfileMealFixture(t *testing.T, mealTexts ...string) (*mealFixture, *storagetest.Profiles) {
+	t.Helper()
+	f := newMealFixture(t, mealTexts...)
+	profiles := storagetest.NewProfiles()
+	profiles.Items[fromUser["userId"]] = profile.Profile{UserID: fromUser["userId"], WeightKG: 70}
+	f.h.WithFitness(&storagetest.Workouts{}, profiles)
+	return f, profiles
+}
+
+// [F1203-55] 體重關鍵字加餐點（規格 Input table 列 30）：記餐點、不動身體資料；只有體重關鍵字照舊更新.
+func TestKeywordWithMealRecordsMealWithNote(t *testing.T) {
+	t.Run("row30 meal recorded, profile unchanged", func(t *testing.T) {
+		f, profiles := wpProfileMealFixture(t, noodleText)
+
+		f.say(t, "我體重50公斤 午餐吃了牛肉麵")
+
+		if len(f.meals.Items) != 1 {
+			t.Fatalf("meals = %+v, want exactly 1", f.meals.Items)
+		}
+		if got := profiles.Items[fromUser["userId"]].WeightKG; got != 70 {
+			t.Errorf("weight = %v, want 70 (unchanged)", got)
+		}
+	})
+	t.Run("weight keyword alone still updates the profile", func(t *testing.T) {
+		f, profiles := wpProfileMealFixture(t, noodleText)
+
+		reply := f.say(t, "我體重50公斤")
+
+		mustContainAll(t, reply, "已更新")
+		if got := profiles.Items[fromUser["userId"]].WeightKG; got != 50 {
+			t.Errorf("weight = %v, want 50", got)
+		}
+		if len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 {
+			t.Errorf("meals=%d meal AI calls=%d, want 0/0", len(f.meals.Items), len(f.ai.reqs))
+		}
+	})
+	t.Run("meal AI says not food falls to the assistant, profile unchanged", func(t *testing.T) {
+		f, profiles := wpProfileMealFixture(t, notFoodText)
+
+		f.say(t, "我體重50公斤 午餐吃了牛肉麵")
+
+		if len(f.meals.Items) != 0 {
+			t.Errorf("meals = %+v, want none", f.meals.Items)
+		}
+		if got := profiles.Items[fromUser["userId"]].WeightKG; got != 70 {
+			t.Errorf("weight = %v, want 70 (unchanged)", got)
+		}
 	})
 }
