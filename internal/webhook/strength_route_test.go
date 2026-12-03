@@ -126,13 +126,15 @@ func TestStrengthSkipsPlanAndQuestion(t *testing.T) {
 			}
 		})
 	}
-	t.Run("sport name only plan gets the guide", func(t *testing.T) {
+	// [F1203-37] 原「計畫句有運動名回教學句」改寫：明天屬未來日（決策 fc5d2c03），不記錄、不回教學句、不叫 AI，落問答.
+	t.Run("future day plan goes to QA without the guide", func(t *testing.T) {
 		f := newStrengthFixture(t, strengthSampleAnswer)
 
 		reply := f.send(t, "明天去划船 兩組")
 
-		if reply != workoutGuideMessage || f.fake.callCount() != 0 {
-			t.Errorf("reply = %q AI calls = %d, want the guide and 0 calls", reply, f.fake.callCount())
+		if reply == workoutGuideMessage || f.fake.callCount() != 0 || len(f.qa.asked) != 1 || len(f.workouts.Items) != 0 {
+			t.Errorf("reply = %q AI calls = %d qa = %d workouts = %+v, want no guide, 0 AI, 1 qa, none recorded",
+				reply, f.fake.callCount(), len(f.qa.asked), f.workouts.Items)
 		}
 	})
 }
@@ -151,7 +153,7 @@ func TestStrengthRegressionTable(t *testing.T) {
 		{"重訓", "", 0, "重訓多久呢？", 0},
 		{"划船", "", 0, "划船多久呢？", 0},
 		{"划船機 20 分鐘", "划船", 20, "✅ 已記錄：划船 20 分鐘", 0},
-		{"打了一場球", "", 0, workoutGuideMessage, 0},
+		{"打了一場球", "", 0, "", 1}, // [F1203-38] 沒有紀錄訊號：不回教學句，落問答（決策 3dba7147 第 3 項）
 		{"下班去划了二十分鐘船", "", 0, workoutGuideMessage, 0},
 		{"跑了三組 每組400公尺", "跑步", 2, "✅ 已記錄：跑步 2 分鐘・0.4 公里", 0},
 		{"走馬瀨", "", 0, "", 1},
@@ -262,7 +264,8 @@ func TestStrengthNonStrengthAnswerKeepsRuleResult(t *testing.T) {
 
 // [F1203-13] AC-30 交棒條件不成立的規則句（問句、計畫、含吃）：與 7a36084 相同各記 1 筆划船 2 分鐘、AI 0 次，不能變 0 筆.
 func TestHandOffNeverDropsRecordableSentence(t *testing.T) {
-	for _, text := range []string{"划船 兩組10下 休息2分鐘？", "明天划船 兩組10下 休息2分鐘", "吃完飯划船 兩組10下 休息2分鐘"} {
+	// [F1203-37] 原第二句「明天划船…」是未來日計畫（決策 fc5d2c03）：不再記成今天，改由 TestFutureDayPlanNotRecorded 釘住.
+	for _, text := range []string{"划船 兩組10下 休息2分鐘？", "吃完飯划船 兩組10下 休息2分鐘"} {
 		t.Run(text, func(t *testing.T) {
 			f := newStrengthFixture(t, strengthSampleAnswer)
 

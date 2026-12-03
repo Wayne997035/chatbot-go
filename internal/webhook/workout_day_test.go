@@ -195,3 +195,89 @@ func TestBackdatedHasNoDeleteButton(t *testing.T) {
 		})
 	}
 }
+
+// notRecordedMsg [F1203-40] 「像運動卻沒記」log 的訊息.
+const notRecordedMsg = "workout-like text not recorded"
+
+// [F1203-37] 規格 A23 + 兩個一句兩日的變形：兩個日期、大前天、過去字與未來字同現 → 固定句、不寫入、不叫 AI、不落問答；
+// log 只在句子像重訓時印、恰 1 行.
+func TestMultiDayAndUnsupportedDayReject(t *testing.T) {
+	const (
+		unsupported = "只能補記今天、昨天、前天的運動"
+		conflict    = "一次只能記一天的運動，請分開傳，例如「昨天 跑步 30 分鐘」"
+	)
+	tests := []struct {
+		name, text, want, wantExit string // wantExit 空 = 句子不像重訓，不印 log
+	}{
+		{"two days on the rule path", "昨天跑步 30 分鐘,前天游泳 1 公里", conflict, ""},
+		{"two days on the strength path", "昨天深蹲 3組 前天臥推 3組", conflict, "day_conflict"},
+		{"three days ago on the strength path", "大前天去划船 兩組", unsupported, "day_unsupported"},
+		{"three days ago on the rule path", "大前天跑步 30 分鐘", unsupported, ""},
+		{"past and future day words together", "昨天去划船 兩組,明天再來兩組", conflict, "day_conflict"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newStrengthFixture(t, strengthSampleAnswer)
+			buf := captureSlog(t)
+
+			reply := f.send(t, tt.text)
+
+			if reply != tt.want {
+				t.Errorf("reply = %q, want the fixed sentence %q", reply, tt.want)
+			}
+			if len(f.workouts.Items) != 0 || f.fake.callCount() != 0 || len(f.qa.asked) != 0 {
+				t.Errorf("workouts=%+v strengthAI=%d qa=%d, want none/0/0", f.workouts.Items, f.fake.callCount(), len(f.qa.asked))
+			}
+			lines := recordsByMsg(t, buf, notRecordedMsg)
+			wantLines := 0
+			if tt.wantExit != "" {
+				wantLines = 1
+			}
+			if len(lines) != wantLines {
+				t.Fatalf("log lines = %d, want %d: %s", len(lines), wantLines, buf.String())
+			}
+			if wantLines == 1 && lines[0]["exit"] != tt.wantExit {
+				t.Errorf("exit = %v, want %s", lines[0]["exit"], tt.wantExit)
+			}
+		})
+	}
+}
+
+// [F1203-37] 未來日（明天/後天）的句子是計畫：不寫入、不叫重訓 AI、不回教學句，落問答；
+// 「明天跑步 30 分鐘」不像重訓 → 0 行 log；「明天去划船 兩組」像重訓 → 恰 1 行 exit=day_future.
+func TestFutureDayPlanNotRecorded(t *testing.T) {
+	tests := []struct {
+		name, text string
+		wantLines  int
+	}{
+		{"rule sentence with amount", "明天跑步 30 分鐘", 0},
+		{"strength sentence with sets", "明天去划船 兩組", 1},
+		{"day after tomorrow", "後天深蹲 3組10下", 1},
+		{"former hand-off sample with an amount", "明天划船 兩組10下 休息2分鐘", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newStrengthFixture(t, strengthSampleAnswer)
+			buf := captureSlog(t)
+
+			reply := f.send(t, tt.text)
+
+			if reply == workoutGuideMessage {
+				t.Errorf("a future-day plan must not get the teaching sentence: %q", reply)
+			}
+			if len(f.qa.asked) != 1 {
+				t.Errorf("qa calls = %d, want 1 (the plan falls through to the Q&A)", len(f.qa.asked))
+			}
+			if len(f.workouts.Items) != 0 || f.fake.callCount() != 0 {
+				t.Errorf("workouts=%+v strengthAI=%d, want none/0", f.workouts.Items, f.fake.callCount())
+			}
+			lines := recordsByMsg(t, buf, notRecordedMsg)
+			if len(lines) != tt.wantLines {
+				t.Fatalf("log lines = %d, want %d: %s", len(lines), tt.wantLines, buf.String())
+			}
+			if tt.wantLines == 1 && lines[0]["exit"] != "day_future" {
+				t.Errorf("exit = %v, want day_future", lines[0]["exit"])
+			}
+		})
+	}
+}

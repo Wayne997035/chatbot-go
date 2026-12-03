@@ -1258,11 +1258,19 @@ func TestWriteGuardAskDuration(t *testing.T) {
 // [F36-05] 運動拔 AI 後，規則看不懂的運動句只回固定教學句、不寫任何對話狀態：沒有寫入點要守，也不留 AI 解析的確認狀態.
 func TestWriteGuardWorkoutGuideWritesNoState(t *testing.T) {
 	e := newGuardEnv(t)
-	e.h.handleTextMessage(context.Background(), guardUID, "打了一場球", "tok")
+	// [F1203-38] 教學句只留給有紀錄訊號的句子（「二十分鐘」）；原本的「打了一場球」沒有訊號，改走問答、同樣不寫對話狀態.
+	e.h.handleTextMessage(context.Background(), guardUID, "下班去划了二十分鐘船", "tok")
 	if convPresent(e) {
 		t.Error("the fixed workout guide must not write a conversation state")
 	}
 	assertReply(t, e.api.lastReply(t), []string{workoutGuideMessage}, nil)
+
+	e2 := newGuardEnv(t)
+	e2.h.handleTextMessage(context.Background(), guardUID, "打了一場球", "tok")
+	if convPresent(e2) {
+		t.Error("a no-signal sport sentence going to Q&A must not write a conversation state")
+	}
+	assertReply(t, e2.api.lastReply(t), nil, []string{workoutGuideMessage})
 }
 
 func TestWriteGuardAskDeleteData(t *testing.T) {

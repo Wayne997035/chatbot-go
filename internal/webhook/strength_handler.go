@@ -9,6 +9,7 @@ import (
 	"context"
 	"log/slog"
 	"time"
+	"unicode/utf8"
 )
 
 // 重訓 AI 解析的上限與等待時間.
@@ -89,6 +90,15 @@ const (
 	aiSkipped     = "skipped"
 )
 
+// logWorkoutNotRecorded [F1203-40] 句子像重訓卻沒記成（或非 AI 寫入）時留一行 log，只帶出口、AI 狀態與字數：
+// NEVER 帶原文、動作名、userID（使用者文字不進 log）.
+func logWorkoutNotRecorded(exit, aiState, text string) {
+	if !fitness.LooksLikeStrength(text) {
+		return
+	}
+	slog.Info("workout-like text not recorded", "exit", exit, "ai", aiState, "text_len", utf8.RuneCountInString(text))
+}
+
 // strengthEntry 一筆要寫入的重訓紀錄的材料.
 type strengthEntry struct {
 	details     []workout.Exercise
@@ -112,42 +122,77 @@ func (e *strengthEntry) durationBasis() string {
 func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool {
 	strong := fitness.LooksLikeStrength(m.text)
 	sport := fitness.LooksLikeWorkout(m.text)
+	// [F1203-37] 日期先判：未來日是計畫，不記錄、不叫 AI、不回教學句（取代 plan 與 guide 的出口）；
+	// 一句兩個日期或大前天（像運動才處理）回固定句、不寫入、不叫 AI.
+	offset, day := fitness.ParseDay(m.text)
+	switch {
+	case day == fitness.DayFuture:
+		logWorkoutNotRecorded(exitDayFuture, aiSkipped, m.text)
+		return false
+	case (day == fitness.DayConflict || day == fitness.DayUnsupported) && (strong || sport):
+		h.rejectDay(ctx, m.replyToken, m.text, day)
+		return true
+	}
 	if !strong {
-		return h.guideOrPass(ctx, m, sport)
+		return h.guideOrPass(ctx, m, sport, exitPassed, aiSkipped)
 	}
 	if nutrition.LooksLikePlan(m.text) {
-		return h.guideOrPass(ctx, m, sport)
+		return h.guideOrPass(ctx, m, sport, exitPlan, aiSkipped)
 	}
-	offset, _ := fitness.ParseDay(m.text)
-	res, ok, _ := h.parseStrength(ctx, m)
+	// [F1203-39] 有動作詞卻沒有任何數字：AI 不可能產生合法明細（估算會被擋），不燒額度與等待，直接放行.
+	if !fitness.HasRecordSignal(m.text) {
+		return h.guideOrPass(ctx, m, sport, exitPassed, aiSkipped)
+	}
+	res, ok, aiState := h.parseStrength(ctx, m)
 	if ok {
-		if _, good := h.applyStrengthResult(ctx, m, &res, offset); good {
+		exit, good := h.applyStrengthResult(ctx, m, &res, offset)
+		if good {
+			if exit != "" { // AI 解析成功但數值不合理 / 寫入失敗；寫入成功 = 0 行 log
+				logWorkoutNotRecorded(exit, aiOK, m.text)
+			}
 			return true
 		}
+		aiState = aiEstInvalid
 		res.Kind = "" // 估算失敗視同 AI 失敗（不是「AI 答了非重訓」）
 	}
 	parsed := fitness.Parse(m.text)
 	if ruleRecordable(parsed) {
-		h.recordWorkout(ctx, m.userID, m.replyToken, parsed, workout.SourceText, offset)
+		logWorkoutNotRecorded(exitOrOK(h.recordWorkout(ctx, m.userID, m.replyToken, parsed, workout.SourceText, offset), exitRuleRecorded), aiState, m.text)
 		return true
 	}
 	if res.Kind != "" {
-		return h.guideOrPass(ctx, m, sport)
+		return h.guideOrPass(ctx, m, sport, exitPassed, aiState)
 	}
 	if fallbackOK(m.text) {
 		if c, good := fitness.CountSetsRule(m.text); good {
-			h.replyFallback(ctx, m, c, offset)
+			logWorkoutNotRecorded(exitOrOK(h.replyFallback(ctx, m, c, offset), exitSetsFallback), aiState, m.text)
 			return true
 		}
 	}
-	return h.guideOrPass(ctx, m, sport)
+	return h.guideOrPass(ctx, m, sport, exitPassed, aiState)
 }
 
-// guideOrPass sport 為真回固定教學句；否則回 false 讓訊息往下走意圖/問答.
-func (h *WebhookHandler) guideOrPass(ctx context.Context, m *textMessage, sport bool) bool {
-	if !sport {
+// exitOrOK [F1203-40] 寫入函式回 "" = 寫入成功，這時 log 的出口取 ok 值（規則記成、組數退路記成）；否則沿用沒寫入的出口.
+func exitOrOK(failExit, okExit string) string {
+	if failExit == "" {
+		return okExit
+	}
+	return failExit
+}
+
+// guideOrPass [F1203-38] 只有「有運動名且帶紀錄訊號（數字加單位）」才回固定教學句；
+// 沒有訊號的運動閒聊（「看來運動不夠多」）回 false，讓訊息往下走意圖/問答.
+// [F1203-40] 兩種結果都留一行 log（像重訓才印）：passExit 是沒回教學句時的出口，回了教學句且 passExit 為 passed 時記 guide.
+func (h *WebhookHandler) guideOrPass(ctx context.Context, m *textMessage, sport bool, passExit, aiState string) bool {
+	if !sport || !fitness.HasRecordSignal(m.text) {
+		logWorkoutNotRecorded(passExit, aiState, m.text)
 		return false
 	}
+	exit := passExit
+	if exit == exitPassed {
+		exit = exitGuide
+	}
+	logWorkoutNotRecorded(exit, aiState, m.text)
 	_ = h.line.ReplyText(ctx, m.replyToken, workoutGuideMessage, activityQuickReplies()...)
 	return true
 }

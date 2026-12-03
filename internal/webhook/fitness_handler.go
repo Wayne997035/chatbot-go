@@ -136,7 +136,15 @@ func (h *WebhookHandler) handleWorkoutText(ctx context.Context, userID, text, re
 		return false
 	}
 	if parsed.HasAmount() {
-		offset, _ := fitness.ParseDay(text)
+		offset, day := fitness.ParseDay(text)
+		switch day {
+		case fitness.DayFuture:
+			// [F1203-37] 未來日是計畫：不記錄、不問時長；往下走意圖/問答（log 由 strengthStep 印，避免同一則印兩行）.
+			return false
+		case fitness.DayConflict, fitness.DayUnsupported:
+			h.rejectDay(ctx, replyToken, text, day)
+			return true
+		}
 		h.recordWorkout(ctx, userID, replyToken, parsed, workout.SourceText, offset)
 		return true
 	}
@@ -215,6 +223,22 @@ func (h *WebhookHandler) handlePendingConfirm(ctx context.Context, userID, text,
 
 // workoutGuideMessage [F36-05] 像在記運動、規則解析不出來時的固定教學句（決策 12c6e8e6、fcfd7d54）；不含使用者輸入.
 const workoutGuideMessage = "可以這樣記：跑步 30 分鐘、游泳 1 公里"
+
+// [F1203-37] 一句兩個日期、或日期超出前天時的固定句（不含使用者輸入）.
+const (
+	dayConflictMessage    = "一次只能記一天的運動，請分開傳，例如「昨天 跑步 30 分鐘」"
+	dayUnsupportedMessage = "只能補記今天、昨天、前天的運動"
+)
+
+// rejectDay [F1203-37] 一句兩個日期（DayConflict）或大前天（DayUnsupported）：回固定句、不寫入、不叫 AI；像重訓時留一行 log.
+func (h *WebhookHandler) rejectDay(ctx context.Context, replyToken, text string, day fitness.DayStatus) {
+	msg, exit := dayConflictMessage, exitDayConflict
+	if day == fitness.DayUnsupported {
+		msg, exit = dayUnsupportedMessage, exitDayUnsupported
+	}
+	_ = h.line.ReplyText(ctx, replyToken, msg)
+	logWorkoutNotRecorded(exit, aiSkipped, text)
+}
 
 // implausibleWorkoutMessage 數值不合理時的回覆.
 const implausibleWorkoutMessage = "這筆數字看起來不太對（時間超過一天、距離超過 500 公里或熱量超過 10000 大卡），請再確認一次"
