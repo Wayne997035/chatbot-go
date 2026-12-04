@@ -62,9 +62,6 @@ var legacyGoldenSkips = map[string]string{
 // A12、A13（游/走 + 數字 + 問句字）與 A3、C03（「我是要你分析」）；判準 = observed 經 stepWeather 的 geocodeBareText 送了地名服務.
 var legacyGoldenOverrideIDs = []string{"A3", "A12", "A13", "C03"}
 
-// legacyGoldenOverrideRefText 取「問答 fake 固定回答」的標準回覆形狀（含快速回覆）用的參考句；不在 override 集合內.
-const legacyGoldenOverrideRefText = "看來運動不夠多"
-
 // legacyGoldenDateMark 回覆裡不走 h.dailyNow() 的日期標記（週統計等用 time.Now()）：錄製端與比對端都正規化成 MM/DD.
 var legacyGoldenDateMark = regexp.MustCompile(`\d\d/\d\d`)
 
@@ -394,27 +391,12 @@ func legacyGoldenRun(t *testing.T, id, text string) *legacyGoldenObserved {
 	return f.observe(t, turns)
 }
 
-// legacyGoldenOverrideExpected override 列的 expected 依固定規則產生（不手寫）：
-// 地名服務 0 次、問答 1 次、運動/餐點寫入 0、身體資料不變、重訓 AI 0 次、估算 0 次、回覆 = 問答 fake 的固定回答.
-func legacyGoldenOverrideExpected(t *testing.T, id string, obs *legacyGoldenObserved) *legacyGoldenObserved {
+// legacyGoldenOverrideExpected override 列的 expected 依固定規則產生（不手寫）：observed 的複本，只把地名服務呼叫清單清空.
+// 理由（決策 ca1567e6）：只拿掉外送，下游落點（回覆、寫入、問答/AI 次數）不變；夾具的地名 fake 本來就回查不到再往下走.
+func legacyGoldenOverrideExpected(t *testing.T, obs *legacyGoldenObserved) *legacyGoldenObserved {
 	t.Helper()
-	// 標準 QA 回覆形狀取自參考句（先斷言它確實是單一則固定回答），override 列的回覆一律換成它.
-	ref := legacyGoldenRun(t, "ref", legacyGoldenOverrideRefText)
-	if len(ref.Turns) != 1 || len(ref.Turns[0].Replies) != 1 || len(ref.Turns[0].Replies[0]) != 1 || ref.Turns[0].Replies[0][0].Text != legacyGoldenQAAnswer {
-		t.Fatalf("%s: reference sentence did not get the single fixed QA answer: %+v", id, ref.Turns)
-	}
-	if len(obs.Turns) != 1 {
-		t.Fatalf("%s: override rows must be single-turn, got %d turns", id, len(obs.Turns))
-	}
 	exp := legacyGoldenClone(t, obs)
-	exp.Turns = legacyGoldenClone(t, ref).Turns
 	exp.GeocoderCalls = []string{}
-	exp.QACalls = 1
-	exp.WorkoutWrites, exp.MealWrites = 0, 0
-	exp.Workouts, exp.Meals = []string{}, []string{}
-	exp.ProfileChanged, exp.ProfileAfter = false, ""
-	exp.StrengthAICalls, exp.EstimateCalls = 0, 0
-	exp.PendingState = ""
 	return exp
 }
 
@@ -498,9 +480,15 @@ func legacyGoldenCheckRow(t *testing.T, row *legacyGoldenRow) {
 	if row.Override != legacyGoldenOverrideTicket {
 		t.Errorf("%s: override = %q, want %q", row.ID, row.Override, legacyGoldenOverrideTicket)
 	}
-	if len(row.Observed.GeocoderCalls) < 1 || len(row.Expected.GeocoderCalls) != 0 || row.Expected.QACalls < 1 {
-		t.Errorf("%s: override must pin observed geocoder>=1, expected geocoder=0, expected qa>=1; got %d/%d/%d",
-			row.ID, len(row.Observed.GeocoderCalls), len(row.Expected.GeocoderCalls), row.Expected.QACalls)
+	if len(row.Observed.GeocoderCalls) < 1 || len(row.Expected.GeocoderCalls) != 0 {
+		t.Errorf("%s: override must pin observed geocoder>=1 and expected geocoder=0; got %d/%d",
+			row.ID, len(row.Observed.GeocoderCalls), len(row.Expected.GeocoderCalls))
+	}
+	// 除地名服務呼叫外，expected 與 observed 逐欄相等.
+	obs, exp := legacyGoldenClone(t, row.Observed), legacyGoldenClone(t, row.Expected)
+	obs.GeocoderCalls, exp.GeocoderCalls = []string{}, []string{}
+	if diff := legacyGoldenDiff(t, obs, exp); diff != "" {
+		t.Errorf("%s: override expected must equal observed except geocoder_calls: %s", row.ID, diff)
 	}
 }
 
@@ -522,7 +510,7 @@ func legacyGoldenRecord(t *testing.T, corpus []legacyGoldenCorpusRow) {
 			row.Observed = obs
 			if slices.Contains(legacyGoldenOverrideIDs, c.ID) {
 				row.Override = legacyGoldenOverrideTicket
-				row.Expected = legacyGoldenOverrideExpected(t, c.ID, obs)
+				row.Expected = legacyGoldenOverrideExpected(t, obs)
 			} else {
 				row.Expected = legacyGoldenClone(t, obs)
 			}

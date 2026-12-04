@@ -27,7 +27,7 @@
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 寫入",
-    "ai_off_want": "預期(7334212e 擴大,黃金檔 override):地名服務 0 次、落問答;b083edf 實測(observed):送地名服務 1 次(參數為原句)、回「想分析哪一部分?」+ 2 顆快速回覆、0 寫入、問答 0 次〔規格寫:問答〕"
+    "ai_off_want": "預期(7334212e 擴大,黃金檔 override):只少地名服務 0 次,落點不變;b083edf 實測(observed):送地名服務 1 次(參數為原句)、回「想分析哪一部分?」+ 2 顆快速回覆、0 寫入、問答 0 次〔規格寫:問答〕"
   },
   {
     "id": "A4",
@@ -177,7 +177,7 @@
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 筆",
-    "ai_off_want": "預期(7334212e 擴大,黃金檔 override):地名服務 0 次、落問答;b083edf 實測(observed):送地名服務 1 次(參數為原句)、回「想分析哪一部分?」+ 2 顆快速回覆、0 寫入、問答 0 次〔規格:oracle none = 0 寫入〕"
+    "ai_off_want": "預期(7334212e 擴大,黃金檔 override):只少地名服務 0 次,落點不變;b083edf 實測(observed):送地名服務 1 次(參數為原句)、回「想分析哪一部分?」+ 2 顆快速回覆、0 寫入、問答 0 次〔規格:oracle none = 0 寫入〕"
   },
   {
     "id": "C04",
