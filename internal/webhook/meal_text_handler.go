@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"chatbot-go/internal/ai"
+	"chatbot-go/internal/assistant"
 	"chatbot-go/internal/conversation"
 	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/models"
@@ -198,6 +199,7 @@ func (h *WebhookHandler) handleTextMeal(ctx context.Context, userID, text, reply
 	}
 	switch {
 	case !est.IsFood && explicit:
+		markRecordSkipAnswer(ctx, skipNotFood) // [F1204-21] 判非食物：記錄又問只回這一句
 		_ = h.line.ReplyText(ctx, replyToken, "看不出吃了什麼，可以再說清楚一點，或直接拍照給我", foodQuickReplies()[:2]...)
 	case !est.IsFood:
 		return false // 例如「吃了閉門羹」，交給後面的流程
@@ -213,6 +215,12 @@ func (h *WebhookHandler) handleTextMeal(ctx context.Context, userID, text, reply
 func (h *WebhookHandler) estimateText(
 	ctx context.Context, userID, text, replyToken string, allowClarify bool,
 ) (*nutrition.TextEstimate, bool) {
+	// [F1204-23] AI 階段時限：只套在下面估算呼叫的子 ctx，回覆與輸入中動畫走原 ctx；排完不夠 → 不叫 AI、不扣每日次數，走失敗出口.
+	d, ok := aiStageTimeout(ctx, textMealTimeout)
+	if !ok {
+		h.replyEstimateFailed(ctx, replyToken)
+		return nil, false
+	}
 	if !h.withinDailyLimit(ctx, "mealtext", userID, h.limits.mealText()) {
 		_ = h.line.ReplyText(ctx, replyToken, "今天的飲食估算次數已達上限，明天再來喔！")
 		return nil, false
@@ -220,19 +228,26 @@ func (h *WebhookHandler) estimateText(
 	if err := h.line.StartLoading(ctx, userID, textMealLoadingSeconds); err != nil {
 		slog.Debug("start loading animation", "error", err)
 	}
-	actx, cancel := context.WithTimeout(ctx, textMealTimeout)
+	actx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
 	est, err := h.nutrition.EstimateText(actx, text, allowClarify)
 	if err != nil {
 		slog.Warn("estimate text meal", "error", err)
-		_ = h.line.ReplyText(ctx, replyToken, "目前無法估算，可以拍照給我，或稍後再試", foodQuickReplies()[:2]...)
+		h.replyEstimateFailed(ctx, replyToken)
 		return nil, false
 	}
 	return est, true
 }
 
+// replyEstimateFailed [F1204-21] 估算失敗的回覆（估算呼叫失敗與階段時間不夠共用的唯一出口）：記錄又問時標記不接問答.
+func (h *WebhookHandler) replyEstimateFailed(ctx context.Context, replyToken string) {
+	markRecordSkipAnswer(ctx, skipEstimateFailed)
+	_ = h.line.ReplyText(ctx, replyToken, "目前無法估算，可以拍照給我，或稍後再試", foodQuickReplies()[:2]...)
+}
+
 // askMealClarify 描述太籠統（只說「便當」）時追問；也可以直接補照片.
 func (h *WebhookHandler) askMealClarify(ctx context.Context, userID, replyToken, text string, est *nutrition.TextEstimate) {
+	markRecordSkipAnswer(ctx, skipFollowUp) // [F1204-21] 使用者要先回答追問：記錄又問不接問答
 	// [F241-10] 對話狀態含餐點原文：刪除之後才處理到的追問不寫
 	if h.blockedByErasure(ctx, userID, replyToken) {
 		return
@@ -427,7 +442,7 @@ func (h *WebhookHandler) saveMealBatch(
 	items := []models.QuickReplyItem{models.MessageItem(keywordCancelMeal, keywordCancelMeal)}
 	items = append(items, h.fixThisButtons()...)
 	items = append(items, models.MessageItem("今日飲食", keywordTodayMeals), models.CameraItem("拍下一餐"))
-	_ = h.line.ReplyText(ctx, replyToken, reply+tail, items...)
+	h.replyRecorded(ctx, assistant.RecordedMeal, replyToken, reply+tail, items...) // [F1204-21] 寫入成功訊號
 }
 
 // batchReply 多餐回覆：首行「共 N 餐」、逐餐 【標籤】區塊（空一行隔開）；compact 時每餐只留標題行與「合計」行.
@@ -542,7 +557,8 @@ func (h *WebhookHandler) saveMealFP(ctx context.Context, userID, replyToken stri
 		_ = h.line.ReplyText(ctx, replyToken, reply+"\n（這筆暫時無法儲存，請稍後再試）", foodQuickReplies()[:2]...)
 		return
 	}
-	_ = h.line.ReplyText(ctx, replyToken, reply+h.todayTotalLine(ctx, userID)+profileNote(ctx), h.mealActions(m)...)
+	// [F1204-21] 寫入成功訊號
+	h.replyRecorded(ctx, assistant.RecordedMeal, replyToken, reply+h.todayTotalLine(ctx, userID)+profileNote(ctx), h.mealActions(m)...)
 }
 
 // mealActions 剛記錄（或剛修改）的一餐下方的按鈕.

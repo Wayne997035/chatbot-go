@@ -560,6 +560,24 @@ func New(c *Config) *Assistant {
 type Hints struct {
 	// EditTried 這則訊息已經交給修改功能處理過，沒有產生確認卡、也沒有改到任何紀錄.
 	EditTried bool
+	// Recorded [F1204-21] 這則訊息剛剛已經寫入一筆紀錄（記錄又問）；零值 RecordedNone = 沒有寫入，不帶備註.
+	Recorded RecordedKind
+}
+
+// RecordedKind [F1204-21] 記錄又問時，記錄步驟剛寫入的紀錄種類.
+type RecordedKind int
+
+// RecordedNone 是零值：沒有寫入（沒寫入卻帶備註 = 讓模型說謊）.
+const (
+	RecordedNone RecordedKind = iota
+	RecordedMeal
+	RecordedWorkout
+)
+
+// recordedNotes [F1204-21] 每種寫入對應的備註；程式常數，不含使用者輸入或 AI 輸出；RecordedNone 對應空字串.
+var recordedNotes = map[RecordedKind]string{
+	RecordedMeal:    "\n【系統備註】剛剛已記錄一餐，記錄結果已另外回覆使用者；請只回答問題的部分。\n",
+	RecordedWorkout: "\n【系統備註】剛剛已記錄一筆運動，記錄結果已另外回覆使用者；請只回答問題的部分。\n",
 }
 
 // editTriedNote [F34-03] 只說「沒有卡、沒改到」：規劃器回 none、出錯、預算不足、沒有可改紀錄，這句都為真（不說規劃器怎麼判斷）.
@@ -595,6 +613,7 @@ func (a *Assistant) AnswerWith(ctx context.Context, userID, question string, hin
 	if hints.EditTried {
 		note = editTriedNote
 	}
+	note += recordedNotes[hints.Recorded] // [F1204-21] 沒寫入（零值）查不到 = 空字串
 	prompt := "【使用者資料】\n" + userCtx + formatHistory(turns) + note + topic + "\n【問題】\n" + question
 
 	ctx, cancel := context.WithTimeout(ctx, answerTimeout)

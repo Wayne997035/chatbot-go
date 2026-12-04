@@ -229,19 +229,25 @@ func (h *WebhookHandler) guideOrPass(ctx context.Context, m *textMessage, sport 
 // 順序固定：額度 → 每日計數 → 輸入中 → 解析；額度用完不白扣每日計數.
 // aiState 是 [F1203-40] log 的 ai 欄：ok / off / budget / daily_limit / failed / not_strength.
 func (h *WebhookHandler) parseStrength(ctx context.Context, m *textMessage) (res fitness.StrengthResult, ok bool, aiState string) {
+	// [F1204-23] AI 階段時限：只套在下面解析呼叫的子 ctx；時間不夠視同額度不足，排在每日計數之前（不白扣次數）.
+	d, stageOK := aiStageTimeout(ctx, h.strength.Timeout())
 	switch {
 	case h.strength == nil:
 		return fitness.StrengthResult{}, false, aiOff
+	case !stageOK:
+		return fitness.StrengthResult{}, false, aiBudget
 	case !ai.CanSpend(ctx, false):
 		return fitness.StrengthResult{}, false, aiBudget
 	case !h.withinDailyLimit(ctx, "strength:count", m.userID, h.limits.strength()):
 		return fitness.StrengthResult{}, false, aiDailyLimit
 	}
 	// [F1203-23] 動畫秒數由 AI 逾時推得，涵蓋整段等待.
-	if err := h.line.StartLoading(ctx, m.userID, loadingSecondsFor(h.strength.Timeout())); err != nil {
+	if err := h.line.StartLoading(ctx, m.userID, loadingSecondsFor(d)); err != nil {
 		slog.Debug("start loading animation", "error", err)
 	}
-	res, ok = h.strength.Parse(ctx, m.text)
+	pctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	res, ok = h.strength.Parse(pctx, m.text)
 	// log 只記類別、動作數與供應商，不記原文、動作名、評價或 userID.
 	slog.Info("strength parsed", "kind", res.Kind, "exercises", len(res.Exercises), "provider", res.Provider)
 	switch {

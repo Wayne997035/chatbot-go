@@ -97,15 +97,3 @@ func TestAiT1RouteStubsDecline(t *testing.T) {
 		})
 	}
 }
-
-// [F1204-03] composeAlsoAsk 是預建 stub：回傳 recordReply 原樣（T3a/T3b 才接問答）.
-func TestAiT1ComposeAlsoAskStub(t *testing.T) {
-	h := &WebhookHandler{}
-	for _, reply := range []string{"已記錄午餐：牛肉麵", "", "多行\n回覆"} {
-		t.Run("F1204-03 composeAlsoAsk returns recordReply unchanged", func(t *testing.T) {
-			if got := h.composeAlsoAsk(context.Background(), &textMessage{text: "x"}, reply); got != reply {
-				t.Fatalf("composeAlsoAsk(%q) = %q, want unchanged", reply, got)
-			}
-		})
-	}
-}

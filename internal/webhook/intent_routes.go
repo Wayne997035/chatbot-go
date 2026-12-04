@@ -45,9 +45,3 @@ var intentRoutes = map[string]intentRoute{
 	intent.QuakeOn:           {(*WebhookHandler).routeQuakeOn},
 	intent.QuakeOff:          {(*WebhookHandler).routeQuakeOff},
 }
-
-// composeAlsoAsk 「記錄又問」：記錄成功後，把記錄回覆與問答回答合成同一則回覆（同一個 reply token 只能呼叫一次 Reply API）.
-// 預建 stub：回傳 recordReply 原樣，T3a / T3b 只呼叫、不改簽名；真正的問答接線在 T3.
-func (h *WebhookHandler) composeAlsoAsk(_ context.Context, _ *textMessage, recordReply string) string {
-	return recordReply
-}

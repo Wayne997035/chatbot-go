@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"chatbot-go/internal/assistant"
 	"chatbot-go/internal/models"
 	"chatbot-go/internal/nutrition"
 	"chatbot-go/internal/redact"
@@ -44,7 +45,7 @@ func (h *WebhookHandler) writeWorkoutRecord(
 		items = append(items, models.MessageItem("刪除這筆", keywordDeleteWorkout))
 	}
 	items = append(items, h.fixThisButtons()...)
-	_ = h.line.ReplyText(ctx, replyToken, compose(todayBurned)+profileNote(ctx), items...)
+	h.replyRecorded(ctx, assistant.RecordedWorkout, replyToken, compose(todayBurned)+profileNote(ctx), items...) // [F1204-21] 寫入成功訊號
 	return true
 }
 
