@@ -1,0 +1,153 @@
+package intent
+
+import (
+	"encoding/json"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// [F1204-01] 語料單一來源 testdata/corpus.json 的欄位與 id 全集檢查.
+// 離線測試（TestIntentCorpusRouting）、黃金檔（webhook 的 TestLegacyGolden）與 liveeval 共讀這個檔，所以它的形狀要被釘住.
+
+const corpusPath = "testdata/corpus.json"
+
+// corpusFields corpus.json 每一列都必須恰好有的 8 個欄位（沒有值的欄位放空字串）.
+var corpusFields = []string{"id", "text", "source", "want_intent", "want_alt", "want_also_ask", "want_write", "ai_off_want"}
+
+// corpusIntentNames want_intent / want_alt 可用的意圖名（規格 §2 註冊表；T0 時 registry 還不存在，所以測試內列一份封閉集合）.
+var corpusIntentNames = []string{
+	"ask_question", "chitchat", "none", "weather_query", "list_subscriptions", "show_report", "show_help",
+	"log_meal", "log_workout", "update_profile", "edit_record", "adjust_portion", "add_to_meal",
+	"weather_warning_on", "weather_warning_off", "quake_on", "quake_off",
+}
+
+// corpusWantIDs 規格「驗收語料表」的 id 全集（171 列）：A1–A15、strength 語料 C01–C57、weight-profile 52 列改名 W01–W52（W32 拆 -a -b）、
+// 多輪 M01–M20、D1–D17（D1、D13、D14、D15 拆句加後綴）. 寫死在這裡，corpus.json 的 id 序列必須與它逐列相等.
+const corpusWantIDs = `A1 A2 A3 A4 A5 A6 A7 A8 A9 A10 A11 A12 A13 A14 A15
+C01 C02 C03 C04 C05 C06 C07 C08 C09 C10 C11 C12 C13 C14 C15 C16 C17 C18 C19 C20
+C21 C22 C23 C24 C25 C26 C27 C28 C29 C30 C31 C32 C33 C34 C35 C36 C37 C38 C39 C40
+C41 C42 C43 C44 C45 C46 C47 C48 C49 C50 C51 C52 C53 C54 C55 C56 C57
+W01 W02 W03 W04 W05 W06 W07 W08 W09 W10 W11 W12 W13 W14 W15 W16 W17 W18 W19 W20
+W21 W22 W23 W24 W25 W26 W27 W28 W29 W30 W31 W32-a W32-b W33 W34 W35 W36 W37 W38 W39 W40
+W41 W42 W43 W44 W45 W46 W47 W48 W49 W50 W51 W52
+M01 M02 M03 M04 M05 M06 M07 M08 M09 M10 M11 M12 M13 M14 M15 M16 M17 M18 M19 M20
+D1-a D1-b D2 D3 D4 D5 D6 D7 D8 D9 D10 D11 D12 D13-a D13-b D13-c D13-d D13-e D14-a D14-b D14-c D14-d D15-a D15-b D16 D17`
+
+const (
+	corpusWantRows    = 171
+	corpusWantBaseIDs = 161
+)
+
+// corpusEmptyIntentIDs want_intent 允許為空的列：固定指令不經分類器（D9、D15）、規格只寫「低信心 → 反問卡」未指名意圖（W52）.
+var corpusEmptyIntentIDs = []string{"D9", "D15-a", "D15-b", "W52"}
+
+// loadCorpusRows 讀 corpus.json：頂層必須是 JSON 陣列、每列是物件、每個值都是字串.
+func loadCorpusRows(t *testing.T) []map[string]string {
+	t.Helper()
+	raw, err := os.ReadFile(corpusPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", corpusPath, err)
+	}
+	var rows []map[string]string
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		t.Fatalf("%s must be a JSON array of objects with string values: %v", corpusPath, err)
+	}
+	return rows
+}
+
+// baseID 去掉拆句後綴（-a、-b…）.
+func baseID(id string) string {
+	if i := strings.Index(id, "-"); i >= 0 {
+		return id[:i]
+	}
+	return id
+}
+
+// [F1204-01] 語料欄位齊全、id 唯一、涵蓋規格表全部列.
+func TestCorpusSchema(t *testing.T) {
+	rows := loadCorpusRows(t)
+	wantIDs := strings.Fields(corpusWantIDs)
+
+	t.Run("want id list itself is sane", func(t *testing.T) {
+		if len(wantIDs) != corpusWantRows {
+			t.Fatalf("hard-coded id list has %d ids, want %d", len(wantIDs), corpusWantRows)
+		}
+		base := map[string]bool{}
+		for _, id := range wantIDs {
+			base[baseID(id)] = true
+		}
+		if len(base) != corpusWantBaseIDs {
+			t.Errorf("hard-coded list has %d distinct base ids, want %d", len(base), corpusWantBaseIDs)
+		}
+	})
+
+	t.Run("ids equal the hard-coded full set, in order", func(t *testing.T) {
+		got := make([]string, 0, len(rows))
+		for _, row := range rows {
+			got = append(got, row["id"])
+		}
+		if len(got) != corpusWantRows {
+			t.Errorf("corpus has %d rows, want %d", len(got), corpusWantRows)
+		}
+		for i := 0; i < len(got) && i < len(wantIDs); i++ {
+			if got[i] != wantIDs[i] {
+				t.Fatalf("row %d id = %q, want %q", i, got[i], wantIDs[i])
+			}
+		}
+		if len(got) != len(wantIDs) {
+			t.Fatalf("id sequences differ in length: corpus %d vs want %d", len(got), len(wantIDs))
+		}
+		seen := map[string]bool{}
+		base := map[string]bool{}
+		for _, id := range got {
+			if seen[id] {
+				t.Errorf("duplicate id %q", id)
+			}
+			seen[id] = true
+			base[baseID(id)] = true
+		}
+		if len(base) != corpusWantBaseIDs {
+			t.Errorf("distinct base ids = %d, want %d", len(base), corpusWantBaseIDs)
+		}
+	})
+
+	t.Run("every row has exactly the 8 fields and valid values", func(t *testing.T) {
+		for i, row := range rows {
+			id := row["id"]
+			if len(row) != len(corpusFields) {
+				t.Errorf("row %d (%s) has %d keys, want %d", i, id, len(row), len(corpusFields))
+			}
+			for _, k := range corpusFields {
+				if _, ok := row[k]; !ok {
+					t.Errorf("row %d (%s) lacks field %q", i, id, k)
+				}
+			}
+			for _, k := range []string{"id", "text", "source", "want_write", "ai_off_want"} {
+				if strings.TrimSpace(row[k]) == "" {
+					t.Errorf("row %d (%s) field %q is empty", i, id, k)
+				}
+			}
+			for _, k := range []string{"want_intent", "want_alt"} {
+				if v := row[k]; v != "" && !slices.Contains(corpusIntentNames, v) {
+					t.Errorf("row %d (%s) %s = %q is not a registry intent name", i, id, k, v)
+				}
+			}
+			if row["want_intent"] == "" && !slices.Contains(corpusEmptyIntentIDs, id) {
+				t.Errorf("row %d (%s) has an empty want_intent but is not one of %v", i, id, corpusEmptyIntentIDs)
+			}
+			if row["want_alt"] != "" && row["want_alt"] == row["want_intent"] {
+				t.Errorf("row %d (%s) want_alt equals want_intent (%q)", i, id, row["want_alt"])
+			}
+			switch row["want_also_ask"] {
+			case "", "true", "false":
+			default:
+				t.Errorf("row %d (%s) want_also_ask = %q, want empty/true/false", i, id, row["want_also_ask"])
+			}
+			if row["want_also_ask"] == "true" && row["want_intent"] != "log_meal" && row["want_intent"] != "log_workout" {
+				t.Errorf("row %d (%s) also_ask=true on %q: only log_meal/log_workout may be", i, id, row["want_intent"])
+			}
+		}
+	})
+}
