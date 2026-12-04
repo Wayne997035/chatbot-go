@@ -205,9 +205,9 @@ func (h *WebhookHandler) stepWeather(ctx context.Context, m *textMessage) bool {
 	mode := geocodeOff
 	// [F38-11] 運動詞（健身房、跑步…）不送地名服務：交給 stepWorkout 回運動教學；判斷沿用 fitness.LooksLikeWorkout，不另寫詞表.
 	// [F1203-06] 重訓句型（「深蹲 3組」）同樣不送：由 stepWorkout 的重訓流程處理.
-	// [F1203-56] 身體資料句（「體重70嗎」）同樣不送：含使用者的體重/身高/年齡數值，不外送、不以原文進地名快取.
+	// [F1203-56] 身體資料句（「體重70嗎」「65公斤嗎」）同樣不送：含使用者的體重/身高/年齡數值，不外送、不以原文進地名快取.
 	if n <= maxBarePlaceRunes && hasLetter(m.text) && !intent.PassesGate(m.text) &&
-		!fitness.LooksLikeWorkout(m.text) && !fitness.LooksLikeStrength(m.text) && !fitness.HasProfileKeyword(m.text) {
+		!fitness.LooksLikeWorkout(m.text) && !fitness.LooksLikeStrength(m.text) && !fitness.HasBodyData(m.text) {
 		mode = geocodeBareText
 	}
 	return h.replyWeatherQuery(ctx, m.userID, m.text, m.replyToken, mode)

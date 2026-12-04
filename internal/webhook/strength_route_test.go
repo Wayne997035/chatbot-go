@@ -96,6 +96,11 @@ func TestStrengthPhraseNotSentToGeocoder(t *testing.T) {
 		// [F1203-56] SE-R2-01 身體資料問句不送第三方地名服務（R1-01 的問句守門讓它們落到單打地名路徑）.
 		{"體重70嗎", nil},
 		{"身高170嗎", nil},
+		// 單位型身體數字同樣不外送；單獨的「女」不擋（正對照）.
+		{"65公斤嗎", nil},
+		{"175公分嗎", nil},
+		{"30歲嗎", nil},
+		{"女王頭", []string{"女王頭"}},
 		{"中山", []string{"中山"}},
 	}
 	for _, tt := range tests {

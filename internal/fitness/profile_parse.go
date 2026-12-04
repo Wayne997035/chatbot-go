@@ -227,6 +227,19 @@ func HasProfileKeyword(text string) bool {
 	return keywordFields(normalize(text)).hasField()
 }
 
+// HasBodyData [F1203-56] 文字帶使用者的身體數字：關鍵字型（體重70）或單位型（65公斤、175公分、30歲），數值在合理範圍內；
+// 不含單獨的男/女（否則「女王頭」這類地名會被擋）. 只重用既有 regexp 與範圍.
+// ⚠ 重訓重量（「深蹲 60公斤」）也會命中，只給「不得外送第三方」的判斷用，不能拿來判斷是不是身體資料設定（那是 ParseProfile）.
+func HasBodyData(text string) bool {
+	s := normalize(text)
+	if keywordFields(s).hasField() {
+		return true
+	}
+	return inRange(firstNumber(s, reWeightUnit), minWeight, maxWeight) > 0 ||
+		inRange(firstNumber(s, reHeightUnit), minHeight, maxHeight) > 0 ||
+		inRange(firstNumber(s, reAge), minAge, maxAge) > 0
+}
+
 // hasField 是否至少有一個欄位.
 func (u ProfileUpdate) hasField() bool {
 	return u.WeightKG > 0 || u.HeightCM > 0 || u.Age > 0 || u.Sex != ""

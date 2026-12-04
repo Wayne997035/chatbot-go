@@ -169,3 +169,32 @@ func TestStripProfileKeywords(t *testing.T) {
 		})
 	}
 }
+
+// [F1203-56] SE-R2-01：「不得外送第三方」的判斷，單位型身體數字也算（重訓重量也會命中，不能拿來判斷是不是身體資料設定）；單獨男/女不算.
+func TestHasBodyData(t *testing.T) {
+	cases := []struct {
+		text string
+		want bool
+	}{
+		{"65公斤嗎", true},
+		{"65kg嗎", true},
+		{"175公分嗎", true},
+		{"30歲嗎", true},
+		{"體重70嗎", true},
+		{"性別女", true},
+		{"深蹲 60公斤", true}, // 重訓重量也命中：此函式只給「不外送」判斷用
+		{"女王頭", false},
+		{"中山", false},
+		{"台北101", false},
+		{"跑步 30分鐘", false},
+		{"體重 999", false}, // 超出範圍不算
+		{"", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.text, func(t *testing.T) {
+			if got := HasBodyData(tc.text); got != tc.want {
+				t.Errorf("HasBodyData(%q) = %v, want %v", tc.text, got, tc.want)
+			}
+		})
+	}
+}
