@@ -1,0 +1,229 @@
+package intent
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// aiT1Raw 組一筆「欄位全給」的模型輸出；args 是 JSON 物件字面量.
+func aiT1Raw(intent, alt, conf string, alsoAsk bool, args string) string {
+	ask := "false"
+	if alsoAsk {
+		ask = "true"
+	}
+	return `{"intent":"` + intent + `","confidence":"` + conf + `","alt":"` + alt + `","also_ask":` + ask + `,"args":` + args + `}`
+}
+
+// [F1204-02] TestParseClosedContract 守住封閉輸出契約：欄位缺漏、多鍵、未註冊意圖、also_ask 出現在非記錄意圖、args 超長、
+// 數字不在原文等任何一項不符，整筆作廢（ok=false）；合法輸出 ok=true 且欄位等於輸入.
+func TestParseClosedContract(t *testing.T) {
+	long51 := strings.Repeat("山", 51)
+	long50 := strings.Repeat("山", 50)
+
+	valid := []struct {
+		name string
+		raw  string
+		text string
+		want Decision
+	}{
+		{
+			"log_meal high", aiT1Raw(LogMeal, "", "high", false, `{}`), "午餐吃了牛肉麵",
+			Decision{Intent: LogMeal, Confidence: ConfidenceHigh, Args: map[string]string{}},
+		},
+		{
+			"log_workout also_ask", aiT1Raw(LogWorkout, "", "high", true, `{}`), "今天跑步 30分鐘 消耗多少",
+			Decision{Intent: LogWorkout, Confidence: ConfidenceHigh, AlsoAsk: true, Args: map[string]string{}},
+		},
+		{
+			"low with alt", aiT1Raw(LogWorkout, UpdateProfile, "low", false, `{}`), "跑步 30分鐘 體重 70",
+			Decision{Intent: LogWorkout, Alt: UpdateProfile, Confidence: ConfidenceLow, Args: map[string]string{}},
+		},
+		{
+			"weather_query place substring", aiT1Raw(WeatherQuery, "", "high", false, `{"place":"日月潭"}`), "日月潭天氣",
+			Decision{Intent: WeatherQuery, Confidence: ConfidenceHigh, Args: map[string]string{"place": "日月潭"}},
+		},
+		{
+			"weather_query place 50 runes", aiT1Raw(WeatherQuery, "", "high", false, `{"place":"`+long50+`"}`), long50,
+			Decision{Intent: WeatherQuery, Confidence: ConfidenceHigh, Args: map[string]string{"place": long50}},
+		},
+		{
+			"update_profile number as string", aiT1Raw(UpdateProfile, "", "high", false, `{"weight_kg":"65","sex":"male"}`), "我65公斤 男",
+			Decision{Intent: UpdateProfile, Confidence: ConfidenceHigh, Args: map[string]string{"weight_kg": "65", "sex": "male"}},
+		},
+		{
+			"update_profile number as json number", aiT1Raw(UpdateProfile, "", "high", false, `{"height_cm":175,"age":30}`), "身高175 30歲",
+			Decision{Intent: UpdateProfile, Confidence: ConfidenceHigh, Args: map[string]string{"height_cm": "175", "age": "30"}},
+		},
+		{
+			"show_report enum", aiT1Raw(ShowReport, "", "high", false, `{"report":"week_stats"}`), "週統計",
+			Decision{Intent: ShowReport, Confidence: ConfidenceHigh, Args: map[string]string{"report": "week_stats"}},
+		},
+		{
+			"adjust_portion enum", aiT1Raw(AdjustPortion, "", "high", false, `{"portion":"half"}`), "我只吃了一半",
+			Decision{Intent: AdjustPortion, Confidence: ConfidenceHigh, Args: map[string]string{"portion": "half"}},
+		},
+		{
+			"add_to_meal food substring", aiT1Raw(AddToMeal, "", "high", false, `{"food":"一杯珍奶"}`), "再加一杯珍奶",
+			Decision{Intent: AddToMeal, Confidence: ConfidenceHigh, Args: map[string]string{"food": "一杯珍奶"}},
+		},
+		{
+			"wrapped in prose", "好的：\n```json\n" + aiT1Raw(Chitchat, "", "low", false, `{}`) + "\n```", "看來運動不夠多",
+			Decision{Intent: Chitchat, Confidence: ConfidenceLow, Args: map[string]string{}},
+		},
+		{
+			"none low", aiT1Raw(None, AskQuestion, "low", false, `{}`), "男",
+			Decision{Intent: None, Alt: AskQuestion, Confidence: ConfidenceLow, Args: map[string]string{}},
+		},
+	}
+	for _, tc := range valid {
+		t.Run("valid/"+tc.name, func(t *testing.T) {
+			got, ok := Parse(tc.raw, tc.text)
+			if !ok {
+				t.Fatalf("Parse(%q) ok=false, want true", tc.raw)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("Parse(%q) = %+v, want %+v", tc.raw, got, tc.want)
+			}
+		})
+	}
+
+	invalid := []struct {
+		name string
+		raw  string
+		text string
+	}{
+		{"no braces", "我覺得是 log_meal", "午餐吃了牛肉麵"},
+		{"not json", `{intent: log_meal}`, "午餐吃了牛肉麵"},
+		{"missing intent", `{"confidence":"high","alt":"","also_ask":false,"args":{}}`, "x"},
+		{"missing confidence", `{"intent":"log_meal","alt":"","also_ask":false,"args":{}}`, "x"},
+		{"missing alt", `{"intent":"log_meal","confidence":"high","also_ask":false,"args":{}}`, "x"},
+		{"missing also_ask", `{"intent":"log_meal","confidence":"high","alt":"","args":{}}`, "x"},
+		{"missing args", `{"intent":"log_meal","confidence":"high","alt":"","also_ask":false}`, "x"},
+		{"args null", `{"intent":"log_meal","confidence":"high","alt":"","also_ask":false,"args":null}`, "x"},
+		{"args not object", `{"intent":"log_meal","confidence":"high","alt":"","also_ask":false,"args":[]}`, "x"},
+		{"extra top-level key", `{"intent":"log_meal","confidence":"high","alt":"","also_ask":false,"args":{},"note":"hi"}`, "x"},
+		{"trailing second object", aiT1Raw(LogMeal, "", "high", false, `{}`) + ` {"x":1}`, "x"},
+		{"unregistered intent", aiT1Raw("delete_all", "", "high", false, `{}`), "x"},
+		{"delete_data is not an intent", aiT1Raw("delete_data", "", "high", false, `{}`), "x"},
+		{"unregistered alt", aiT1Raw(LogMeal, "delete_all", "low", false, `{}`), "x"},
+		{"alt equals intent", aiT1Raw(LogMeal, LogMeal, "low", false, `{}`), "x"},
+		{"confidence medium", aiT1Raw(LogMeal, "", "medium", false, `{}`), "x"},
+		{"confidence uppercase", aiT1Raw(LogMeal, "", "HIGH", false, `{}`), "x"},
+		{"also_ask is a string", `{"intent":"log_meal","confidence":"high","alt":"","also_ask":"true","args":{}}`, "x"},
+		{"also_ask on ask_question", aiT1Raw(AskQuestion, "", "high", true, `{}`), "x"},
+		{"also_ask on weather_query", aiT1Raw(WeatherQuery, "", "high", true, `{"place":"日月潭"}`), "日月潭"},
+		{"also_ask on update_profile", aiT1Raw(UpdateProfile, "", "high", true, `{"weight_kg":"65"}`), "65公斤"},
+		{"extra args key on no-arg intent", aiT1Raw(AskQuestion, "", "high", false, `{"x":"y"}`), "x"},
+		{"extra args key beside declared", aiT1Raw(WeatherQuery, "", "high", false, `{"place":"日月潭","country":"TW"}`), "日月潭"},
+		{"required arg missing", aiT1Raw(WeatherQuery, "", "high", false, `{}`), "日月潭"},
+		{"arg value is bool", aiT1Raw(WeatherQuery, "", "high", false, `{"place":true}`), "日月潭"},
+		{"arg value is nested object", aiT1Raw(WeatherQuery, "", "high", false, `{"place":{"a":"日月潭"}}`), "日月潭"},
+		{"place 51 runes", aiT1Raw(WeatherQuery, "", "high", false, `{"place":"`+long51+`"}`), long51},
+		{"place 1 rune", aiT1Raw(WeatherQuery, "", "high", false, `{"place":"山"}`), "山"},
+		{"place not in text", aiT1Raw(WeatherQuery, "", "high", false, `{"place":"阿里山"}`), "日月潭天氣"},
+		{"place with control char", aiT1Raw(WeatherQuery, "", "high", false, `{"place":"日月\u0000潭"}`), "日月\x00潭"},
+		{"food not in text", aiT1Raw(AddToMeal, "", "high", false, `{"food":"珍珠奶茶"}`), "再加一杯珍奶"},
+		{"food empty", aiT1Raw(AddToMeal, "", "high", false, `{"food":""}`), "再加一杯珍奶"},
+		{"food 51 runes", aiT1Raw(AddToMeal, "", "high", false, `{"food":"`+long51+`"}`), long51},
+		{"report outside enum", aiT1Raw(ShowReport, "", "high", false, `{"report":"all_data"}`), "x"},
+		{"portion outside enum", aiT1Raw(AdjustPortion, "", "high", false, `{"portion":"triple"}`), "x"},
+		{"update_profile no args", aiT1Raw(UpdateProfile, "", "high", false, `{}`), "體重 70"},
+		{"update_profile number not in text", aiT1Raw(UpdateProfile, "", "high", false, `{"weight_kg":"65"}`), "我最近瘦了"},
+		{"update_profile number only a substring of a longer number", aiT1Raw(UpdateProfile, "", "high", false, `{"weight_kg":"65"}`), "身高165"},
+		{"update_profile number in decimal tail", aiT1Raw(UpdateProfile, "", "high", false, `{"weight_kg":"5"}`), "體重65.5"},
+		{"update_profile weight below range", aiT1Raw(UpdateProfile, "", "high", false, `{"weight_kg":"20"}`), "我20公斤"},
+		{"update_profile weight above range", aiT1Raw(UpdateProfile, "", "high", false, `{"weight_kg":"301"}`), "我301公斤"},
+		{"update_profile height below range", aiT1Raw(UpdateProfile, "", "high", false, `{"height_cm":"99"}`), "身高99"},
+		{"update_profile age above range", aiT1Raw(UpdateProfile, "", "high", false, `{"age":"101"}`), "101歲"},
+		{"update_profile age zero", aiT1Raw(UpdateProfile, "", "high", false, `{"age":"0"}`), "0歲"},
+		{"update_profile age decimal", aiT1Raw(UpdateProfile, "", "high", false, `{"age":"30.5"}`), "30.5歲"},
+		{"update_profile number is not arabic", aiT1Raw(UpdateProfile, "", "high", false, `{"weight_kg":"六十五"}`), "我六十五公斤"},
+		{"update_profile sex outside enum", aiT1Raw(UpdateProfile, "", "high", false, `{"sex":"other"}`), "x"},
+		{"update_profile one bad of two", aiT1Raw(UpdateProfile, "", "high", false, `{"weight_kg":"65","age":"31"}`), "我65公斤 30歲"},
+	}
+	for _, tc := range invalid {
+		t.Run("invalid/"+tc.name, func(t *testing.T) {
+			if got, ok := Parse(tc.raw, tc.text); ok {
+				t.Fatalf("Parse(%q, %q) = %+v ok=true, want ok=false", tc.raw, tc.text, got)
+			}
+		})
+	}
+}
+
+// [F1204-02] TestAiT1RegistryShape 註冊表本身的結構：名稱唯一、Describe 單行非空、必要欄位齊全、Specs() 回傳複本.
+func TestAiT1RegistryShape(t *testing.T) {
+	specs := Specs()
+	if len(specs) == 0 {
+		t.Fatal("Specs() is empty")
+	}
+	seen := map[string]bool{}
+	for _, s := range specs {
+		if s.Name == "" || seen[s.Name] {
+			t.Errorf("spec name %q empty or duplicated", s.Name)
+		}
+		seen[s.Name] = true
+		if s.Describe == "" || strings.ContainsAny(s.Describe, "\r\n") {
+			t.Errorf("spec %s Describe must be a non-empty single line, got %q", s.Name, s.Describe)
+		}
+		for _, a := range s.Args {
+			if a.Name == "" || a.Validate == nil {
+				t.Errorf("spec %s has an arg without name or validator: %+v", s.Name, a.Name)
+			}
+		}
+		if s.AllowAlsoAsk && s.Class != ClassWrite {
+			t.Errorf("spec %s allows also_ask but is not a write intent", s.Name)
+		}
+	}
+	for _, want := range []string{AskQuestion, Chitchat, None, LogMeal, LogWorkout, UpdateProfile, EditRecord, QuakeOff} {
+		if !seen[want] {
+			t.Errorf("registry misses %q", want)
+		}
+	}
+	// 破壞性操作不進註冊表.
+	for _, banned := range []string{"delete_data", "delete_meal", "delete_workout"} {
+		if seen[banned] {
+			t.Errorf("registry must not contain destructive intent %q", banned)
+		}
+	}
+
+	specs[0].Name = "mutated"
+	specs[0].Args = append(specs[0].Args, ArgSpec{Name: "mutated"})
+	if again := Specs(); again[0].Name == "mutated" || len(again[0].Args) != len(Specs()[0].Args) {
+		t.Fatal("Specs() must return a copy; caller mutation leaked into the registry")
+	}
+}
+
+// [F1204-02] TestAiT1BuildPromptFromRegistry prompt 由註冊表產生：含每個意圖名與 Describe、每個 args 鍵、輸出格式，且穩定.
+func TestAiT1BuildPromptFromRegistry(t *testing.T) {
+	p := BuildPrompt()
+	if p == "" {
+		t.Fatal("BuildPrompt() is empty")
+	}
+	for _, s := range Specs() {
+		if !strings.Contains(p, s.Name) {
+			t.Errorf("prompt misses intent name %q", s.Name)
+		}
+		if !strings.Contains(p, s.Describe) {
+			t.Errorf("prompt misses Describe of %s", s.Name)
+		}
+		for _, a := range s.Args {
+			if !strings.Contains(p, a.Name) {
+				t.Errorf("prompt misses arg %q of %s", a.Name, s.Name)
+			}
+		}
+		for _, e := range s.Examples {
+			if !strings.Contains(p, e) {
+				t.Errorf("prompt misses example %q of %s", e, s.Name)
+			}
+		}
+	}
+	for _, field := range []string{`"intent"`, `"confidence"`, `"alt"`, `"also_ask"`, `"args"`, "high", "low", intentPromptMarker} {
+		if !strings.Contains(p, field) {
+			t.Errorf("prompt misses output-format token %s", field)
+		}
+	}
+	if BuildPrompt() != p {
+		t.Error("BuildPrompt() is not deterministic")
+	}
+}
