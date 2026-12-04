@@ -1,0 +1,84 @@
+package webhook
+
+import (
+	"chatbot-go/internal/intent"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"log/slog"
+	"strings"
+	"time"
+)
+
+// 同句分類快取 [F1204-07]：同一句話（正規化後）24 小時內只問一次分類 AI；命中不叫 AI、不扣每日額度.
+//
+// 隱私與正確性規則（TestClassifyCache 逐條鎖住）：
+//   - 鍵 = SHA-256(正規化原文)，不含 userID（同一句話對任何人分類結果相同，也不會洩漏誰說了什麼）.
+//   - 值 = 驗證過的分類契約 JSON（意圖、信心、alt、also_ask、args），不含使用者原文；命中時重新過 intent.Parse，壞值當沒命中.
+//   - update_profile 的結果不入快取（args 帶身體數字）；失敗不快取；上一輪助理提議改紀錄的肯定短句（旗標為真）不查也不存（分類取決於對話）.
+//   - Redis nil 或出錯 = 不快取，直接問 AI（沿用 nutrition/estcache.go 的降級做法）.
+const (
+	intentCachePrefix = "intentcls:v1:"
+	intentCacheTTL    = 24 * time.Hour
+	// intentCacheTimeout 單次 Redis 往返上限：Redis 慢或黑洞時不拖住整則訊息（分類階段本身只有幾秒預算）.
+	intentCacheTimeout = 300 * time.Millisecond
+)
+
+// intentCacheKey 正規化（去頭尾空白、連續空白壓成一個、英文小寫）後取 SHA-256；不含 userID.
+func intentCacheKey(text string) string {
+	norm := strings.ToLower(strings.Join(strings.Fields(text), " "))
+	sum := sha256.Sum256([]byte(norm))
+	return intentCachePrefix + hex.EncodeToString(sum[:])
+}
+
+// cachableIntent 這個分類結果可不可以進快取.
+func cachableIntent(res *intent.Decision) bool {
+	return res.Intent != intent.UpdateProfile
+}
+
+// encodeIntentCache 分類契約的 JSON（和模型輸出同形，所以讀回來可以直接用 intent.Parse 重新驗證）.
+func encodeIntentCache(res *intent.Decision) ([]byte, error) {
+	args := res.Args
+	if args == nil {
+		args = map[string]string{}
+	}
+	return json.Marshal(map[string]any{
+		"intent": res.Intent, "confidence": res.Confidence, "alt": res.Alt, "also_ask": res.AlsoAsk, "args": args,
+	})
+}
+
+// lookupIntentCache 查快取；沒有 Redis、Redis 出錯、值壞掉都回 miss（只記失敗類別，不記原文或鍵）.
+func (h *WebhookHandler) lookupIntentCache(ctx context.Context, text string) (intent.Decision, bool) {
+	if h.limiter == nil {
+		return intent.Decision{}, false
+	}
+	cctx, cancel := context.WithTimeout(ctx, intentCacheTimeout)
+	defer cancel()
+	raw, err := h.limiter.Get(cctx, intentCacheKey(text)).Result()
+	if err != nil {
+		return intent.Decision{}, false // redis.Nil = 沒命中；其他錯誤視同沒命中
+	}
+	res, ok := intent.Parse(raw, text)
+	if !ok || !cachableIntent(&res) {
+		slog.Warn("intent cache value rejected")
+		return intent.Decision{}, false
+	}
+	return res, true
+}
+
+// storeIntentCache 存一筆驗證過的分類結果；失敗只記 debug（快取壞掉不影響回覆）.
+func (h *WebhookHandler) storeIntentCache(ctx context.Context, text string, res *intent.Decision) {
+	if h.limiter == nil || !cachableIntent(res) {
+		return
+	}
+	val, err := encodeIntentCache(res)
+	if err != nil {
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, intentCacheTimeout)
+	defer cancel()
+	if err := h.limiter.Set(cctx, intentCacheKey(text), val, intentCacheTTL).Err(); err != nil {
+		slog.Debug("intent cache write failed")
+	}
+}

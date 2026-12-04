@@ -5,10 +5,14 @@ import (
 	"chatbot-go/internal/conversation"
 	"chatbot-go/internal/intent"
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
 )
 
 // [F1204-04] 新分流管線（textSteps: staleDeleteConfirm → conversation → fixedCommand → aiIntent → assistant）的測試.
@@ -402,4 +406,139 @@ func aiT2LastTurn(t *testing.T, f *legacyGoldenFixture) legacyGoldenTurn {
 		turn.Replies = append(turn.Replies, legacyGoldenMessages(t, r))
 	}
 	return turn
+}
+
+// aiT2CacheFixture 黃金檔夾具 + miniredis 當 h.limiter（分類快取與每日計數都走它）.
+func aiT2CacheFixture(t *testing.T, res intent.Decision) (*legacyGoldenFixture, *aiT2Classifier, *miniredis.Miniredis) {
+	t.Helper()
+	f, c := aiT2Fixture(t, res)
+	mr := miniredis.RunT(t)
+	f.h.limiter = redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = f.h.limiter.Close() })
+	return f, c, mr
+}
+
+// [F1204-07] 同句分類快取：第 2 次同一句分類器 0 次、每日額度不再 +1；update_profile 不入快取、失敗不快取；
+// 鍵與值不含 userID 與原文；Redis nil 或掛掉 = 不快取、照常分類.
+func TestClassifyCache(t *testing.T) {
+	const text = "今天心情不錯出門走走"
+	chitchat := intent.Decision{Intent: intent.Chitchat, Confidence: intent.ConfidenceHigh, Args: map[string]string{}}
+
+	t.Run("second identical sentence skips the classifier and does not count against the daily limit", func(t *testing.T) {
+		f, c, _ := aiT2CacheFixture(t, chitchat)
+		f.h.WithLimits(DailyLimits{Intent: 2})
+		const other, third = "另一句完全不同的話", "第三句也不一樣的話"
+		f.send(t, text)
+		f.send(t, text) // 命中：不叫分類器、不扣額度
+		f.send(t, other)
+		f.send(t, third) // 額度 2 次已被 text 與 other 用掉 → 走退路，分類器不被叫
+		if want := []string{text, other}; !slices.Equal(c.texts, want) {
+			t.Errorf("classifier saw %q, want %q: the repeated sentence must be a free cache hit, the third distinct one is over the limit", c.texts, want)
+		}
+		if f.qa.count() != 4 {
+			t.Errorf("assistant calls = %d, want 4 (every message answered)", f.qa.count())
+		}
+	})
+
+	t.Run("key has no userID and value has no original text", func(t *testing.T) {
+		f, c, mr := aiT2CacheFixture(t, chitchat)
+		f.send(t, text)
+		f.h.handleTextMessage(context.Background(), "U2", text, "tok") // 另一個人說同一句：命中
+		if c.count() != 1 {
+			t.Fatalf("classifier calls = %d, want 1 (the key must not depend on the user)", c.count())
+		}
+		keys := mr.Keys()
+		var cacheKeys []string
+		for _, k := range keys {
+			if strings.HasPrefix(k, intentCachePrefix) {
+				cacheKeys = append(cacheKeys, k)
+			}
+		}
+		if len(cacheKeys) != 1 {
+			t.Fatalf("cache keys = %v, want exactly one", cacheKeys)
+		}
+		val, err := mr.Get(cacheKeys[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, secret := range []string{text, fromUser["userId"], "U2"} {
+			if strings.Contains(cacheKeys[0], secret) || strings.Contains(val, secret) {
+				t.Errorf("cache entry leaks %q: key=%s value=%s", secret, cacheKeys[0], val)
+			}
+		}
+		if ttl := mr.TTL(cacheKeys[0]); ttl != 24*time.Hour {
+			t.Errorf("TTL = %v, want 24h", ttl)
+		}
+	})
+
+	t.Run("update_profile is never cached", func(t *testing.T) {
+		f, c, mr := aiT2CacheFixture(t, intent.Decision{Intent: intent.UpdateProfile, Confidence: intent.ConfidenceHigh, Args: map[string]string{"weight_kg": "65"}})
+		f.send(t, "體重 65 公斤是我現在的數字")
+		f.send(t, "體重 65 公斤是我現在的數字")
+		if c.count() != 2 {
+			t.Errorf("classifier calls = %d, want 2 (update_profile carries body numbers and must not be cached)", c.count())
+		}
+		for _, k := range mr.Keys() {
+			if strings.HasPrefix(k, intentCachePrefix) {
+				t.Errorf("an update_profile result was cached under %s", k)
+			}
+		}
+	})
+
+	t.Run("failures are not cached", func(t *testing.T) {
+		f, c, mr := aiT2CacheFixture(t, intent.Decision{})
+		c.err = intent.ErrUnavailable
+		f.send(t, text)
+		c.mu.Lock()
+		c.err, c.res = nil, chitchat
+		c.mu.Unlock()
+		f.send(t, text)
+		if c.count() != 2 {
+			t.Errorf("classifier calls = %d, want 2 (a failed classification must not be cached)", c.count())
+		}
+		if n := len(mr.Keys()); n == 0 {
+			t.Error("the successful second classification should have been cached")
+		}
+	})
+
+	t.Run("a corrupt cached value is a miss", func(t *testing.T) {
+		f, c, mr := aiT2CacheFixture(t, chitchat)
+		f.send(t, text)
+		for _, k := range mr.Keys() {
+			if strings.HasPrefix(k, intentCachePrefix) {
+				if err := mr.Set(k, `{"intent":"delete_all","confidence":"high","alt":"","also_ask":false,"args":{}}`); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		f.send(t, text)
+		if c.count() != 2 {
+			t.Errorf("classifier calls = %d, want 2 (an unvalidated cached value must not be trusted)", c.count())
+		}
+	})
+
+	t.Run("no redis means no cache", func(t *testing.T) {
+		f, c := aiT2Fixture(t, chitchat) // h.limiter = nil
+		f.send(t, text)
+		f.send(t, text)
+		if c.count() != 2 {
+			t.Errorf("classifier calls = %d, want 2 without Redis", c.count())
+		}
+	})
+
+	t.Run("redis down means classify as usual", func(t *testing.T) {
+		f, c, mr := aiT2CacheFixture(t, chitchat)
+		_ = f.h.limiter.Close()
+		f.h.limiter = redis.NewClient(&redis.Options{Addr: mr.Addr(), MaxRetries: -1, DialTimeout: 50 * time.Millisecond})
+		t.Cleanup(func() { _ = f.h.limiter.Close() })
+		mr.Close()
+		f.send(t, text)
+		f.send(t, text)
+		if c.count() != 2 {
+			t.Errorf("classifier calls = %d, want 2 when Redis is down", c.count())
+		}
+		if f.qa.count() != 2 {
+			t.Errorf("assistant calls = %d, want 2: Redis down must not break replies", f.qa.count())
+		}
+	})
 }

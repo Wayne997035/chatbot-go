@@ -56,7 +56,7 @@ func (h *WebhookHandler) WithIntent(c IntentClassifier) *WebhookHandler {
 }
 
 // classifyIntent [F1204-04] 叫分類器前的守門與分類本身；回傳 fallback 非空 = 這則訊息改走退路（原因寫 log、不回錯誤給使用者）.
-// 順序：分類器 nil → 固定指令 → 剩餘時間（ai.StageTimeout，不夠就退路）→ 這則訊息的 AI 額度
+// 順序：分類器 nil → 固定指令 → 同句快取（命中直接用，不扣額度）→ 剩餘時間（ai.StageTimeout，不夠就退路）→ 這則訊息的 AI 額度
 // → 每日額度（真的要叫 AI 才計次）→ Classify.
 func (h *WebhookHandler) classifyIntent(ctx context.Context, m *textMessage) (out intent.Decision, fallback string) {
 	if h.intent == nil {
@@ -66,6 +66,14 @@ func (h *WebhookHandler) classifyIntent(ctx context.Context, m *textMessage) (ou
 		return out, fallbackFixedCommand
 	}
 	hints := h.intentHints(ctx, m)
+	// 分類取決於對話（上一輪助理提議改紀錄）的訊息不進快取：同一句「好」在別的情境結果不同.
+	cacheable := hints == (intent.Hints{})
+	if cacheable {
+		if res, hit := h.lookupIntentCache(ctx, m.text); hit {
+			slog.Info("intent classified", "intent", res.Intent, "confidence", res.Confidence, "cache", true)
+			return res, ""
+		}
+	}
 	// 分類階段上限 = 設定值（預設 5 秒），之後的問答預留 40 秒、回覆再留 4 秒.
 	timeout, ok := ai.StageTimeout(ctx, h.limits.intentTimeout(), assistantWorstCase)
 	if !ok {
@@ -97,6 +105,9 @@ func (h *WebhookHandler) classifyIntent(ctx context.Context, m *textMessage) (ou
 	}
 	slog.Info("intent classified", "intent", res.Intent, "confidence", res.Confidence, "provider", res.Provider, "model", res.Model,
 		"latency_ms", time.Since(start).Milliseconds())
+	if cacheable {
+		h.storeIntentCache(ctx, m.text, &res)
+	}
 	return res, ""
 }
 
