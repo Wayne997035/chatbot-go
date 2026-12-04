@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"chatbot-go/internal/ai"
+	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/intent"
 	"chatbot-go/internal/models"
 	"chatbot-go/internal/nutrition"
@@ -115,14 +116,27 @@ func (h *WebhookHandler) dispatchIntent(ctx context.Context, m *textMessage, res
 		return h.runRecordEdit(ctx, m)
 	case intent.LogMeal:
 		// [F34-25] 長句記餐（「今天中午吃…晚餐則吃…」）規則沒接住、分類器判 log_meal：問句守門後走同一條記餐路徑
-		// （願望防護、重送偵測、估算都在 handleTextMeal 內）. log_workout 只留標籤，落問答.
+		// （願望防護、重送偵測、估算都在 handleTextMeal 內）. log_workout 見下方 [F1203-57].
 		if h.nutrition == nil || h.mealRepo == nil || nutrition.LooksLikeQuestion(m.text) {
 			return false
 		}
 		return h.handleTextMeal(ctx, m.userID, m.text, m.replyToken, true)
+	case intent.LogWorkout:
+		return h.intentLogWorkout(ctx, m)
 	default:
 		return false
 	}
+}
+
+// intentLogWorkout [F1203-57] 含時段字的重訓句（「今天下午臥推 50公斤 5下」）擋在 stepWorkout 的閘門外，分類器判成記運動時改走重訓路徑；
+// 非問句、非餐點、非修改句（沿用 EditGate）、像重訓才處理，其餘（教學、非重訓運動句）照舊落問答.
+// strengthStep 自己會套日期（未來日拒記）、計畫句、回問組數與 AI. 通知句沒有可重用的判斷，分類器誤判時會被記成重訓（已接受）.
+func (h *WebhookHandler) intentLogWorkout(ctx context.Context, m *textMessage) bool {
+	if h.workoutRepo == nil || nutrition.LooksLikeQuestion(m.text) || nutrition.LooksLikeMealLog(m.text) ||
+		EditGate(m.text) || !fitness.LooksLikeStrength(m.text) {
+		return false
+	}
+	return h.strengthStep(ctx, m)
 }
 
 // subscriptionItem 傳訊者的某一種訂閱；沒有這筆或 Enabled=false 都算沒開. 讀取失敗回 err（呼叫端不得當成沒開）.

@@ -41,6 +41,9 @@ const (
 	// TypeRecordFix [F34-63] 客人按了「修正這筆」，下一句直接進修改規劃器；只存型別，不存紀錄 ID 或文字.
 	TypeRecordFix StateType = "record_fix"
 
+	// TypeStrengthSets [F1203-53] 重訓句有動作與重量但沒有可數的東西，已回問組數，等使用者回答；只存待記的原句.
+	TypeStrengthSets StateType = "strength_sets"
+
 	stateTTL  = 5 * time.Minute
 	keyPrefix = "conv:"
 
@@ -76,6 +79,11 @@ type PendingMeal struct {
 	MealID    string `json:"mealId,omitempty"` // 要補店家的那一餐
 }
 
+// PendingStrength [F1203-53] 回問組數時待記的重訓原句（只存在狀態後端，不進 log）.
+type PendingStrength struct {
+	Text string `json:"text"`
+}
+
 // State 對話狀態.
 type State struct {
 	Type       StateType           `json:"type"`
@@ -83,6 +91,7 @@ type State struct {
 	Candidates []CandidateLocation `json:"candidates,omitempty"`
 	Workout    *PendingWorkout     `json:"workout,omitempty"`
 	Meal       *PendingMeal        `json:"meal,omitempty"`
+	Strength   *PendingStrength    `json:"strength,omitempty"`
 }
 
 // store 狀態儲存後端（Redis）.

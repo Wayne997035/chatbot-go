@@ -121,8 +121,93 @@ func (h *WebhookHandler) handleFitnessKeyword(ctx context.Context, userID, text,
 	return true
 }
 
+// profileNotUpdatedNote [F1203-50] 句子同時有明寫的身體資料關鍵字、但被當成運動或餐點記錄時，附在記錄回覆尾端的固定提醒（不含使用者輸入）.
+const profileNotUpdatedNote = "\n（身體資料沒有更新；要改請另外傳「體重 70」）"
+
+// profileNoteKey [F1203-50] ctx 裡「這句帶身體資料關鍵字」旗標的 key.
+type profileNoteKey struct{}
+
+// withProfileNote [F1203-50] 句子有 體重/身高/年齡/性別 關鍵字時，在 ctx 記一個旗標，記錄回覆就會附上 profileNotUpdatedNote.
+func withProfileNote(ctx context.Context, text string) context.Context {
+	if !fitness.HasProfileKeyword(text) {
+		return ctx
+	}
+	return context.WithValue(ctx, profileNoteKey{}, true)
+}
+
+// profileNote [F1203-50] 回覆尾端要附的提醒；沒有旗標回空字串.
+func profileNote(ctx context.Context) string {
+	if on, _ := ctx.Value(profileNoteKey{}).(bool); on {
+		return profileNotUpdatedNote
+	}
+	return ""
+}
+
+// mealRoutable [F1203-55] 這句是「帶身體資料關鍵字的記餐句」：不看記餐功能有沒有開 —— 沒開時往下落到問答、身體資料不變，
+// 不能因為記餐關閉就把餐點句裡的體重寫進去. 餐別詞只認句首，所以先拿掉關鍵字片段再判（「我體重50公斤 晚餐吃便當」）.
+func (h *WebhookHandler) mealRoutable(text string) bool {
+	if !fitness.HasProfileKeyword(text) {
+		return false
+	}
+	// 贅字清單含「了」，會把「吃了」剝成「吃」，所以兩種剝法各判一次.
+	return nutrition.LooksLikeMealLog(fitness.StripProfileKeywords(text)) ||
+		nutrition.LooksLikeMealLog(fitness.StripProfileKeywordsAndFillers(text))
+}
+
+// 運動句同時帶身體資料關鍵字時的反問（固定句、固定按鈕名稱，不含使用者輸入）.
+const (
+	workoutOrProfileAskMessage   = "這句同時有運動和身體資料，要記哪一個？"
+	workoutOrProfileSplitMessage = "這句同時有運動和身體資料，請分開傳送"
+	labelRecordWorkout           = "記成運動"
+	labelUpdateProfile           = "更新身體資料"
+	// maxQuickReplyTextLen LINE message action text 的上限（UTF-16 code unit，見 models.TextLen）.
+	maxQuickReplyTextLen = 300
+)
+
+// askWorkoutOrProfile [F1203-56] 無狀態反問：什麼都不寫；按鈕把拆好的句子當一般訊息送回來，再走既有的規則解析與範圍檢查.
+// 按鈕 text 是唯一由使用者原文衍生的字串：空的、超過 300 字、或解析不出運動／身體資料的那顆不出；兩顆都不出就請使用者分開傳.
+func (h *WebhookHandler) askWorkoutOrProfile(ctx context.Context, replyToken, workoutText, profileText string) bool {
+	var items []models.QuickReplyItem
+	if p := fitness.Parse(workoutText); p.Activity != nil && p.HasAmount() && usableButtonText(workoutText) {
+		items = append(items, models.MessageItem(labelRecordWorkout, workoutText))
+	}
+	if _, ok := fitness.ParseProfile(profileText); ok && usableButtonText(profileText) {
+		items = append(items, models.MessageItem(labelUpdateProfile, profileText))
+	}
+	if len(items) == 0 {
+		_ = h.line.ReplyText(ctx, replyToken, workoutOrProfileSplitMessage)
+		return true
+	}
+	items = append(items, models.MessageItem("取消", keywordCancel))
+	_ = h.line.ReplyText(ctx, replyToken, workoutOrProfileAskMessage, items...)
+	return true
+}
+
+// usableButtonText 按鈕要送出的 text 不是空的、不超過 LINE 的 300 字上限.
+func usableButtonText(text string) bool {
+	// [F1203-56] LINE 以 UTF-16 code unit 計字（emoji 算 2），用 models.TextLen 而不是 rune 數.
+	n := models.TextLen(text)
+	return n > 0 && n <= maxQuickReplyTextLen
+}
+
 // handleWorkoutText 規則解析身體資料或運動描述.
 func (h *WebhookHandler) handleWorkoutText(ctx context.Context, userID, text, replyToken string) bool {
+	ctx = withProfileNote(ctx, text)
+	workoutText, profileText, mixed := fitness.SplitMixedSport(text)
+	// [F1203-56] 問句一律交給後面的步驟落問答：不反問、不寫身體資料、不以規則記運動（決策 c372af46）.
+	// 例：「跑步 30分鐘 體重 70 會瘦嗎」「體重 70 公斤 怎麼減肥?」「跑步 30分鐘 會瘦嗎」。
+	// 已知代價（user 已接受）：問句詞表含「可以」「多少」「呢」，「今天跑步 30分鐘 消耗多少」也只回答、不記.
+	if nutrition.LooksLikeQuestion(text) {
+		return false
+	}
+	// [F1203-56] 非重訓運動句加身體資料關鍵字（「跑步 30分鐘 體重 70」）：反問要記運動還是更新身體資料，什麼都不先寫.
+	if mixed {
+		return h.askWorkoutOrProfile(ctx, replyToken, workoutText, profileText)
+	}
+	// [F1203-55] 體重等關鍵字加餐點（「我體重50公斤 午餐吃了牛肉麵」）：不在這裡寫身體資料，交給記餐步驟記餐點（回覆附提醒）.
+	if h.mealRoutable(text) {
+		return false
+	}
 	if update, ok := fitness.ParseProfile(text); ok {
 		h.updateProfile(ctx, userID, replyToken, &update)
 		return true

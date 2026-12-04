@@ -44,7 +44,7 @@ func (h *WebhookHandler) writeWorkoutRecord(
 		items = append(items, models.MessageItem("刪除這筆", keywordDeleteWorkout))
 	}
 	items = append(items, h.fixThisButtons()...)
-	_ = h.line.ReplyText(ctx, replyToken, compose(todayBurned), items...)
+	_ = h.line.ReplyText(ctx, replyToken, compose(todayBurned)+profileNote(ctx), items...)
 	return true
 }
 

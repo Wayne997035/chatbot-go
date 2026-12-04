@@ -76,6 +76,7 @@ const (
 	exitImplausible    = "implausible"
 	exitWriteFailed    = "write_failed"
 	exitAskDuration    = "ask_duration"
+	exitAskSets        = "ask_sets" // [F1203-53] 回問組數（含 [F1203-54] 只有次數）
 )
 
 // [F1203-40] log 的 ai 欄取值.
@@ -120,6 +121,7 @@ func (e *strengthEntry) durationBasis() string {
 // strengthStep [F1203-06] stepWorkout 通過既有前置後的重訓流程：回傳 true 表示已處理.
 // 順序：重訓訊號 → 計畫句 → AI（額度 → 每日計數 → 解析）→ 規則結果 → 非運動 → 依組數數的退路.
 func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool {
+	ctx = withProfileNote(ctx, m.text)
 	strong := fitness.LooksLikeStrength(m.text)
 	sport := fitness.LooksLikeWorkout(m.text)
 	// [F1203-37] 日期先判：未來日是計畫，不記錄、不叫 AI、不回教學句（取代 plan 與 guide 的出口）；
@@ -133,6 +135,12 @@ func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool 
 	}
 	if nutrition.LooksLikePlan(m.text) {
 		return h.guideOrPass(ctx, m, sport, exitPlan, aiSkipped)
+	}
+	// [F1203-53] 動作詞加重量但完全沒有可數的東西（「我今天深蹲60公斤」）：回問組數、不寫入；
+	// 日期與計畫句已在前面判過，所以未來日與計畫不會被問.
+	if fitness.NeedsSetsAnswer(m.text) {
+		h.askStrengthSets(ctx, m)
+		return true
 	}
 	// [F1203-39] 有動作詞卻沒有任何數字：AI 不可能產生合法明細（估算會被擋），不燒額度與等待，直接放行.
 	if !fitness.HasRecordSignal(m.text) {
@@ -158,6 +166,11 @@ func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool 
 	}
 	if res.Kind != "" {
 		return h.guideOrPass(ctx, m, sport, exitPassed, aiState)
+	}
+	// [F1203-54] 只有次數沒有組數（「槓鈴 20公斤 空槓 10下」）：AI 成功的在上面已照 AI 記；AI 失敗、關閉或額度用完時回問組數，不猜一組.
+	if fitness.RepsOnlyNeedsSets(m.text) {
+		h.askStrengthSets(ctx, m)
+		return true
 	}
 	if fallbackOK(m.text) {
 		if c, good := fitness.CountSetsRule(m.text); good {

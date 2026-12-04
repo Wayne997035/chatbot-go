@@ -167,7 +167,9 @@ func cutAnyPrefix(text string, prefixes []string) (string, bool) {
 // handleTextMeal 打字記餐. explicit 表示使用者明確要記錄（「記錄：」）；否則只處理像在描述吃了什麼的句子.
 // 回傳 true 表示已處理.
 func (h *WebhookHandler) handleTextMeal(ctx context.Context, userID, text, replyToken string, explicit bool) bool {
-	if h.mealRepo == nil || (!explicit && !nutrition.LooksLikeMealLog(text)) {
+	// [F1203-59] 句子有身體資料關鍵字（「我體重50公斤 午餐吃了牛肉麵」）：記餐的回覆尾端附「身體資料沒有更新」提醒.
+	ctx = withProfileNote(ctx, text)
+	if h.mealRepo == nil || (!explicit && !nutrition.LooksLikeMealLog(text) && !h.mealRoutable(text)) {
 		return false
 	}
 	// [F34-20] 願望／計畫句（「我想吃牛肉麵」「明天中午要吃便當」）不記：不呼叫 AI、不計額度、不開狀態；位置在 AI 之前.
@@ -259,7 +261,8 @@ func (h *WebhookHandler) askMealClarify(ctx context.Context, userID, replyToken,
 		items = append(items, models.MessageItem(truncateLabel(o, maxQuickReplyLabelLen), o))
 	}
 	items = append(items, models.CameraItem("拍給我看"), models.MessageItem("取消", "取消"))
-	_ = h.line.ReplyText(ctx, replyToken, est.Clarify.Question, items...)
+	// [F1203-59] 追問是這一輪唯一的回覆：提醒附在這裡（使用者答完後的記錄回覆不再附，旗標不跨回合）.
+	_ = h.line.ReplyText(ctx, replyToken, est.Clarify.Question+profileNote(ctx), items...)
 }
 
 // handleMealConversation 追問與店家的回覆；回傳 false 表示不是這兩種狀態，或使用者換了話題.
@@ -416,6 +419,7 @@ func (h *WebhookHandler) saveMealBatch(
 	if dropped > 0 {
 		tail += "\n" + droppedMealsNote
 	}
+	tail += profileNote(ctx) // [F1203-59] 放進 tail：長度檢查把提醒算進去
 	if needsCompactReply(reply + tail) {
 		reply = batchReply(entries, failed, true)
 	}
@@ -538,7 +542,7 @@ func (h *WebhookHandler) saveMealFP(ctx context.Context, userID, replyToken stri
 		_ = h.line.ReplyText(ctx, replyToken, reply+"\n（這筆暫時無法儲存，請稍後再試）", foodQuickReplies()[:2]...)
 		return
 	}
-	_ = h.line.ReplyText(ctx, replyToken, reply+h.todayTotalLine(ctx, userID), h.mealActions(m)...)
+	_ = h.line.ReplyText(ctx, replyToken, reply+h.todayTotalLine(ctx, userID)+profileNote(ctx), h.mealActions(m)...)
 }
 
 // mealActions 剛記錄（或剛修改）的一餐下方的按鈕.

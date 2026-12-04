@@ -93,6 +93,14 @@ func TestStrengthPhraseNotSentToGeocoder(t *testing.T) {
 	}{
 		{"深蹲 3組10下", nil},
 		{"深蹲 3組", nil},
+		// [F1203-56] SE-R2-01 身體資料問句不送第三方地名服務（R1-01 的問句守門讓它們落到單打地名路徑）.
+		{"體重70嗎", nil},
+		{"身高170嗎", nil},
+		// 單位型身體數字同樣不外送；單獨的「女」不擋（正對照）.
+		{"65公斤嗎", nil},
+		{"175公分嗎", nil},
+		{"30歲嗎", nil},
+		{"女王頭", []string{"女王頭"}},
 		{"中山", []string{"中山"}},
 	}
 	for _, tt := range tests {
@@ -263,10 +271,12 @@ func TestStrengthNonStrengthAnswerKeepsRuleResult(t *testing.T) {
 	mustNotContainAny(t, reply, "💬")
 }
 
-// [F1203-13] AC-30 交棒條件不成立的規則句（問句、計畫、含吃）：與 7a36084 相同各記 1 筆划船 2 分鐘、AI 0 次，不能變 0 筆.
+// [F1203-13] AC-30 交棒條件不成立的規則句（計畫、含吃）：與 7a36084 相同各記 1 筆划船 2 分鐘、AI 0 次，不能變 0 筆.
 func TestHandOffNeverDropsRecordableSentence(t *testing.T) {
 	// [F1203-37] 原第二句「明天划船…」是未來日計畫（決策 fc5d2c03）：不再記成今天，改由 TestFutureDayPlanNotRecorded 釘住.
-	for _, text := range []string{"划船 兩組10下 休息2分鐘？", "吃完飯划船 兩組10下 休息2分鐘"} {
+	// [F1203-56] 原第一句問句「划船 兩組10下 休息2分鐘？」依決策 c372af46（問句一律交給問答、不記錄）移到
+	// TestSportQuestionWithAmountGoesToAssistant；這裡其餘各列仍守「交棒條件不成立時不丟句」.
+	for _, text := range []string{"吃完飯划船 兩組10下 休息2分鐘"} {
 		t.Run(text, func(t *testing.T) {
 			f := newStrengthFixture(t, strengthSampleAnswer)
 
