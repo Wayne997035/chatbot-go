@@ -248,35 +248,41 @@ func TestNotMigratedIntentUsesOldDispatch(t *testing.T) {
 		{"weather_query", intent.WeatherQuery, "日月潭天氣", func(fx fixture) int { return len(fx.geo.queries()) }},
 		{"edit_record", intent.EditRecord, "把午餐改成牛肉麵", func(fx fixture) int { return int(fx.f.planner.calls.Load()) }},
 	}
-	for _, tc := range cases {
-		t.Run("high_confidence_dispatched/"+tc.name, func(t *testing.T) {
-			fx := setup(t, aiT2Decision(tc.intent, intent.ConfidenceHigh))
-			before := tc.effect(fx)
-			fx.f.sayAs(t, "U1", tc.text)
-			if fx.c.count() != 1 {
-				t.Errorf("classifier calls = %d, want 1", fx.c.count())
-			}
-			if got := tc.effect(fx) - before; got == 0 {
-				t.Errorf("high confidence %s must reach its handler (no write or call observed)", tc.intent)
-			}
-		})
-		t.Run("low_confidence_not_dispatched/"+tc.name, func(t *testing.T) {
-			fx := setup(t, aiT2Decision(tc.intent, intent.ConfidenceLow))
-			qaBefore := len(fx.f.qa.asked)
-			mealsBefore := len(fx.f.meals.Items) // setup 為了改紀錄先放了一筆餐點
-			fx.f.sayAs(t, "U1", tc.text)
-			if fx.c.count() != 1 {
-				t.Errorf("classifier calls = %d, want 1", fx.c.count())
-			}
-			if len(fx.f.meals.Items) != mealsBefore || len(fx.f.workouts.Items) != 0 || len(fx.geo.queries()) != 0 || fx.f.planner.calls.Load() != 0 {
-				t.Errorf("no write or call allowed: meals=%d (was %d) workouts=%d geocoder=%v planner=%d",
-					len(fx.f.meals.Items), mealsBefore, len(fx.f.workouts.Items), fx.geo.queries(), fx.f.planner.calls.Load())
-			}
-			if got := len(fx.f.qa.asked) - qaBefore; got != 1 {
-				t.Errorf("assistant calls = %d, want exactly 1", got)
-			}
-		})
-	}
+	t.Run("high_confidence_dispatched", func(t *testing.T) {
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				fx := setup(t, aiT2Decision(tc.intent, intent.ConfidenceHigh))
+				before := tc.effect(fx)
+				fx.f.sayAs(t, "U1", tc.text)
+				if fx.c.count() != 1 {
+					t.Errorf("classifier calls = %d, want 1", fx.c.count())
+				}
+				if got := tc.effect(fx) - before; got == 0 {
+					t.Errorf("high confidence %s must reach its handler (no write or call observed)", tc.intent)
+				}
+			})
+		}
+	})
+	t.Run("low_confidence_not_dispatched", func(t *testing.T) {
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				fx := setup(t, aiT2Decision(tc.intent, intent.ConfidenceLow))
+				qaBefore := len(fx.f.qa.asked)
+				mealsBefore := len(fx.f.meals.Items) // setup 為了改紀錄先放了一筆餐點
+				fx.f.sayAs(t, "U1", tc.text)
+				if fx.c.count() != 1 {
+					t.Errorf("classifier calls = %d, want 1", fx.c.count())
+				}
+				if len(fx.f.meals.Items) != mealsBefore || len(fx.f.workouts.Items) != 0 || len(fx.geo.queries()) != 0 || fx.f.planner.calls.Load() != 0 {
+					t.Errorf("no write or call allowed: meals=%d (was %d) workouts=%d geocoder=%v planner=%d",
+						len(fx.f.meals.Items), mealsBefore, len(fx.f.workouts.Items), fx.geo.queries(), fx.f.planner.calls.Load())
+				}
+				if got := len(fx.f.qa.asked) - qaBefore; got != 1 {
+					t.Errorf("assistant calls = %d, want exactly 1", got)
+				}
+			})
+		}
+	})
 	t.Run("new intents the old dispatch does not know go to the assistant", func(t *testing.T) {
 		for _, name := range []string{intent.AskQuestion, intent.Chitchat, intent.ShowHelp, intent.None} {
 			fx := setup(t, aiT2Decision(name, intent.ConfidenceHigh))
