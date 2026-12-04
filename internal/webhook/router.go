@@ -219,7 +219,16 @@ func hasLetter(s string) bool {
 // 問句與含意圖提示字的訊息（通知句、含時段字/吃/喝的句子）照舊往下走意圖/問答（決策 fcfd7d54）；
 // [F1203-06] 其餘交給 strengthStep：重訓句叫 AI 解析並記錄，只有運動名的句子仍回固定教學句（不叫 AI）.
 func (h *WebhookHandler) stepWorkout(ctx context.Context, m *textMessage) bool {
-	if h.workoutRepo == nil || nutrition.LooksLikeQuestion(m.text) || intent.PassesGate(m.text) {
+	if h.workoutRepo == nil {
+		return false
+	}
+	// [F1203-40] 早退的出口也留一行 log（像重訓才印），讓「為什麼沒記」查得到.
+	switch {
+	case nutrition.LooksLikeQuestion(m.text):
+		logWorkoutNotRecorded(exitQuestion, aiSkipped, m.text)
+		return false
+	case intent.PassesGate(m.text):
+		logWorkoutNotRecorded(exitIntentGate, aiSkipped, m.text)
 		return false
 	}
 	return h.strengthStep(ctx, m)

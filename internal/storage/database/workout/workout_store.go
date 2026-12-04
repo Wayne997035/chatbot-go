@@ -49,6 +49,9 @@ func (r *WorkoutRepo) Insert(ctx context.Context, w *Workout) error {
 	if w.ID == "" {
 		w.ID = bson.NewObjectID().Hex()
 	}
+	if w.CreateTime.IsZero() { // DeleteLatest 依建立時間；零值（西元 1 年）的紀錄會永遠刪不到
+		w.CreateTime = time.Now()
+	}
 	_, err := r.collection.InsertOne(ctx, w)
 	dblog.Write(ctx, "workout", dblog.ActionInsert, err) // [F37-08]
 	if err != nil {
@@ -73,10 +76,11 @@ func (r *WorkoutRepo) FindByUserBetween(ctx context.Context, userID string, from
 	return workouts, nil
 }
 
-// DeleteLatest 刪除 since 之後最新的一筆.
+// DeleteLatest 刪除 since 之後最後記錄的一筆. 用建立時間而不是 doneAt：補記昨天/前天的運動 doneAt 在過去，
+// 依 doneAt 會刪到今天另一筆，補記那筆永遠刪不到（與 MealRepo.DeleteLatest 同一個坑）.
 func (r *WorkoutRepo) DeleteLatest(ctx context.Context, userID string, since time.Time) (*Workout, error) {
-	filter := bson.M{"userId": userID, "doneAt": bson.M{"$gte": since}}
-	opts := options.FindOneAndDelete().SetSort(bson.D{{Key: "doneAt", Value: -1}})
+	filter := bson.M{"userId": userID, "createTime": bson.M{"$gte": since}}
+	opts := options.FindOneAndDelete().SetSort(bson.D{{Key: "createTime", Value: -1}})
 	var w Workout
 	if err := r.collection.FindOneAndDelete(ctx, filter, opts).Decode(&w); err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {

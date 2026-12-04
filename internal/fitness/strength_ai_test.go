@@ -338,3 +338,43 @@ func TestStrengthParserTimeoutDefaultsAndOverride(t *testing.T) {
 		t.Errorf("override ctx deadline remaining = %v, want in (24s, 25s]", dc2.remaining)
 	}
 }
+
+// [F1203-31] 送給模型的 System 要講明：seconds 是每組持續秒數、不要自己乘出總秒數、分鐘換秒、計時動作 reps 填 0.
+func TestStrengthSystemPromptTimedSeconds(t *testing.T) {
+	f := &fakeCompleter{answer: strengthAnswerJSON(t, map[string]any{"kind": "none"}), provider: "fake"}
+	NewStrengthParser(f).Parse(context.Background(), "棒式 3 組每組 30 秒")
+	if f.calls != 1 {
+		t.Fatalf("completer calls = %d, want 1", f.calls)
+	}
+	for _, want := range []string{"每組持續秒數", "seconds=120", "reps 填 0", "不要自己乘出總秒數"} {
+		if !strings.Contains(f.last.System, want) {
+			t.Errorf("System lacks %q", want)
+		}
+	}
+}
+
+// [F1203-29] 解析端：Reps>0 且 Sets==0 補 1 組（不論 Seconds）；計時動作（Reps==0）的 Sets 不補，原樣交給 calc.
+func TestParseTimedAndRepsSetsNormalization(t *testing.T) {
+	cases := []struct {
+		name     string
+		exercise map[string]any
+		wantSets int
+	}{
+		{"計次加秒數沒寫組數補 1", map[string]any{"name": "x", "reps": 10, "seconds": 5}, 1},
+		{"只寫次數補 1", map[string]any{"name": "x", "reps": 10}, 1},
+		{"計時動作 sets=0 不補", map[string]any{"name": "棒式", "seconds": 30}, 0},
+		{"計時動作 sets=1 原樣", map[string]any{"name": "棒式", "sets": 1, "seconds": 30}, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeCompleter{answer: strengthAnswerJSON(t, map[string]any{"kind": "strength", "exercises": []any{tc.exercise}}), provider: "fake"}
+			r, ok := NewStrengthParser(f).Parse(context.Background(), "x")
+			if !ok || r.Kind != StrengthKindStrength || len(r.Exercises) != 1 {
+				t.Fatalf("Parse = %+v, %v; want one strength exercise", r, ok)
+			}
+			if got := r.Exercises[0].Sets; got != tc.wantSets {
+				t.Errorf("Sets = %d, want %d", got, tc.wantSets)
+			}
+		})
+	}
+}

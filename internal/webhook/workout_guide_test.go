@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -28,8 +29,9 @@ func assertNoWorkoutSideEffects(t *testing.T, f *editFixture) {
 }
 
 // F1：規則解析不出、含運動提示字的句子回固定教學句；AI 0 次、沒有 Insert、沒有狀態、沒落問答.
+// [F1203-38] 只留「有紀錄訊號」的句子（「二十分鐘」）；沒有訊號的「打了一場球」改走問答（見 TestNoAmountWorkoutGoesToQA）.
 func TestUnparsedWorkoutRepliesFixedGuide(t *testing.T) {
-	for _, text := range []string{"打了一場球", "下班去划了二十分鐘船"} {
+	for _, text := range []string{"下班去划了二十分鐘船"} {
 		t.Run(text, func(t *testing.T) {
 			p := newBudgetProvider()
 			p.qa = []string{budgetQAAnswer} // 若誤落問答，回覆會變成這句、計數會 ≥1
@@ -83,8 +85,9 @@ func TestWorkoutGuideSkipsIntentHintMessages(t *testing.T) {
 	}
 }
 
-// F7（A3）：有運動名但沒數量（打了一場球、跑了一下）同回教學句整句全等；無 Insert、無狀態、AI 0 次、問答 0 次.
-func TestNoAmountWorkoutRepliesFixedGuide(t *testing.T) {
+// [F1203-38] F7（A3）改寫：有運動名但沒數量（打了一場球、跑了一下）不再回教學句，照一般對話回應（落問答 1 次）；
+// 依據：決策 3dba7147 第 3 項（沒有紀錄訊號的運動閒聊不回教學句，覆寫 12c6e8e6/fcfd7d54 的觸發範圍）. 無 Insert、無狀態.
+func TestNoAmountWorkoutGoesToQA(t *testing.T) {
 	for _, text := range []string{"打了一場球", "跑了一下"} {
 		t.Run(text, func(t *testing.T) {
 			p := newBudgetProvider()
@@ -93,11 +96,11 @@ func TestNoAmountWorkoutRepliesFixedGuide(t *testing.T) {
 
 			f.sayAs(t, "U1", text)
 
-			if texts := lastReplyTexts(t, f); len(texts) != 1 || texts[0] != workoutGuideSentence {
-				t.Errorf("reply texts = %q, want exactly the fixed guide", texts)
+			if texts := lastReplyTexts(t, f); len(texts) != 1 || texts[0] != budgetQAAnswer {
+				t.Errorf("reply texts = %q, want the QA answer and no guide", texts)
 			}
-			if p.totalCalls() != 0 || p.count("qa") != 0 {
-				t.Errorf("AI calls total=%d qa=%d, want 0/0", p.totalCalls(), p.count("qa"))
+			if p.count("qa") != 1 {
+				t.Errorf("qa calls = %d, want 1", p.count("qa"))
 			}
 			assertNoWorkoutSideEffects(t, f)
 		})
@@ -117,5 +120,42 @@ func TestActivityOnlyStillAsksDuration(t *testing.T) {
 	}
 	if p.totalCalls() != 0 {
 		t.Errorf("AI calls = %d, want 0", p.totalCalls())
+	}
+}
+
+// [F1203-38] 規格 A25：沒有紀錄訊號的運動閒聊（含 user 原句「看來運動不夠多」）不回教學句、不叫重訓 AI、不記錄，落問答.
+func TestSportChatWithoutSignalGoesToQA(t *testing.T) {
+	for _, text := range []string{"看來運動不夠多", "今天去健身", "打了一場球", "跑了一下", "騎車去上班", "健身房"} {
+		t.Run(text, func(t *testing.T) {
+			f := newStrengthFixture(t, strengthSampleAnswer)
+
+			reply := f.send(t, text)
+
+			if reply == workoutGuideMessage || strings.Contains(reply, "可以這樣記") {
+				t.Errorf("reply = %q, must not be the teaching sentence", reply)
+			}
+			if len(f.qa.asked) != 1 || f.fake.callCount() != 0 || len(f.workouts.Items) != 0 {
+				t.Errorf("qa=%d strengthAI=%d workouts=%+v, want 1/0/none", len(f.qa.asked), f.fake.callCount(), f.workouts.Items)
+			}
+		})
+	}
+}
+
+// [F1203-39] 規格 A27：有重訓動作詞但沒有任何數字（「今天練了深蹲」）→ 不叫 AI、落問答；log 恰 1 行 exit=passed ai=skipped.
+func TestStrengthLexiconNoSignalSkipsAI(t *testing.T) {
+	f := newStrengthFixture(t, strengthSampleAnswer)
+	buf := captureSlog(t)
+
+	reply := f.send(t, "今天練了深蹲")
+
+	if reply == workoutGuideMessage {
+		t.Errorf("reply = %q, must not be the teaching sentence", reply)
+	}
+	if f.fake.callCount() != 0 || len(f.qa.asked) != 1 || len(f.workouts.Items) != 0 {
+		t.Errorf("strengthAI=%d qa=%d workouts=%+v, want 0/1/none", f.fake.callCount(), len(f.qa.asked), f.workouts.Items)
+	}
+	lines := recordsByMsg(t, buf, notRecordedMsg)
+	if len(lines) != 1 || lines[0]["exit"] != "passed" || lines[0]["ai"] != "skipped" {
+		t.Errorf("log lines = %v, want exactly one with exit=passed ai=skipped", lines)
 	}
 }

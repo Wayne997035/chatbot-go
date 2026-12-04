@@ -9,10 +9,6 @@ func TestWorkoutGuideRepliesWhenSportNamePresent(t *testing.T) {
 	for _, text := range []string{
 		"今天運動了一小時", // 運動
 		"今天訓練了一小時", // 訓練
-		"今天去健身",    // 健身
-		"騎車去上班",    // 騎車（沒數量）
-		"跑了一下",
-		"打了一場球",
 		"下班去划了二十分鐘船",
 	} {
 		t.Run(text, func(t *testing.T) {
@@ -27,6 +23,28 @@ func TestWorkoutGuideRepliesWhenSportNamePresent(t *testing.T) {
 			}
 			if p.totalCalls() != 0 {
 				t.Errorf("AI calls = %d, want 0", p.totalCalls())
+			}
+			assertNoWorkoutSideEffects(t, f)
+		})
+	}
+}
+
+// [F1203-38] 含運動名、但沒有紀錄訊號（數字加單位）的閒聊：不回教學句，落問答 1 次；沒有紀錄、沒有狀態.
+// 依據：決策 3dba7147 第 3 項（原本在 TestWorkoutGuideRepliesWhenSportNamePresent 的「今天去健身」「騎車去上班」「跑了一下」「打了一場球」）.
+func TestSportNameWithoutSignalGoesToQA(t *testing.T) {
+	for _, text := range []string{"今天去健身", "騎車去上班", "跑了一下", "打了一場球"} {
+		t.Run(text, func(t *testing.T) {
+			p := newBudgetProvider()
+			p.qa = []string{budgetQAAnswer}
+			f := newBudgetFixture(t, p)
+
+			f.sayAs(t, "U1", text)
+
+			if texts := lastReplyTexts(t, f); len(texts) != 1 || texts[0] != budgetQAAnswer {
+				t.Errorf("reply texts = %q, want the QA answer and no guide", texts)
+			}
+			if p.count("qa") != 1 {
+				t.Errorf("qa calls = %d, want 1", p.count("qa"))
 			}
 			assertNoWorkoutSideEffects(t, f)
 		})

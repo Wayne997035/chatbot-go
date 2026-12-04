@@ -59,13 +59,13 @@ func writePaths() []writePath {
 		{"rule_workout", func(h *WebhookHandler, calories float64) {
 			h.recordWorkout(context.Background(), "U1", "tok", &fitness.Parsed{
 				Activity: fitness.ActivityByName("跑步"), DurationMin: 30, Calories: calories,
-			}, workout.SourceText)
+			}, workout.SourceText, 0)
 		}},
 		{"strength_ai", func(h *WebhookHandler, _ float64) {
 			res := &fitness.StrengthResult{
 				Kind: fitness.StrengthKindStrength, Exercises: []workout.Exercise{{Name: "深蹲", Sets: 3, Reps: 10}},
 			}
-			h.recordStrength(context.Background(), "U1", "tok", res, 30, nil)
+			h.recordStrength(context.Background(), "U1", "tok", res, 30, nil, 0)
 		}},
 	}
 }

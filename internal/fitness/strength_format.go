@@ -18,6 +18,8 @@ type StrengthReply struct {
 	Estimate    *StrengthEstimate
 	Fallback    bool
 	Comment     string
+	// DayLabel [F1203-34] 補記的日期字（「昨天的」「前天的」），今天為空.
+	DayLabel string
 }
 
 // strengthEstimateLabel 估算行開頭，標明分鐘是依組數估的.
@@ -36,7 +38,7 @@ const strengthLinesBudget = 2500
 //
 // 整則不自行截斷（最後一道保險是 models.NewText）.
 func FormatStrengthReply(r StrengthReply) string {
-	base := FormatRecorded(r.Workout, r.WeightKG, r.TodayBurned, false)
+	base := FormatRecordedAt(r.Workout, r.WeightKG, r.TodayBurned, false, r.DayLabel)
 	head, rest, found := strings.Cut(base, "\n")
 	if !found {
 		return base
@@ -73,10 +75,25 @@ func exerciseLines(details []workout.Exercise) string {
 	return sb.String()
 }
 
-// exerciseLine 例：「・啞鈴上舉過肩 2 組 × 10 下（5 公斤）」「・划船 左右各 2 組 × 10 下」「・棒式 30 秒」.
+// exerciseLine 例：「・啞鈴上舉過肩 2 組 × 10 下（5 公斤）」「・划船 左右各 2 組 × 10 下」「・棒式 30 秒」「・棒式 3 組 × 30 秒」.
+// [F1203-30] 計時動作（isTimed）只印每組秒數：組數 ≤1 不印組數，>1 印「N 組 × S 秒」，單邊加「左右各」.
 func exerciseLine(e *workout.Exercise) string {
 	var sb strings.Builder
 	sb.WriteString("・" + e.Name)
+	if isTimed(e) {
+		sb.WriteString(" ")
+		if e.EachSide {
+			sb.WriteString("左右各 ")
+		}
+		if e.Sets > 1 {
+			sb.WriteString(num(float64(e.Sets)) + " 組 × ")
+		}
+		sb.WriteString(num(float64(e.Seconds)) + " 秒")
+		if e.WeightKG > 0 {
+			sb.WriteString("（" + num(e.WeightKG) + " 公斤）")
+		}
+		return sb.String()
+	}
 	if e.Sets > 0 {
 		sb.WriteString(" ")
 		if e.EachSide {
@@ -135,10 +152,22 @@ func DescribeWithDetails(w *workout.Workout) string {
 	return desc + "（" + inner + "）"
 }
 
-// detailItem 例：「上舉過肩 2組×10下」「划船 左右各2組×10下」「棒式 30秒」.
+// detailItem 例：「上舉過肩 2組×10下」「划船 左右各2組×10下」「棒式 30秒」「棒式 3組×30秒」.
+// [F1203-30] 計時動作（isTimed）只印每組秒數，組數 ≤1 不印組數.
 func detailItem(e *workout.Exercise) string {
 	var sb strings.Builder
 	sb.WriteString(e.Name)
+	if isTimed(e) {
+		sb.WriteString(" ")
+		if e.EachSide {
+			sb.WriteString("左右各")
+		}
+		if e.Sets > 1 {
+			sb.WriteString(num(float64(e.Sets)) + "組×")
+		}
+		sb.WriteString(num(float64(e.Seconds)) + "秒")
+		return sb.String()
+	}
 	switch {
 	case e.Sets > 0:
 		sb.WriteString(" ")

@@ -110,31 +110,34 @@ func TestStrengthPhraseNotSentToGeocoder(t *testing.T) {
 	}
 }
 
-// [F1203-06] AC-17 計畫句與問句不叫 AI、不記；只有運動名的計畫句仍回教學句.
+// [F1203-06] AC-17 問句不叫 AI、不記，落問答.
+// [F1203-37] 帶紀錄訊號的未來日句（「明天要練深蹲 3組」「明天去划船 兩組」）：原斷言「落問答（qa=1）」依決策 c153cd5f 改成
+// 回「這次沒有記錄」固定句、qa=0、strength AI=0、無寫入（明說沒記，免得使用者以為有記）.
 func TestStrengthSkipsPlanAndQuestion(t *testing.T) {
-	for _, text := range []string{"明天要練深蹲 3組", "深蹲3組要怎麼做？"} {
-		t.Run(text, func(t *testing.T) {
+	t.Run("question goes to QA", func(t *testing.T) {
+		f := newStrengthFixture(t, strengthSampleAnswer)
+
+		f.send(t, "深蹲3組要怎麼做？")
+
+		if n := f.fake.callCount(); n != 0 || len(f.workouts.Items) != 0 {
+			t.Errorf("AI calls = %d workouts = %+v, want 0 and none", n, f.workouts.Items)
+		}
+		if len(f.qa.asked) != 1 {
+			t.Errorf("qa calls = %d, want 1", len(f.qa.asked))
+		}
+	})
+	for _, text := range []string{"明天要練深蹲 3組", "明天去划船 兩組"} {
+		t.Run("future day plan gets the not-recorded sentence: "+text, func(t *testing.T) {
 			f := newStrengthFixture(t, strengthSampleAnswer)
 
-			f.send(t, text)
+			reply := f.send(t, text)
 
-			if n := f.fake.callCount(); n != 0 || len(f.workouts.Items) != 0 {
-				t.Errorf("AI calls = %d workouts = %+v, want 0 and none", n, f.workouts.Items)
-			}
-			if len(f.qa.asked) != 1 {
-				t.Errorf("qa calls = %d, want 1", len(f.qa.asked))
+			if reply != dayFutureMessage || f.fake.callCount() != 0 || len(f.qa.asked) != 0 || len(f.workouts.Items) != 0 {
+				t.Errorf("reply = %q AI calls = %d qa = %d workouts = %+v, want the not-recorded sentence, 0 AI, 0 qa, none recorded",
+					reply, f.fake.callCount(), len(f.qa.asked), f.workouts.Items)
 			}
 		})
 	}
-	t.Run("sport name only plan gets the guide", func(t *testing.T) {
-		f := newStrengthFixture(t, strengthSampleAnswer)
-
-		reply := f.send(t, "明天去划船 兩組")
-
-		if reply != workoutGuideMessage || f.fake.callCount() != 0 {
-			t.Errorf("reply = %q AI calls = %d, want the guide and 0 calls", reply, f.fake.callCount())
-		}
-	})
 }
 
 // [F1203-12] AC-23 既有運動句的行為與 7a36084 一字相同（黃金值錄自改前 7a36084 的實際輸出）；AI 一律 0 次.
@@ -151,7 +154,7 @@ func TestStrengthRegressionTable(t *testing.T) {
 		{"重訓", "", 0, "重訓多久呢？", 0},
 		{"划船", "", 0, "划船多久呢？", 0},
 		{"划船機 20 分鐘", "划船", 20, "✅ 已記錄：划船 20 分鐘", 0},
-		{"打了一場球", "", 0, workoutGuideMessage, 0},
+		{"打了一場球", "", 0, "", 1}, // [F1203-38] 沒有紀錄訊號：不回教學句，落問答（決策 3dba7147 第 3 項）
 		{"下班去划了二十分鐘船", "", 0, workoutGuideMessage, 0},
 		{"跑了三組 每組400公尺", "跑步", 2, "✅ 已記錄：跑步 2 分鐘・0.4 公里", 0},
 		{"走馬瀨", "", 0, "", 1},
@@ -262,7 +265,8 @@ func TestStrengthNonStrengthAnswerKeepsRuleResult(t *testing.T) {
 
 // [F1203-13] AC-30 交棒條件不成立的規則句（問句、計畫、含吃）：與 7a36084 相同各記 1 筆划船 2 分鐘、AI 0 次，不能變 0 筆.
 func TestHandOffNeverDropsRecordableSentence(t *testing.T) {
-	for _, text := range []string{"划船 兩組10下 休息2分鐘？", "明天划船 兩組10下 休息2分鐘", "吃完飯划船 兩組10下 休息2分鐘"} {
+	// [F1203-37] 原第二句「明天划船…」是未來日計畫（決策 fc5d2c03）：不再記成今天，改由 TestFutureDayPlanNotRecorded 釘住.
+	for _, text := range []string{"划船 兩組10下 休息2分鐘？", "吃完飯划船 兩組10下 休息2分鐘"} {
 		t.Run(text, func(t *testing.T) {
 			f := newStrengthFixture(t, strengthSampleAnswer)
 

@@ -73,3 +73,16 @@ func NeedsStrengthAI(text string) bool {
 	a := FindActivity(s)
 	return a != nil && (a.Name == "重訓" || a.Name == "划船")
 }
+
+// recordUnitRe [F1203-38] 「N秒」「N次」句型（對 normalize 後的文字）.
+var recordUnitRe = regexp.MustCompile(`\d+\s*[秒次]`)
+
+// HasRecordSignal [F1203-38] 句子帶紀錄訊號（有數字加單位）：時間/小時/半小時/距離/熱量、N組、N下（N 至少 2）、N秒、N次.
+// 「1下」「兩個啞鈴」「五公斤」「3點」都不算；決定性、不叫 AI.
+func HasRecordSignal(text string) bool {
+	if Parse(text).HasAmount() {
+		return true
+	}
+	s := normalize(text)
+	return hasCountPattern(s) || recordUnitRe.MatchString(s)
+}

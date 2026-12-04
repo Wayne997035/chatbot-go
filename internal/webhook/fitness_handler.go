@@ -136,7 +136,17 @@ func (h *WebhookHandler) handleWorkoutText(ctx context.Context, userID, text, re
 		return false
 	}
 	if parsed.HasAmount() {
-		h.recordWorkout(ctx, userID, replyToken, parsed, workout.SourceText)
+		offset, day := fitness.ParseDay(text)
+		switch day {
+		case fitness.DayFuture:
+			// [F1203-37] 未來日是計畫：不記錄、不問時長；這裡一定帶金額/時間（HasAmount），所以回「這次沒有記錄」固定句.
+			h.rejectFuture(ctx, replyToken, text)
+			return true
+		case fitness.DayConflict, fitness.DayUnsupported:
+			h.rejectDay(ctx, replyToken, text, day)
+			return true
+		}
+		h.recordWorkout(ctx, userID, replyToken, parsed, workout.SourceText, offset)
 		return true
 	}
 	if fitness.IsActivityOnly(text) {
@@ -197,7 +207,7 @@ func (h *WebhookHandler) handlePendingDuration(ctx context.Context, userID, text
 	if parsed.Activity == nil {
 		parsed.Activity = fitness.ActivityByName(state.Workout.Activity)
 	}
-	h.recordWorkout(ctx, userID, replyToken, parsed, workout.SourceText)
+	h.recordWorkout(ctx, userID, replyToken, parsed, workout.SourceText, 0)
 }
 
 func (h *WebhookHandler) handlePendingConfirm(ctx context.Context, userID, text, replyToken string, state *conversation.State) {
@@ -209,17 +219,44 @@ func (h *WebhookHandler) handlePendingConfirm(ctx context.Context, userID, text,
 	p := state.Workout
 	h.recordWorkout(ctx, userID, replyToken, &fitness.Parsed{
 		Activity: fitness.ActivityByName(p.Activity), DurationMin: p.DurationMin, DistanceKM: p.DistanceKM, Calories: p.Calories,
-	}, workout.SourceAI)
+	}, workout.SourceAI, 0)
 }
 
 // workoutGuideMessage [F36-05] 像在記運動、規則解析不出來時的固定教學句（決策 12c6e8e6、fcfd7d54）；不含使用者輸入.
 const workoutGuideMessage = "可以這樣記：跑步 30 分鐘、游泳 1 公里"
 
+// [F1203-37] 一句兩個日期、或日期超出前天時的固定句（不含使用者輸入）.
+const (
+	dayConflictMessage    = "一次只能記一天的運動，請分開傳，例如「昨天 跑步 30 分鐘」"
+	dayUnsupportedMessage = "只能補記今天、昨天、前天的運動"
+	// dayFutureMessage [F1203-37] 帶紀錄訊號的未來日句（決策 c153cd5f）：明說沒記錄，免得使用者以為有記.
+	dayFutureMessage = "這次沒有記錄（看起來是之後的計畫）；要記今天的運動請直接傳，例如「跑步 30 分鐘」"
+)
+
+// rejectDay [F1203-37] 一句兩個日期（DayConflict）或大前天（DayUnsupported）：回固定句、不寫入、不叫 AI；像重訓時留一行 log.
+func (h *WebhookHandler) rejectDay(ctx context.Context, replyToken, text string, day fitness.DayStatus) {
+	msg, exit := dayConflictMessage, exitDayConflict
+	if day == fitness.DayUnsupported {
+		msg, exit = dayUnsupportedMessage, exitDayUnsupported
+	}
+	_ = h.line.ReplyText(ctx, replyToken, msg)
+	logWorkoutNotRecorded(exit, aiSkipped, text)
+}
+
+// rejectFuture [F1203-37] 帶紀錄訊號的未來日句：回固定句、不寫入、不叫 AI；像重訓時留一行 log.
+func (h *WebhookHandler) rejectFuture(ctx context.Context, replyToken, text string) {
+	_ = h.line.ReplyText(ctx, replyToken, dayFutureMessage)
+	logWorkoutNotRecorded(exitDayFuture, aiSkipped, text)
+}
+
 // implausibleWorkoutMessage 數值不合理時的回覆.
 const implausibleWorkoutMessage = "這筆數字看起來不太對（時間超過一天、距離超過 500 公里或熱量超過 10000 大卡），請再確認一次"
 
-// recordWorkout 計算熱量、存檔並回覆.
-func (h *WebhookHandler) recordWorkout(ctx context.Context, userID, replyToken string, p *fitness.Parsed, source string) {
+// recordWorkout 計算熱量、存檔並回覆；dayOffset 為 0、-1、-2（今天、昨天、前天）.
+// 回傳 "" = 已寫入；否則是沒寫入的 exit（供 [F1203-40] log 用）.
+func (h *WebhookHandler) recordWorkout(
+	ctx context.Context, userID, replyToken string, p *fitness.Parsed, source string, dayOffset int,
+) string {
 	weight := h.weightOf(ctx, userID)
 	duration := p.DurationMin
 	// [F1203-25] 分鐘來源：使用者／App 給的 → user；距離換算出來的 → estimate；兩者皆無（只有熱量）→ 留空.
@@ -240,21 +277,27 @@ func (h *WebhookHandler) recordWorkout(ctx context.Context, userID, replyToken s
 	}
 	if calories <= 0 {
 		h.askDuration(ctx, userID, replyToken, p.Activity.Name)
-		return
+		return exitAskDuration
 	}
 	if !fitness.Plausible(duration, p.DistanceKM, calories) {
 		_ = h.line.ReplyText(ctx, replyToken, implausibleWorkoutMessage, activityQuickReplies()...)
-		return
+		return exitImplausible
 	}
-	now := time.Now()
+	// [F1203-34] now 取一次（h.dailyNow，測試可釘時鐘），DoneAt 依日期往前推、保留當下時分，CreateTime 與今日合計用同一個 now.
+	now := h.dailyNow()
+	doneAt := nutrition.MealTime(now, "", dayOffset)
 	w := &workout.Workout{
 		UserID: userID, Activity: p.Activity.Name, DurationMin: duration, DistanceKM: p.DistanceKM,
-		Calories: calories, Source: source, DurationBasis: basis, DoneAt: now, CreateTime: now,
+		Calories: calories, Source: source, DurationBasis: basis, DoneAt: doneAt, CreateTime: now,
 	}
+	dayLabel := nutrition.DayPrefix(doneAt, now)
 	// [F1203-16] 寫入段（擋刪除 → 寫入 → 補刪 → 失敗回覆 → 今日合計 → 快速回覆）走共用 helper.
-	h.writeWorkoutRecord(ctx, userID, replyToken, w, func(todayBurned float64) string {
-		return fitness.FormatRecorded(w, weight, todayBurned, fromApp)
-	})
+	if !h.writeWorkoutRecord(ctx, userID, replyToken, w, now, func(todayBurned float64) string {
+		return fitness.FormatRecordedAt(w, weight, todayBurned, fromApp, dayLabel)
+	}) {
+		return exitWriteFailed
+	}
+	return ""
 }
 
 // recordScreenshot 存下運動 App 截圖讀出的紀錄.
@@ -265,7 +308,7 @@ func (h *WebhookHandler) recordScreenshot(ctx context.Context, userID, replyToke
 	}
 	h.recordWorkout(ctx, userID, replyToken, &fitness.Parsed{
 		Activity: fitness.ActivityByName(r.Activity), DurationMin: r.DurationMin, DistanceKM: r.DistanceKM, Calories: r.Calories,
-	}, workout.SourceScreenshot)
+	}, workout.SourceScreenshot, 0)
 }
 
 func (h *WebhookHandler) weightOf(ctx context.Context, userID string) float64 {

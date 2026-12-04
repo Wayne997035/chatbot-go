@@ -572,18 +572,9 @@ func (h *WebhookHandler) todayTotalLine(ctx context.Context, userID string) stri
 	return fmt.Sprintf("\n今日累計：%.0f 大卡（%d 餐）", total.Calories, len(meals))
 }
 
-// dayPrefix 不是今天的餐加上「昨天的」「前天的」.
+// dayPrefix 不是今天的餐加上「昨天的」「前天的」；與運動共用 nutrition.DayPrefix，不留兩份.
 func dayPrefix(eatenAt, now time.Time) string {
-	today, _ := nutrition.DayRange(now)
-	day, _ := nutrition.DayRange(eatenAt)
-	switch int(today.Sub(day).Hours() / 24) {
-	case 1:
-		return "昨天的"
-	case 2:
-		return "前天的"
-	default:
-		return ""
-	}
+	return nutrition.DayPrefix(eatenAt, now)
 }
 
 // replyNoRecentMeal 30 分鐘內沒有剛記的餐；有 LIFF 才建議到統計頁修改.

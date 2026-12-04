@@ -1,0 +1,50 @@
+package fitness
+
+import "testing"
+
+// [F1203-33] TestParseDay 規格 A15：預期值來自需求（今天/昨天/前天、同義詞、未來日、大前天不支援、兩日衝突）.
+func TestParseDay(t *testing.T) {
+	tests := []struct {
+		name       string
+		text       string
+		wantOffset int
+		wantStatus DayStatus
+	}{
+		{"yesterday", "昨天跑步 30 分鐘", -1, DayOK},
+		{"day before yesterday", "前天", -2, DayOK},
+		{"today", "今天", 0, DayOK},
+		{"no day word", "跑步", 0, DayNone},
+		{"same day twice", "昨天跑步 30 分鐘 昨天游泳 1 公里", -1, DayOK},
+		{"yesterday and day before", "昨天跑步 前天游泳", 0, DayConflict},
+		{"yesterday and today", "昨天跑步 今天游泳", 0, DayConflict},
+		{"three days ago unsupported", "大前天去划船 兩組", 0, DayUnsupported},
+		{"yesterday synonym 昨日", "昨日重訓 1 小時", -1, DayOK},
+		{"yesterday synonym 昨晚", "昨晚重訓 1 小時", -1, DayOK},
+		{"yesterday synonym 昨夜", "昨夜重訓 1 小時", -1, DayOK},
+		{"day before synonym 前日", "前日重訓 1 小時", -2, DayOK},
+		{"day before synonym 前晚", "前晚重訓 1 小時", -2, DayOK},
+		{"today synonym 今日", "今日重訓 1 小時", 0, DayOK},
+		{"day word mid sentence", "我昨天去重訓 3組10下", -1, DayOK},
+		{"tomorrow is future", "明天跑步 30 分鐘", 0, DayFuture},
+		{"day after tomorrow is future", "後天去划船 兩組", 0, DayFuture},
+		{"three days ahead is future", "大後天去划船 兩組", 0, DayFuture},
+		{"SE48-03 目前日常 is not 前日", "目前日常跑步 30 分鐘", 0, DayNone},
+		{"SE48-03 提前日 is not 前日", "提前日跑步 30 分鐘", 0, DayNone},
+		{"SE48-03 control 前日 still day before", "前日跑步 30 分鐘", -2, DayOK},
+		{"SE48-05 masking must not glue a new day word 昨目前天", "昨目前天跑步 30 分鐘", 0, DayNone},
+		{"SE48-05 day word after a masked compound is kept", "提前日前天深蹲 3組", -2, DayOK},
+		{"SE48-05 known limitation: 目前 and 前天 share the 前 char", "項目前天深蹲 3組", 0, DayNone},
+		{"future words mixed stay future", "明天 後天 跑步", 0, DayFuture},
+		{"past and future conflict", "昨天去划船 兩組,明天再來兩組", 0, DayConflict},
+		{"today and future conflict", "今天跑步 明天跑步", 0, DayConflict},
+		{"empty", "", 0, DayNone},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotOffset, gotStatus := ParseDay(tt.text)
+			if gotOffset != tt.wantOffset || gotStatus != tt.wantStatus {
+				t.Errorf("ParseDay(%q) = (%d, %d), want (%d, %d)", tt.text, gotOffset, gotStatus, tt.wantOffset, tt.wantStatus)
+			}
+		})
+	}
+}

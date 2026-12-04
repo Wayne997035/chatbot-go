@@ -861,6 +861,66 @@ func TestTodayLineGivesComputedNetSoTheModelDoesNotRecount(t *testing.T) {
 	}
 }
 
+// TestTodayLineWithoutMealsStatesNoNet [F1203-42] 正式環境實例（12-03 18:11）：只記了一筆重訓 57 大卡、沒有記飲食，
+// 程式把「沒有紀錄」印成「攝取 0 大卡」並算出「熱量赤字 1926」，模型照值引用；沒有飲食紀錄時不能印攝取 0 與淨值.
+func TestTodayLineWithoutMealsStatesNoNet(t *testing.T) {
+	tests := []struct {
+		name    string
+		day     fitness.DayStat
+		workout string
+		base    float64
+		want    []string
+		notWant []string
+	}{
+		{
+			name: "no meals with a workout and a profile", day: fitness.DayStat{Burned: 57}, workout: "重訓 10.5 分鐘（深蹲 3組×10下 @40 公斤）", base: 1869,
+			want:    []string{"還沒有飲食紀錄", "運動消耗 57 大卡（重訓 10.5 分鐘", "維持體重約需 1926 大卡", "無法計算今日淨值"},
+			notWant: []string{"攝取 0 大卡", "今日淨值 -", "熱量赤字", "熱量盈餘", "0 餐"},
+		},
+		{
+			name: "no meals without a profile", day: fitness.DayStat{Burned: 57}, workout: "重訓 10.5 分鐘", base: 0,
+			want:    []string{"還沒有飲食紀錄", "運動消耗 57 大卡"},
+			notWant: []string{"攝取 0 大卡", "維持體重", "淨值", "熱量赤字"},
+		},
+		{
+			name: "no meals and no workout and no profile", day: fitness.DayStat{}, base: 0,
+			want:    []string{"還沒有飲食紀錄"},
+			notWant: []string{"攝取 0 大卡", "維持體重", "淨值", "熱量赤字", "-"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := todayLine(&tt.day, "", tt.workout, tt.base)
+			for _, want := range tt.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("todayLine missing %q: %s", want, got)
+				}
+			}
+			for _, bad := range tt.notWant {
+				if strings.Contains(got, bad) {
+					t.Errorf("todayLine must not contain %q: %s", bad, got)
+				}
+			}
+		})
+	}
+	// 對照：有記飲食（Meals>0）時字串維持原樣，仍給淨值.
+	if got := todayLine(&fitness.DayStat{Intake: 500, Meals: 1, Burned: 57}, "", "", 1869); !strings.Contains(got, "攝取 500 大卡（1 餐") || !strings.Contains(got, "今日淨值 -1426 大卡（熱量赤字 1426 大卡") {
+		t.Errorf("with a meal the line keeps the intake and the net: %s", got)
+	}
+}
+
+// TestSystemPromptHasAnalysisTopicRule [F1203-43] 規則 10：收到【分析主題】以該主題為主；與規則 3「照值引用、不重算」並存.
+func TestSystemPromptHasAnalysisTopicRule(t *testing.T) {
+	for _, want := range []string{
+		"10. ", "【分析主題】", "不得因為今天沒有飲食紀錄就改分析飲食或反問有沒有吃", "重量沒有記錄",
+		"不要自己加減重算", // 規則 3 沒被放寬.
+	} {
+		if !strings.Contains(systemPrompt, want) {
+			t.Errorf("systemPrompt missing %q", want)
+		}
+	}
+}
+
 // TestTodayFoodsCarryRecordedCalories [F32-42] 正式環境實例：記錄是麵包 120、燴飯 500，模型只拿到品名就自己重估成 200、380；
 // 資料要附記錄的熱量，規則要求照引用不重估.
 func TestTodayFoodsCarryRecordedCalories(t *testing.T) {

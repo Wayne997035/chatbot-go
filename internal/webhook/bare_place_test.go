@@ -499,14 +499,17 @@ func TestIntentExtractedPlaceStillRepliesForecastDirectly(t *testing.T) {
 	}
 }
 
-// [F38-11] 運動詞「健身房」不送地名服務（地名服務對它會回 1 筆非 Area 結果）：回運動教學、geocoder 0 次、問答 0 次.
+// [F38-11] 運動詞「健身房」不送地名服務（地名服務對它會回 1 筆非 Area 結果）：geocoder 0 次.
+// [F1203-38] 改寫：沒有紀錄訊號的運動詞不再回教學句，往下走問答（本 fixture 沒有問答，落到查無地點的回覆）；依據：決策 3dba7147 第 3 項.
 func TestBarePlaceWorkoutWordSkipsGeocoder(t *testing.T) {
 	geo := &bareGeocoder{byQuery: map[string][]geocoding.GeocodeResult{
 		"健身房": {{City: "台北市", District: "大安區", DisplayName: "健身房, 大安區, 台北市"}},
 	}}
 	ff := newFitnessFixture(t)
 	ff.h.geocoder = geo
-	mustContain(t, ff.say(t, "健身房"), workoutGuideMessage)
+	if reply := ff.say(t, "健身房"); strings.Contains(reply, workoutGuideMessage) {
+		t.Errorf("a sport word without a record signal must not get the teaching sentence: %s", reply)
+	}
 	if len(geo.calls) != 0 {
 		t.Errorf("geocoder calls = %v, want none for a workout word", geo.calls)
 	}
