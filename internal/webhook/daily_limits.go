@@ -1,11 +1,16 @@
 package webhook
 
-import "chatbot-go/internal/fitness"
+import (
+	"chatbot-go/internal/fitness"
+	"time"
+)
 
 // DailyLimits [F1203-24] 每人每台灣日的七個次數上限；0 = 用該項預設（各檔常數，預設只在這一份）.
 // 由 config 的 limits 區塊經 app 映射而來；沒呼叫 WithLimits = 全預設.
 type DailyLimits struct {
 	Question, Photo, Intent, MealText, RecordEdit, Geocode, Strength int64
+	// IntentTimeout [F1204-08] 意圖分類階段的逾時上限；0 = 預設 5 秒.
+	IntentTimeout time.Duration
 }
 
 // orDefault 設定值 <= 0（未設）時回預設.
@@ -23,6 +28,14 @@ func (l DailyLimits) mealText() int64   { return orDefault(l.MealText, textMealD
 func (l DailyLimits) recordEdit() int64 { return orDefault(l.RecordEdit, editDailyLimit) }
 func (l DailyLimits) geocode() int64    { return orDefault(l.Geocode, barePlaceDailyLimit) }
 func (l DailyLimits) strength() int64   { return orDefault(l.Strength, strengthDailyLimit) }
+
+// intentTimeout [F1204-08] 意圖分類階段的逾時上限（stageMax）；未設用 intentTimeoutDefault.
+func (l DailyLimits) intentTimeout() time.Duration {
+	if l.IntentTimeout <= 0 {
+		return intentTimeoutDefault
+	}
+	return l.IntentTimeout
+}
 
 // WithLimits [F1203-24] 覆寫每日上限；零值欄位維持預設.
 func (h *WebhookHandler) WithLimits(l DailyLimits) *WebhookHandler {

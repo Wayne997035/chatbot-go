@@ -20,8 +20,10 @@ import (
 
 // [F30-61] 意圖步驟的上限與時間預算.
 const (
-	// intentDailyLimit 每人每天可以問意圖 AI 的次數（只計通過閘門的訊息）.
-	intentDailyLimit = 60
+	// intentDailyLimit 每人每天可以問意圖 AI 的次數（每則非固定指令的打字訊息；快取命中不計）；預設 300（決策 2c44f4c4）.
+	intentDailyLimit = 300
+	// intentTimeoutDefault [F1204-08] 分類階段逾時上限的預設（limits.intent_timeout_seconds 未設時）.
+	intentTimeoutDefault = 5 * time.Second
 	// intentTimeoutMax 意圖 AI 單次呼叫的逾時上限.
 	intentTimeoutMax = 6 * time.Second
 	// intentMinBudget 排完後少於這個時間就不問 AI.

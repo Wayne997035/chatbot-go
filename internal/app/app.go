@@ -291,7 +291,7 @@ func limitsOf(c *config.LimitsConfig) webhook.DailyLimits {
 	s := c.Settings()
 	return webhook.DailyLimits{
 		Question: s.QADaily, Photo: s.PhotoDaily, Intent: s.IntentDaily, MealText: s.MealTextDaily,
-		RecordEdit: s.RecordEditDaily, Geocode: s.GeocodeDaily, Strength: s.StrengthDaily,
+		RecordEdit: s.RecordEditDaily, Geocode: s.GeocodeDaily, Strength: s.StrengthDaily, IntentTimeout: s.IntentTimeout,
 	}
 }
 
