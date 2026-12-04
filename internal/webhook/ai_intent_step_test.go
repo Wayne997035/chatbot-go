@@ -171,10 +171,10 @@ func TestFallbackRealClassifierTimeout(t *testing.T) {
 }
 
 // aiT2Fixture 黃金檔夾具 + 計次分類器.
-func aiT2Fixture(t *testing.T, res intent.Decision) (*legacyGoldenFixture, *aiT2Classifier) {
+func aiT2Fixture(t *testing.T, res *intent.Decision) (*legacyGoldenFixture, *aiT2Classifier) {
 	t.Helper()
 	f := newLegacyGoldenFixture(t)
-	c := &aiT2Classifier{res: res}
+	c := &aiT2Classifier{res: *res}
 	f.h.WithIntent(c)
 	return f, c
 }
@@ -194,7 +194,7 @@ func TestDeclinedGoesToAssistantNotLegacy(t *testing.T) {
 	intentRoutes[intent.LogMeal] = intentRoute{func(*WebhookHandler, context.Context, *textMessage, *intent.Decision) routeOutcome {
 		return routeDeclined
 	}}
-	f, c := aiT2Fixture(t, intent.Decision{Intent: intent.LogMeal, Confidence: intent.ConfidenceHigh, Args: map[string]string{}})
+	f, c := aiT2Fixture(t, &intent.Decision{Intent: intent.LogMeal, Confidence: intent.ConfidenceHigh, Args: map[string]string{}})
 	turn := f.send(t, text)
 
 	if c.count() != 1 {
@@ -212,8 +212,8 @@ func TestDeclinedGoesToAssistantNotLegacy(t *testing.T) {
 }
 
 // aiT2Edit 高信心與低信心的四種意圖（舊分派認識的）.
-func aiT2Decision(name, confidence string) intent.Decision {
-	d := intent.Decision{Intent: name, Confidence: confidence, Args: map[string]string{}}
+func aiT2Decision(name, confidence string) *intent.Decision {
+	d := &intent.Decision{Intent: name, Confidence: confidence, Args: map[string]string{}}
 	if name == intent.WeatherQuery {
 		d.Args["place"] = "日月潭"
 	}
@@ -228,13 +228,13 @@ func TestNotMigratedIntentUsesOldDispatch(t *testing.T) {
 		geo *legacyGoldenGeocoder
 		c   *aiT2Classifier
 	}
-	setup := func(t *testing.T, res intent.Decision) fixture {
+	setup := func(t *testing.T, res *intent.Decision) fixture {
 		t.Helper()
 		f := newEditFixture(t, noodleText)
 		f.seedMeal(t, "U1", "麵包", 250, f.now.Add(-time.Hour)) // runRecordEdit 要有可改的紀錄才會叫規劃器
 		geo := &legacyGoldenGeocoder{}
 		f.h.geocoder = geo
-		c := &aiT2Classifier{res: res}
+		c := &aiT2Classifier{res: *res}
 		f.h.WithIntent(c)
 		return fixture{f, geo, c}
 	}
@@ -409,7 +409,7 @@ func aiT2LastTurn(t *testing.T, f *legacyGoldenFixture) legacyGoldenTurn {
 }
 
 // aiT2CacheFixture 黃金檔夾具 + miniredis 當 h.limiter（分類快取與每日計數都走它）.
-func aiT2CacheFixture(t *testing.T, res intent.Decision) (*legacyGoldenFixture, *aiT2Classifier, *miniredis.Miniredis) {
+func aiT2CacheFixture(t *testing.T, res *intent.Decision) (*legacyGoldenFixture, *aiT2Classifier, *miniredis.Miniredis) {
 	t.Helper()
 	f, c := aiT2Fixture(t, res)
 	mr := miniredis.RunT(t)
@@ -422,7 +422,7 @@ func aiT2CacheFixture(t *testing.T, res intent.Decision) (*legacyGoldenFixture, 
 // 鍵與值不含 userID 與原文；Redis nil 或掛掉 = 不快取、照常分類.
 func TestClassifyCache(t *testing.T) {
 	const text = "今天心情不錯出門走走"
-	chitchat := intent.Decision{Intent: intent.Chitchat, Confidence: intent.ConfidenceHigh, Args: map[string]string{}}
+	chitchat := &intent.Decision{Intent: intent.Chitchat, Confidence: intent.ConfidenceHigh, Args: map[string]string{}}
 
 	t.Run("second identical sentence skips the classifier and does not count against the daily limit", func(t *testing.T) {
 		f, c, _ := aiT2CacheFixture(t, chitchat)
@@ -472,7 +472,7 @@ func TestClassifyCache(t *testing.T) {
 	})
 
 	t.Run("update_profile is never cached", func(t *testing.T) {
-		f, c, mr := aiT2CacheFixture(t, intent.Decision{Intent: intent.UpdateProfile, Confidence: intent.ConfidenceHigh, Args: map[string]string{"weight_kg": "65"}})
+		f, c, mr := aiT2CacheFixture(t, &intent.Decision{Intent: intent.UpdateProfile, Confidence: intent.ConfidenceHigh, Args: map[string]string{"weight_kg": "65"}})
 		f.send(t, "體重 65 公斤是我現在的數字")
 		f.send(t, "體重 65 公斤是我現在的數字")
 		if c.count() != 2 {
@@ -486,11 +486,11 @@ func TestClassifyCache(t *testing.T) {
 	})
 
 	t.Run("failures are not cached", func(t *testing.T) {
-		f, c, mr := aiT2CacheFixture(t, intent.Decision{})
+		f, c, mr := aiT2CacheFixture(t, &intent.Decision{})
 		c.err = intent.ErrUnavailable
 		f.send(t, text)
 		c.mu.Lock()
-		c.err, c.res = nil, chitchat
+		c.err, c.res = nil, *chitchat
 		c.mu.Unlock()
 		f.send(t, text)
 		if c.count() != 2 {
@@ -518,7 +518,7 @@ func TestClassifyCache(t *testing.T) {
 	})
 
 	t.Run("no redis means no cache", func(t *testing.T) {
-		f, c := aiT2Fixture(t, chitchat) // h.limiter = nil
+		f, c := aiT2Fixture(t, chitchat) // 沒有接 Redis（limiter 為 nil）
 		f.send(t, text)
 		f.send(t, text)
 		if c.count() != 2 {

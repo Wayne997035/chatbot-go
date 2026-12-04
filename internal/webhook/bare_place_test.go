@@ -102,7 +102,7 @@ func (f *intentFixture) clarifyState(t *testing.T) *conversation.State {
 }
 
 // [F44-09][F1204-09] user:不要在回覆秀出 OpenStreetMap 來源標示 —— AI 抽出地名後地名服務直接回天氣，回覆不帶它.
-// （舊斷言另含單打「天母」「北投」候選卡路徑，隨決策 ca1567e6 移除.）
+// 舊斷言另含單打「天母」「北投」候選卡路徑，隨決策 ca1567e6 移除.
 func TestGeocodeForecastOmitsOSMAttribution(t *testing.T) {
 	f := newBareFixture(t, bareGeo(), answerJSON("weather_query", "日月潭", "high"), true)
 	if reply := f.say(t, "日月潭天氣"); !strings.Contains(reply, "降雨機率") || strings.Contains(reply, "OpenStreetMap") {
@@ -149,11 +149,6 @@ func TestGeocodeForecastLookupFailureReplies(t *testing.T) {
 			}
 		})
 	}
-}
-
-// notWeatherButtonJSON [F38-09] 卡片上「不是要查天氣」按鈕在 JSON 裡的 label 與送出文字.
-func notWeatherButtonJSON(original string) string {
-	return `"label":"不是要查天氣","text":"問 ` + original + `"`
 }
 
 // [F38-09][F1204-09] 「問 鹿港」（卡片「不是要查天氣」按鈕送出的字）是固定指令文法：直接問答 1 次且問題為「鹿港」，不查天氣、不叫分類器、地名服務 0 次.

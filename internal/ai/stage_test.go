@@ -112,7 +112,7 @@ func TestAttemptTimeoutPerRequest(t *testing.T) {
 	start2 := time.Now()
 	res2 := r2.Complete(context.Background(), textReq())
 	if res2.Provider != "gemini" {
-		t.Fatalf("zero AttemptTimeout must keep settings behaviour: %+v", res2)
+		t.Fatalf("zero AttemptTimeout must keep settings behavior: %+v", res2)
 	}
 	if e := time.Since(start2); e < 150*time.Millisecond {
 		t.Errorf("zero AttemptTimeout returned after %v, before settings attempt 150ms", e)

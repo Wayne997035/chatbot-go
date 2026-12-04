@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// [F1203-24] LimitsConfig → webhook.DailyLimits 的映射：九欄填不同值，七個上限與分類逾時一一對應（photo/intent 對調會紅）. [F1204-08]
+// [F1203-24] LimitsConfig → webhook.DailyLimits 的映射：九欄填不同值，七個上限與分類逾時一一對應（photo/intent 對調會紅）[F1204-08].
 func TestLimitsMapping(t *testing.T) {
 	tests := []struct {
 		name string
@@ -19,8 +19,10 @@ func TestLimitsMapping(t *testing.T) {
 			RecordEditDaily: "15", GeocodeDaily: "16", StrengthDaily: "17", StrengthAITimeoutSeconds: "18", IntentTimeoutSeconds: "9",
 		}, webhook.DailyLimits{Question: 11, Photo: 12, Intent: 13, MealText: 14, RecordEdit: 15, Geocode: 16, Strength: 17, IntentTimeout: 9 * time.Second}},
 		{"empty means defaults", &config.LimitsConfig{}, webhook.DailyLimits{IntentTimeout: 5 * time.Second}},
-		{"invalid values act as unset", &config.LimitsConfig{QADaily: "abc", PhotoDaily: "0", StrengthDaily: "10001", IntentTimeoutSeconds: "11"},
-			webhook.DailyLimits{IntentTimeout: 5 * time.Second}},
+		{
+			"invalid values act as unset", &config.LimitsConfig{QADaily: "abc", PhotoDaily: "0", StrengthDaily: "10001", IntentTimeoutSeconds: "11"},
+			webhook.DailyLimits{IntentTimeout: 5 * time.Second},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

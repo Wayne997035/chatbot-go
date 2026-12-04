@@ -19,16 +19,16 @@ func TestParseDecisionEditRecord(t *testing.T) {
 		raw  string
 		ok   bool
 	}{
-		{"high", decisionJSON("edit_record", "high", "", false, `{}`), true},
-		{"low is still parsed", decisionJSON("edit_record", "low", "", false, `{}`), true},
-		{"args not empty", decisionJSON("edit_record", "high", "", false, `{"place":"大安區"}`), false},
-		{"typo edit_records", decisionJSON("edit_records", "high", "", false, `{}`), false},
-		{"upper case", decisionJSON("Edit_Record", "high", "", false, `{}`), false},
+		{"high", decisionJSON("edit_record", "high", false, `{}`), true},
+		{"low is still parsed", decisionJSON("edit_record", "low", false, `{}`), true},
+		{"args not empty", decisionJSON("edit_record", "high", false, `{"place":"大安區"}`), false},
+		{"typo edit_records", decisionJSON("edit_records", "high", false, `{}`), false},
+		{"upper case", decisionJSON("Edit_Record", "high", false, `{}`), false},
 		{"missing args", `{"intent":"edit_record","confidence":"high","alt":"","also_ask":false}`, false},
 		{"missing confidence", `{"intent":"edit_record","alt":"","also_ask":false,"args":{}}`, false},
 		{"missing intent", `{"confidence":"high","alt":"","also_ask":false,"args":{}}`, false},
-		{"delete_record is not an intent", decisionJSON("delete_record", "high", "", false, `{}`), false},
-		{"also_ask is not allowed on edit_record", decisionJSON("edit_record", "high", "", true, `{}`), false},
+		{"delete_record is not an intent", decisionJSON("delete_record", "high", false, `{}`), false},
+		{"also_ask is not allowed on edit_record", decisionJSON("edit_record", "high", true, `{}`), false},
 	}
 	for _, c := range cases {
 		got, ok := Parse(c.raw, "把午餐改成牛肉麵")

@@ -77,7 +77,7 @@ func hasFixedPrefix(text string) bool {
 func messageButtonTexts(items []models.QuickReplyItem) []string {
 	texts := make([]string, 0, len(items))
 	for _, it := range items {
-		if it.Action.Type == "message" && it.Action.Text != "" {
+		if it.Action.Type == actionTypeMessage && it.Action.Text != "" {
 			texts = append(texts, it.Action.Text)
 		}
 	}
