@@ -20,9 +20,12 @@ import (
 // 這個檔案是訊息的路由表：一則訊息依序交給哪些處理步驟，順序就是優先權.
 // 新增功能時在表裡找到它該在的位置，並在旁邊寫明為什麼排在那裡.
 
+// lineMessageTypeText LINE 文字訊息的類型字串；路由表鍵與「非文字就清掉武裝狀態」的比較共用同一份.
+const lineMessageTypeText = "text"
+
 // messageHandlers 依訊息類型分派；沒有列出的類型回覆支援的類型.
 var messageHandlers = map[string]func(h *WebhookHandler, ctx context.Context, event *models.Event){
-	"text": func(h *WebhookHandler, ctx context.Context, event *models.Event) {
+	lineMessageTypeText: func(h *WebhookHandler, ctx context.Context, event *models.Event) {
 		h.handleTextMessage(ctx, event.Source.UserID, event.Message.Text, event.ReplyToken)
 	},
 	"location": func(h *WebhookHandler, ctx context.Context, event *models.Event) {
@@ -39,7 +42,7 @@ var messageHandlers = map[string]func(h *WebhookHandler, ctx context.Context, ev
 
 func (h *WebhookHandler) handleMessage(ctx context.Context, event *models.Event) {
 	// [F24-06] 刪除確認只對緊接著的文字回覆有效；其他訊息類型（照片、貼圖、位置…）視為取消
-	if event.Message.Type != "text" {
+	if event.Message.Type != lineMessageTypeText {
 		h.clearDeleteConfirm(ctx, event.Source.UserID)
 		h.clearRecordFix(ctx, event.Source.UserID) // [F34-64] 武裝只對緊接著的文字有效
 	}
