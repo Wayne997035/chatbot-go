@@ -527,3 +527,38 @@ func TestQuestionWithBodyKeywordFallsToAssistant(t *testing.T) {
 		})
 	}
 }
+
+// [F1203-56] 決策 c372af46：問句一律交給問答，不被規則記成運動（跑步 30分鐘 會瘦嗎 PR 前就被記成一筆）；正對照「跑步 30分鐘」同一個 fixture 會記.
+func TestSportQuestionWithAmountGoesToAssistant(t *testing.T) {
+	tests := []struct {
+		input       string
+		wantQA      int
+		wantWorkout int
+	}{
+		{"跑步 30分鐘 會瘦嗎", 1, 0},
+		{"今天跑步 30分鐘 消耗多少", 1, 0},
+		// 原 TestHandOffNeverDropsRecordableSentence 的問句列（AC-30）：依決策 c372af46 問句不記錄，改守在這裡.
+		{"划船 兩組10下 休息2分鐘？", 1, 0},
+		{"跑步 30分鐘", 0, 1}, // 正對照
+	}
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			f := newStrengthFixture(t)
+			wpProfileSeedWeight(t, f)
+
+			f.send(t, tt.input)
+
+			if len(f.qa.asked) != tt.wantQA || len(f.workouts.Items) != tt.wantWorkout {
+				t.Errorf("qa=%d workouts=%d, want %d/%d", len(f.qa.asked), len(f.workouts.Items), tt.wantQA, tt.wantWorkout)
+			}
+			if n := f.fake.callCount(); n != 0 {
+				t.Errorf("strength AI calls = %d, want 0", n)
+			}
+			wpProfileUntouched(t, f, tt.input)
+			got := wpProfileButtons(t, f.api)
+			if _, has := got[labelRecordWorkout]; has {
+				t.Errorf("must not ask which to record: %v", got)
+			}
+		})
+	}
+}
