@@ -16,14 +16,15 @@ func TestLandmarkWithWeatherHintStillUsesIntentAI(t *testing.T) {
 	}
 }
 
-// [F36-03] G3：沒有提示字的短句（G1 六句）走 handleTextMessage，意圖 Completer 呼叫 0 次.
+// [F36-03][F1204-04] G3 語意反轉：AI 先判斷，沒有提示字的短句（G1 五句）也各問意圖 AI 恰 1 次，地名服務 0 次（舊：意圖 Completer 0 次、原文直送地名服務）.
 func TestShortMessagesSkipIntentAI(t *testing.T) {
 	f := newIntentFixture(t, answerJSON("none", "", "high"))
-	for _, text := range []string{"日月潭", "天母", "平安", "早安", "一二三四五六七八", " 天母 "} {
+	texts := []string{"日月潭", "天母", "平安", "早安", "一二三四五六七八"}
+	for _, text := range texts {
 		f.say(t, text)
 	}
-	if f.ai.count() != 0 {
-		t.Errorf("intent completer calls = %d, want 0 for short messages without hint words", f.ai.count())
+	if f.ai.count() != len(texts) {
+		t.Errorf("intent completer calls = %d, want %d (every typed message is classified once)", f.ai.count(), len(texts))
 	}
 }
 

@@ -7,7 +7,7 @@ package webhook
 // 游/走單字別名問句不再送第三方地名服務），observed 照 b083edf 實測、expected 由固定規則產生.
 //
 // 重錄：`go test ./internal/webhook/ -run 'TestLegacyGolden$' -count=1 -update`（只准在 b083edf 上用；不帶旗標時不寫檔）.
-// 設了環境變數 AI_INTENT_T2 時 override 列改比對 expected（T2 完成前必紅，證明例外真的被測到）；T2 完成時拿掉這個分支.
+// [F1204-09] override 列預設就比對 expected（T0 的 AI_INTENT_T2 切換已移除）；其他列照舊比對 observed（與 expected 相同）.
 
 import (
 	"bytes"
@@ -156,6 +156,8 @@ type legacyGoldenFixture struct {
 	estimate *legacyGoldenCompleter
 	strength *legacyGoldenCompleter
 	now      time.Time
+	// parent send 用的父 ctx；nil = context.Background()（[F1204-04] 退路測試用它模擬剩餘時間不足）.
+	parent context.Context
 }
 
 func newLegacyGoldenFixture(t *testing.T) *legacyGoldenFixture {
@@ -320,7 +322,11 @@ func legacyGoldenMessages(t *testing.T, reply map[string]any) []legacyGoldenMsg 
 func (f *legacyGoldenFixture) send(t *testing.T, text string) legacyGoldenTurn {
 	t.Helper()
 	before := len(f.api.replies)
-	f.h.processEvents(context.Background(), webhookBody(t, textEvent(fromUser, text)))
+	parent := f.parent
+	if parent == nil {
+		parent = context.Background()
+	}
+	f.h.processEvents(parent, webhookBody(t, textEvent(fromUser, text)))
 	turn := legacyGoldenTurn{Replies: [][]legacyGoldenMsg{}}
 	for _, r := range f.api.replies[before:] {
 		turn.Replies = append(turn.Replies, legacyGoldenMessages(t, r))
@@ -373,7 +379,16 @@ func (f *legacyGoldenFixture) observe(t *testing.T, turns []legacyGoldenTurn) *l
 // legacyGoldenRun 對一句語料（M 列為一個多輪情境）建全新夾具、跑完整個情境、回傳快照.
 func legacyGoldenRun(t *testing.T, id, text string) *legacyGoldenObserved {
 	t.Helper()
+	return legacyGoldenRunWith(t, id, text, nil)
+}
+
+// legacyGoldenRunWith 同 legacyGoldenRun，但送第一句之前讓 configure 改夾具（[F1204-04] 退路各種觸發用）.
+func legacyGoldenRunWith(t *testing.T, id, text string, configure func(*legacyGoldenFixture)) *legacyGoldenObserved {
+	t.Helper()
 	f := newLegacyGoldenFixture(t)
+	if configure != nil {
+		configure(f)
+	}
 	if id == "M11" {
 		// 沒有對話狀態後端（做法同 strength_sets_handler_test.go 的 M11）：同 package 的測試碼直接設欄位，不改產品碼.
 		f.h.convManager = nil
@@ -522,7 +537,7 @@ func legacyGoldenRecord(t *testing.T, corpus []legacyGoldenCorpusRow) {
 	}
 }
 
-// [F1204-01] 每句語料在 AI 停用下的行為與 b083edf 黃金檔逐欄相同；override 列（7334212e）預設比 observed，AI_INTENT_T2 模式比 expected.
+// [F1204-01][F1204-09] 每句語料在 AI 停用下的行為與 b083edf 黃金檔逐欄相同；override 列（7334212e）比 expected（地名服務 0 次），其他列比 observed.
 func TestLegacyGolden(t *testing.T) {
 	corpus := legacyGoldenLoadCorpus(t)
 	if *legacyGoldenUpdate {
@@ -539,7 +554,6 @@ func TestLegacyGolden(t *testing.T) {
 		t.Errorf("golden file contains a real date-like mark %q: it would drift tomorrow", raw[loc[0]:loc[1]])
 	}
 
-	t2 := os.Getenv("AI_INTENT_T2") != ""
 	for i := range golden {
 		row := &golden[i]
 		if row.SkipReason != "" {
@@ -551,7 +565,7 @@ func TestLegacyGolden(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			want := row.Observed
-			if t2 && row.Override != "" {
+			if row.Override != "" {
 				want = row.Expected
 			}
 			got := legacyGoldenRun(t, row.ID, row.Text)

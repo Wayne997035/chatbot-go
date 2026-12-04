@@ -54,9 +54,11 @@ func isFixedCommand(text string) bool {
 	return fixedCommandWords[text] || hasFixedPrefix(text) || isPickerTap(text)
 }
 
-// stepFixedCommand [F1204-05] 固定指令直接交給既有的處理（打字確認／取消、各種全等指令與前綴文法）；沒處理（回 false）時往下交給 AI 步驟.
+// stepFixedCommand [F1204-05] 固定指令直接交給既有的處理（打字確認／取消、各種全等指令與前綴文法）.
+// 沒處理（回 false，例如功能停用、舊按鈕已過期）時照樣不送 AI 分類（m.fixedCommand）：往下由退路步驟表與問答接手，與 b083edf 相同.
 func (h *WebhookHandler) stepFixedCommand(ctx context.Context, m *textMessage) bool {
 	if isFixedCommand(m.text) {
+		m.fixedCommand = true
 		return h.stepRecordEditConfirmText(ctx, m) || h.stepKeyword(ctx, m)
 	}
 	return false

@@ -16,6 +16,8 @@ type routeOutcome int
 const (
 	routeHandled routeOutcome = iota
 	routeDeclined
+	// routeNotMigrated [F1204-04] 這個意圖的處理還沒搬進分派表（T3 之前）：交給舊意圖分派 dispatchLegacyIntent；T3 全部完成後由收尾單刪除.
+	routeNotMigrated
 )
 
 // intentRoute 一個意圖的處理入口；Decision 的欄位都經過 intent.Parse 驗證，但仍不得當回覆文字、userID 或文件 ID 使用.

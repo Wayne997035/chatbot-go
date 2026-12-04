@@ -31,6 +31,7 @@ func TestBareLogCommandShowsGuide(t *testing.T) {
 	}
 	f, ic := newMealIntentFixture(t, answerJSON(intent.LogMeal, "", "high"), noodleText, noodleText)
 	ic.failNow = true
+	f.h.WithIntent(nil) // [F1204-04] 單打「記錄」指引是退路（AI 不可用）的行為；AI 開啟時由分類器判斷（T3e 出反問卡）
 	for _, text := range append(append([]string{}, bareLogTwelve...), "記錄。", "登錄！", "  幫我登錄進去~ ") {
 		t.Run(text, func(t *testing.T) {
 			reply := f.say(t, text)
@@ -98,6 +99,7 @@ func TestBareLogDoesNotSwallowContent(t *testing.T) {
 func TestBareLogGuideIgnoresTrailingParticlesAndEmoji(t *testing.T) {
 	f, ic := newMealIntentFixture(t, answerJSON(intent.LogMeal, "", "high"), noodleText, noodleText, noodleText, noodleText)
 	ic.failNow = true
+	f.h.WithIntent(nil) // [F1204-04] 同上：退路行為
 	hits := []string{
 		"幫我記錄一下喔", "記錄😊", "記錄啦～", "記錄啦啦", "幫我登錄進去吧！", "登錄一下唷😊",
 		"記錄 ❤️", "記錄👍🏽", "記錄😊😊", "幫我記錄哦。", "記錄：", "記錄啊…",
@@ -170,6 +172,7 @@ func TestBareLogSuffixTrimTable(t *testing.T) {
 func TestBareLogParticleSentenceWithContentStillLogsMeal(t *testing.T) {
 	f, ic := newMealIntentFixture(t, answerJSON(intent.None, "", "high"), noodleText, noodleText, noodleText)
 	ic.failNow = true
+	f.h.WithIntent(nil) // [F1204-04] 句中有內容的記錄句由規則記餐是退路行為；AI 開啟時由分類器判斷（T3a）
 	for i, text := range []string{"記錄一下我午餐吃了牛肉麵喔", "幫我記錄今天午餐吃了雞腿便當啦", "記錄：滷肉飯😊"} {
 		reply := f.say(t, text)
 		mustContain(t, reply, "已記錄")

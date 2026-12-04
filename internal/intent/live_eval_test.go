@@ -5,7 +5,7 @@ package intent
 // [F33-18] 分類器真模型表（L10）：照正式環境的供應商設定呼叫真的 AI，檢查「改紀錄」句進得了分類器且被判 edit_record，
 // 一般問答與新記錄句不會被誤判成改紀錄. 平常的 go test 與 CI 不會編進來；手動執行（金鑰放在自己的憑證目錄，用 *_API_KEY_FILE 指過去）：
 //   ANTHROPIC_API_KEY_FILE=<金鑰檔> go test -tags liveeval ./internal/intent/ -run TestLive -v -count=1
-// 金鑰只在程式內使用，不印出；一把都沒有直接失敗. 判紅讀 PassesGate 與 Result.Intent/Confidence，不對文字做關鍵字計數.
+// 金鑰只在程式內使用，不印出；一把都沒有直接失敗. 判紅讀 PassesGate 與 Decision.Intent/Confidence，不對文字做關鍵字計數.
 
 import (
 	"chatbot-go/internal/ai"
@@ -56,7 +56,7 @@ var (
 type editClassified struct {
 	text string
 	gate bool
-	res  Result
+	res  Decision
 	err  error
 }
 
@@ -94,7 +94,7 @@ func classifyAll(t *testing.T, c *Classifier, texts []string) []editClassified {
 		item := editClassified{text: text, gate: PassesGate(text)}
 		if item.gate {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			item.res, item.err = c.Classify(ctx, text)
+			item.res, item.err = c.Classify(ctx, text, Hints{})
 			cancel()
 		}
 		t.Logf("%q gate=%v intent=%s confidence=%s err=%v", text, item.gate, item.res.Intent, item.res.Confidence, item.err)
@@ -127,8 +127,8 @@ func TestLiveEditClassify(t *testing.T) {
 // TestLiveEditClassifyHoldCheck 證明判紅函式會叫（不呼叫模型、不需要金鑰）：反例被判 edit_record 要叫、正例通過率 80% 要叫、
 // 正例進不了閘門要叫；全綠與剛好 90% 不得誤叫.
 func TestLiveEditClassifyHoldCheck(t *testing.T) {
-	edit := Result{Intent: EditRecord, Confidence: ConfidenceHigh}
-	other := Result{Intent: None, Confidence: ConfidenceLow}
+	edit := Decision{Intent: EditRecord, Confidence: ConfidenceHigh}
+	other := Decision{Intent: None, Confidence: ConfidenceLow}
 	build := func(n, passing int, gate bool) []editClassified {
 		out := make([]editClassified, n)
 		for i := range out {
@@ -157,7 +157,7 @@ func TestLiveEditClassifyHoldCheck(t *testing.T) {
 	if reds := judgeEditClassify(build(10, 10, true), neg); len(reds) != 1 || !strings.Contains(reds[0], "反例") {
 		t.Errorf("反例被判 edit_record+high 必須叫：%v", reds)
 	}
-	neg[3].res = Result{Intent: EditRecord, Confidence: ConfidenceLow}
+	neg[3].res = Decision{Intent: EditRecord, Confidence: ConfidenceLow}
 	if reds := judgeEditClassify(build(10, 10, true), neg); len(reds) != 0 {
 		t.Errorf("反例被判 edit_record 但信心 low 不算紅（只有 high 才會叫規劃器）：%v", reds)
 	}
@@ -314,8 +314,8 @@ func TestLiveLogMealClassify(t *testing.T) {
 
 // TestLiveLogMealHoldCheck 證明判紅函式會叫（不呼叫模型、不需要金鑰）：反例被判 log_meal+high 要叫、正例通過率 80% 要叫；全綠不得誤叫；正例都過閘門.
 func TestLiveLogMealHoldCheck(t *testing.T) {
-	meal := Result{Intent: LogMeal, Confidence: ConfidenceHigh}
-	other := Result{Intent: None, Confidence: ConfidenceLow}
+	meal := Decision{Intent: LogMeal, Confidence: ConfidenceHigh}
+	other := Decision{Intent: None, Confidence: ConfidenceLow}
 	build := func(n, passing int) []editClassified {
 		out := make([]editClassified, n)
 		for i := range out {

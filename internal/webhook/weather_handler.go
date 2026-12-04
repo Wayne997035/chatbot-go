@@ -126,7 +126,7 @@ const (
 	geocodeLoadingCallTimeout = time.Second
 )
 
-// geocodeMode [F38-02] replyWeatherQuery 對地名服務（geocoding）的用法；一個參數三種意思，不用兩個 bool.
+// geocodeMode [F38-02] replyWeatherQuery 對地名服務（geocoding）的用法.
 type geocodeMode int
 
 const (
@@ -134,13 +134,10 @@ const (
 	geocodeOff geocodeMode = iota
 	// geocodeExtracted 意圖 AI 抽出的地名（「陽明山天氣」→「陽明山」）：唯一且非公車站結果直接回天氣.
 	geocodeExtracted
-	// geocodeBareText 使用者單打的短文字（天母、陽明山）：只留區域或景點類結果，一律出選項卡.
-	geocodeBareText
 )
 
 // replyWeatherQuery 依序用精確、模糊、geocoding 比對地名並回覆天氣；回傳 true 表示已回覆.
-// [F30-66] 打字原文預設只走精確與模糊；[F38-02] stepWeather 對 2–8 字、不含意圖提示字的單打短文字傳 geocodeBareText
-// （只認區域或景點類結果，「平安」「幸福」這類一般詞只回車站、站牌，不會出卡）；意圖 AI 抽出的地名（stepIntent）傳 geocodeExtracted.
+// [F30-66] 打字原文只走精確與模糊（geocodeOff）；[F1204-09] 單打短文字不再送地名服務；意圖 AI 抽出的地名（intentWeatherQuery）傳 geocodeExtracted.
 func (h *WebhookHandler) replyWeatherQuery(ctx context.Context, userID, text, replyToken string, mode geocodeMode) bool {
 	// 精確比對
 	forecasts, err := h.weatherLookup.ByDistrict(ctx, text)
@@ -172,8 +169,6 @@ func (h *WebhookHandler) replyWeatherQuery(ctx context.Context, userID, text, re
 		switch mode {
 		case geocodeExtracted:
 			return h.handleGeocodingFallback(ctx, userID, text, replyToken)
-		case geocodeBareText:
-			return h.handleBarePlaceGeocode(ctx, userID, text, replyToken)
 		case geocodeOff:
 		}
 	}

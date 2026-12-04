@@ -1,0 +1,405 @@
+package webhook
+
+import (
+	"chatbot-go/internal/ai"
+	"chatbot-go/internal/conversation"
+	"chatbot-go/internal/intent"
+	"context"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// [F1204-04] 新分流管線（textSteps: staleDeleteConfirm → conversation → fixedCommand → aiIntent → assistant）的測試.
+// 夾具重用 T0 的黃金檔夾具（運動、餐點、身體資料、地名服務、問答、重訓 AI 全接齊），本檔頂層識別字一律 aiT2 開頭.
+
+// aiT2Classifier 計次的假分類器：res/err 固定回覆；block 時卡到 ctx 結束（模擬逾時）；記錄收到的封閉旗標.
+type aiT2Classifier struct {
+	mu    sync.Mutex
+	calls int
+	texts []string // 每次收到的原文（只在測試裡記，用來分辨是哪幾句被送去分類）
+	hints []intent.Hints
+	res   intent.Decision
+	err   error
+	block bool
+}
+
+func (c *aiT2Classifier) Classify(ctx context.Context, text string, hints intent.Hints) (intent.Decision, error) {
+	c.mu.Lock()
+	c.calls++
+	c.texts = append(c.texts, text)
+	c.hints = append(c.hints, hints)
+	res, err, block := c.res, c.err, c.block
+	c.mu.Unlock()
+	if block {
+		<-ctx.Done()
+		return intent.Decision{}, intent.ErrUnavailable
+	}
+	return res, err
+}
+
+func (c *aiT2Classifier) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.calls
+}
+
+// aiT2RawCompleter 不管 Accept、一律回固定文字的 completer（模擬供應商回了不合格式的內容）.
+type aiT2RawCompleter struct{ text string }
+
+func (c aiT2RawCompleter) Complete(context.Context, *ai.Request) ai.Result {
+	return ai.Result{Text: c.text, Provider: "fake", Model: "m"}
+}
+
+// aiT2Divergent 一個「如果被叫到就會讓結果和黃金檔不同」的分類結果：判成閒聊 high（稽核：被叫到 → 落問答，不寫入）.
+var aiT2Divergent = intent.Decision{Intent: intent.Chitchat, Confidence: intent.ConfidenceHigh, Args: map[string]string{}}
+
+// aiT2Trigger 規格 §5 退路表的一種觸發；setup 設好夾具並回傳這個情境的分類器（nil = 沒有分類器），noCall = 這個觸發下分類器一次都不該被叫.
+type aiT2Trigger struct {
+	name   string
+	noCall bool
+	setup  func(t *testing.T, f *legacyGoldenFixture) *aiT2Classifier
+}
+
+func aiT2Triggers() []aiT2Trigger {
+	return []aiT2Trigger{
+		{"classifier nil", false, func(t *testing.T, f *legacyGoldenFixture) *aiT2Classifier {
+			f.h.WithIntent(nil)
+			return nil
+		}},
+		{"classifier returns timeout error", false, func(t *testing.T, f *legacyGoldenFixture) *aiT2Classifier {
+			c := &aiT2Classifier{err: context.DeadlineExceeded}
+			f.h.WithIntent(c)
+			return c
+		}},
+		{"all providers failed", false, func(t *testing.T, f *legacyGoldenFixture) *aiT2Classifier {
+			f.h.WithIntent(intent.New(&legacyGoldenCompleter{})) // 沒有答案 = 每次都失敗
+			return nil
+		}},
+		{"invalid output", false, func(t *testing.T, f *legacyGoldenFixture) *aiT2Classifier {
+			f.h.WithIntent(intent.New(aiT2RawCompleter{text: `{"intent":"delete_all","confidence":"high"}`}))
+			return nil
+		}},
+		{"daily limit exhausted", true, func(t *testing.T, f *legacyGoldenFixture) *aiT2Classifier {
+			// 上限設 1 並先用掉那 1 次；字面值 300 的版本見 TestIntentDailyLimitPerUser.
+			f.h.WithLimits(DailyLimits{Intent: 1})
+			if !f.h.withinDailyLimit(context.Background(), "intent:count", fromUser["userId"], 1) {
+				t.Fatal("first daily count must be within the limit")
+			}
+			c := &aiT2Classifier{res: aiT2Divergent}
+			f.h.WithIntent(c)
+			return c
+		}},
+		{"remaining time below 46s", true, func(t *testing.T, f *legacyGoldenFixture) *aiT2Classifier {
+			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+			t.Cleanup(cancel)
+			f.parent = ctx
+			c := &aiT2Classifier{res: aiT2Divergent}
+			f.h.WithIntent(c)
+			return c
+		}},
+	}
+}
+
+// [F1204-04] AI 不可用的每一種觸發，每句語料的結果都與 b083edf 黃金檔相同（規格 §5 退路表）；沒有分類器被叫到（額度、時間不足）也相同.
+func TestFallbackMatchesLegacyGolden(t *testing.T) {
+	golden := legacyGoldenLoad(t)
+	for _, trig := range aiT2Triggers() {
+		t.Run(trig.name, func(t *testing.T) {
+			total := 0
+			rows := 0
+			for i := range golden {
+				row := &golden[i]
+				if row.SkipReason != "" {
+					continue
+				}
+				var c *aiT2Classifier
+				got := legacyGoldenRunWith(t, row.ID, row.Text, func(f *legacyGoldenFixture) { c = trig.setup(t, f) })
+				if c != nil {
+					total += c.count()
+				}
+				if diff := legacyGoldenDiff(t, row.Expected, got); diff != "" {
+					t.Errorf("%s: fallback result differs from the golden file: %s", row.ID, diff)
+				}
+				rows++
+			}
+			if rows < 100 {
+				t.Fatalf("only %d golden rows were compared", rows)
+			}
+			if trig.noCall && total != 0 {
+				t.Errorf("classifier was called %d times, want 0 for this trigger", total)
+			}
+			if trig.name == "classifier returns timeout error" && total == 0 {
+				t.Error("the failing classifier was never consulted: the trigger is vacuous")
+			}
+		})
+	}
+}
+
+// [F1204-04] 真的逾時：分類階段上限到了（ctx 到期），退路結果與黃金檔相同.
+func TestFallbackRealClassifierTimeout(t *testing.T) {
+	golden := legacyGoldenLoad(t)
+	want := map[string]bool{"A1": true, "A4": true, "C03": true}
+	checked := 0
+	for i := range golden {
+		row := &golden[i]
+		if row.SkipReason != "" || !want[row.ID] {
+			continue
+		}
+		f := newLegacyGoldenFixture(t)
+		c := &aiT2Classifier{block: true}
+		f.h.WithIntent(c).WithLimits(DailyLimits{IntentTimeout: 50 * time.Millisecond})
+		// 沒有期限的 ctx：階段上限 = 設定值 50ms（有期限時 < 2 秒的階段預算本來就不叫）.
+		f.h.handleTextMessage(context.Background(), fromUser["userId"], row.Text, "tok")
+		got := f.observe(t, []legacyGoldenTurn{aiT2LastTurn(t, f)})
+		if c.count() != 1 {
+			t.Errorf("%s: classifier calls = %d, want 1", row.ID, c.count())
+		}
+		if diff := legacyGoldenDiff(t, row.Expected, got); diff != "" {
+			t.Errorf("%s: timeout fallback differs from the golden file: %s", row.ID, diff)
+		}
+		checked++
+	}
+	if checked != len(want) {
+		t.Fatalf("checked %d rows, want %d", checked, len(want))
+	}
+}
+
+// aiT2Fixture 黃金檔夾具 + 計次分類器.
+func aiT2Fixture(t *testing.T, res intent.Decision) (*legacyGoldenFixture, *aiT2Classifier) {
+	t.Helper()
+	f := newLegacyGoldenFixture(t)
+	c := &aiT2Classifier{res: res}
+	f.h.WithIntent(c)
+	return f, c
+}
+
+// [F1204-04] 高信心但 handler 前置條件不成立（Declined）→ 問答，不回 legacy 規則搶訊息.
+func TestDeclinedGoesToAssistantNotLegacy(t *testing.T) {
+	const text = "午餐吃了牛肉麵"
+	// 正對照：AI 停用時 legacy 規則把它記成一餐、不問答.
+	off := newLegacyGoldenFixture(t)
+	off.send(t, text)
+	if len(off.meals.Items) != 1 || off.qa.count() != 0 {
+		t.Fatalf("control: legacy must record the meal without the assistant: meals=%d qa=%d", len(off.meals.Items), off.qa.count())
+	}
+
+	old := intentRoutes[intent.LogMeal]
+	t.Cleanup(func() { intentRoutes[intent.LogMeal] = old })
+	intentRoutes[intent.LogMeal] = intentRoute{func(*WebhookHandler, context.Context, *textMessage, *intent.Decision) routeOutcome {
+		return routeDeclined
+	}}
+	f, c := aiT2Fixture(t, intent.Decision{Intent: intent.LogMeal, Confidence: intent.ConfidenceHigh, Args: map[string]string{}})
+	turn := f.send(t, text)
+
+	if c.count() != 1 {
+		t.Errorf("classifier calls = %d, want 1", c.count())
+	}
+	if len(f.meals.Items) != 0 || f.estimate.count() != 0 {
+		t.Errorf("Declined must not fall back to the legacy meal rule: meals=%d estimates=%d", len(f.meals.Items), f.estimate.count())
+	}
+	if f.qa.count() != 1 {
+		t.Errorf("assistant calls = %d, want 1", f.qa.count())
+	}
+	if len(turn.Replies) != 1 || !strings.Contains(turn.Replies[0][0].Text, legacyGoldenQAAnswer) {
+		t.Errorf("want exactly one reply carrying the assistant answer, got %+v", turn.Replies)
+	}
+}
+
+// aiT2Edit 高信心與低信心的四種意圖（舊分派認識的）.
+func aiT2Decision(name, confidence string) intent.Decision {
+	d := intent.Decision{Intent: name, Confidence: confidence, Args: map[string]string{}}
+	if name == intent.WeatherQuery {
+		d.Args["place"] = "日月潭"
+	}
+	return d
+}
+
+// [F1204-04] 各意圖 stub 回 routeNotMigrated 時，天氣、訂閱、記餐、記運動、改紀錄照 b083edf 的意圖分派處理；
+// 信心非 high 一律不分派、不寫入，問答恰 1 次；不認識的新意圖走問答.
+func TestNotMigratedIntentUsesOldDispatch(t *testing.T) {
+	type fixture struct {
+		f   *editFixture
+		geo *legacyGoldenGeocoder
+		c   *aiT2Classifier
+	}
+	setup := func(t *testing.T, res intent.Decision) fixture {
+		t.Helper()
+		f := newEditFixture(t, noodleText)
+		f.seedMeal(t, "U1", "麵包", 250, f.now.Add(-time.Hour)) // runRecordEdit 要有可改的紀錄才會叫規劃器
+		geo := &legacyGoldenGeocoder{}
+		f.h.geocoder = geo
+		c := &aiT2Classifier{res: res}
+		f.h.WithIntent(c)
+		return fixture{f, geo, c}
+	}
+	cases := []struct {
+		name, intent, text string
+		// effect 這個意圖高信心時留下的痕跡次數（寫入或呼叫）.
+		effect func(fx fixture) int
+	}{
+		{"log_meal", intent.LogMeal, "午餐吃了牛肉麵", func(fx fixture) int { return len(fx.f.meals.Items) }},
+		{"log_workout", intent.LogWorkout, "深蹲 60公斤 5組5下", func(fx fixture) int { return len(fx.f.workouts.Items) }},
+		{"weather_query", intent.WeatherQuery, "日月潭天氣", func(fx fixture) int { return len(fx.geo.queries()) }},
+		{"edit_record", intent.EditRecord, "把午餐改成牛肉麵", func(fx fixture) int { return int(fx.f.planner.calls.Load()) }},
+	}
+	for _, tc := range cases {
+		t.Run("high_confidence_dispatched/"+tc.name, func(t *testing.T) {
+			fx := setup(t, aiT2Decision(tc.intent, intent.ConfidenceHigh))
+			before := tc.effect(fx)
+			fx.f.sayAs(t, "U1", tc.text)
+			if fx.c.count() != 1 {
+				t.Errorf("classifier calls = %d, want 1", fx.c.count())
+			}
+			if got := tc.effect(fx) - before; got == 0 {
+				t.Errorf("high confidence %s must reach its handler (no write or call observed)", tc.intent)
+			}
+		})
+		t.Run("low_confidence_not_dispatched/"+tc.name, func(t *testing.T) {
+			fx := setup(t, aiT2Decision(tc.intent, intent.ConfidenceLow))
+			qaBefore := len(fx.f.qa.asked)
+			mealsBefore := len(fx.f.meals.Items) // setup 為了改紀錄先放了一筆餐點
+			fx.f.sayAs(t, "U1", tc.text)
+			if fx.c.count() != 1 {
+				t.Errorf("classifier calls = %d, want 1", fx.c.count())
+			}
+			if len(fx.f.meals.Items) != mealsBefore || len(fx.f.workouts.Items) != 0 || len(fx.geo.queries()) != 0 || fx.f.planner.calls.Load() != 0 {
+				t.Errorf("no write or call allowed: meals=%d (was %d) workouts=%d geocoder=%v planner=%d",
+					len(fx.f.meals.Items), mealsBefore, len(fx.f.workouts.Items), fx.geo.queries(), fx.f.planner.calls.Load())
+			}
+			if got := len(fx.f.qa.asked) - qaBefore; got != 1 {
+				t.Errorf("assistant calls = %d, want exactly 1", got)
+			}
+		})
+	}
+	t.Run("new intents the old dispatch does not know go to the assistant", func(t *testing.T) {
+		for _, name := range []string{intent.AskQuestion, intent.Chitchat, intent.ShowHelp, intent.None} {
+			fx := setup(t, aiT2Decision(name, intent.ConfidenceHigh))
+			qaBefore := len(fx.f.qa.asked)
+			fx.f.sayAs(t, "U1", "跑步 會消耗比較多就對了")
+			if got := len(fx.f.qa.asked) - qaBefore; got != 1 || len(fx.f.workouts.Items) != 0 {
+				t.Errorf("%s: assistant calls = %d, workouts = %d; want 1 and 0", name, got, len(fx.f.workouts.Items))
+			}
+		}
+	})
+}
+
+// [F1204-04] AI 路徑絕不用 geocodeBareText：單打短句交給分類器判，地名服務只收 Parse 驗證過的 place.
+func TestAIPathNeverBareGeocode(t *testing.T) {
+	for _, name := range []string{intent.None, intent.Chitchat, intent.AskQuestion} {
+		for _, text := range []string{"天母", "陽明山", "日月潭", "中山", "游30分鐘嗎"} {
+			f, c := aiT2Fixture(t, aiT2Decision(name, intent.ConfidenceHigh))
+			turn := f.send(t, text)
+			if c.count() != 1 {
+				t.Errorf("%s/%s: classifier calls = %d, want 1", name, text, c.count())
+			}
+			if got := f.geo.queries(); len(got) != 0 {
+				t.Errorf("%s/%s: the raw text reached the geocoder: %v", name, text, got)
+			}
+			if f.qa.count() != 1 || len(turn.Replies) != 1 {
+				t.Errorf("%s/%s: want the assistant to answer once, qa=%d replies=%d", name, text, f.qa.count(), len(turn.Replies))
+			}
+		}
+	}
+	// 對照：AI 判 weather_query 並抽出 place → 地名服務恰 1 次，參數就是 place 本身（不是原文）.
+	f, _ := aiT2Fixture(t, aiT2Decision(intent.WeatherQuery, intent.ConfidenceHigh))
+	f.send(t, "請問日月潭好玩嗎")
+	if got := f.geo.queries(); len(got) != 1 || got[0] != "日月潭" {
+		t.Errorf("geocoder queries = %v, want exactly [日月潭]", got)
+	}
+}
+
+// [F1204-04] 進行中的對話不經 AI；狀態過期（清掉）後同一句要叫分類器.
+func TestConversationSkipsAI(t *testing.T) {
+	f := newLegacyGoldenFixture(t)
+	c := &aiT2Classifier{err: intent.ErrUnavailable} // 第 1 句走退路（legacy 回問組數、建立對話狀態）
+	f.h.WithIntent(c)
+
+	f.send(t, legacyAskSetsText)
+	if st, err := f.h.convManager.Get(context.Background(), fromUser["userId"]); err != nil || st == nil || st.Type != conversation.TypeStrengthSets {
+		t.Fatalf("setup: want a strength-sets conversation state, got %+v err=%v", st, err)
+	}
+	callsBefore := c.count()
+	if callsBefore != 1 {
+		t.Fatalf("first message must consult the classifier once, got %d", callsBefore)
+	}
+
+	f.send(t, "5組5下")
+	if got := c.count(); got != callsBefore {
+		t.Errorf("answer inside a conversation called the classifier: %d -> %d", callsBefore, got)
+	}
+	if len(f.workouts.Items) != 1 {
+		t.Errorf("the answer must be handled by the conversation: workouts = %d, want 1", len(f.workouts.Items))
+	}
+
+	// 狀態過期：同樣的一句回到 AI 步驟.
+	if err := f.h.convManager.Delete(context.Background(), fromUser["userId"]); err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, "5組5下")
+	if got := c.count(); got != callsBefore+1 {
+		t.Errorf("after the state expired the same sentence must call the classifier once: %d -> %d", callsBefore, got)
+	}
+}
+
+// [F1204-05] 固定指令（程式產生的按鈕字）分類器 0 次、恰好 1 則回覆；加一個字或手打別名必須叫分類器 1 次（先經 AI）.
+func TestFixedCommandsSkipAI(t *testing.T) {
+	fixed := []string{
+		keywordToday, keywordWeek, keywordLogWorkout, keywordHelp, keywordWeather, keywordTodayMeals,
+		keywordAsk, keywordCancel, keywordConfirm, keywordFixThis, "跑步", "3公里", keywordWeatherWarningOn,
+		"問 今天天氣如何", "記錄：牛肉麵",
+	}
+	for _, text := range fixed {
+		t.Run("fixed/"+text, func(t *testing.T) {
+			f, c := aiT2Fixture(t, aiT2Decision(intent.None, intent.ConfidenceHigh))
+			turn := f.send(t, text)
+			if c.count() != 0 {
+				t.Errorf("fixed command %q called the classifier %d times", text, c.count())
+			}
+			if len(turn.Replies) != 1 {
+				t.Errorf("replies = %d, want exactly 1", len(turn.Replies))
+			}
+		})
+	}
+	aliases := []string{"今日統計嗎", "功能", "選單", "help", "?", "週統計", "今天消耗", "我的資料", "使用說明", "只吃一半"}
+	for _, text := range aliases {
+		t.Run("typed/"+text, func(t *testing.T) {
+			f, c := aiT2Fixture(t, aiT2Decision(intent.None, intent.ConfidenceHigh))
+			turn := f.send(t, text)
+			if c.count() != 1 {
+				t.Errorf("typed %q must go through the classifier once, got %d", text, c.count())
+			}
+			if len(turn.Replies) != 1 {
+				t.Errorf("replies = %d, want exactly 1", len(turn.Replies))
+			}
+		})
+	}
+	// AI 停用時別名仍由退路的別名表接住（行為與 b083edf 相同）.
+	t.Run("aliases still work as the fallback when AI is off", func(t *testing.T) {
+		f := newLegacyGoldenFixture(t)
+		turn := f.send(t, "功能")
+		if len(turn.Replies) != 1 || turn.Replies[0][0].Text != helpMessage {
+			t.Errorf("alias 功能 with AI off must reply helpMessage, got %+v", turn.Replies)
+		}
+	})
+}
+
+// [F1204-04] LastTurnOfferedEdit 旗標：只在使用者的肯定短句且助理剛提議改紀錄時才為真（封閉旗標，不送自由文字）.
+func TestClassifierHintsAreClosedFlags(t *testing.T) {
+	f, c := aiT2Fixture(t, aiT2Decision(intent.None, intent.ConfidenceHigh))
+	f.send(t, "午餐吃了牛肉麵")
+	if len(c.hints) != 1 || c.hints[0] != (intent.Hints{}) {
+		t.Errorf("a plain sentence must carry no flags, got %+v", c.hints)
+	}
+}
+
+// aiT2LastTurn 夾具目前所有回覆組成的一輪（直呼 handleTextMessage 時沒有 send 的回傳值可用）.
+func aiT2LastTurn(t *testing.T, f *legacyGoldenFixture) legacyGoldenTurn {
+	t.Helper()
+	turn := legacyGoldenTurn{Replies: [][]legacyGoldenMsg{}}
+	for _, r := range f.api.replies {
+		turn.Replies = append(turn.Replies, legacyGoldenMessages(t, r))
+	}
+	return turn
+}

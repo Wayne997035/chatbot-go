@@ -28,7 +28,8 @@ func aiT2ButtonSources(t *testing.T) map[string]bool {
 	for _, items := range [][]models.QuickReplyItem{
 		statsQuickReplies(), activityQuickReplies(), foodQuickReplies(), helpQuickReplies(), weatherQuickReplies(),
 		durationQuickReplies(fitness.ActivityRunning), durationQuickReplies(fitness.ActivityWalking), durationQuickReplies("重訓"),
-		confirmQuickReplies("確認刪除", keywordConfirmDelete), {finishQuickReply()},
+		confirmQuickReplies("確認刪除", keywordConfirmDelete),
+		{finishQuickReply()},
 	} {
 		add(messageButtonTexts(items)...)
 	}
@@ -109,14 +110,39 @@ func TestIsFixedCommand(t *testing.T) {
 		text string
 		want bool
 	}{
-		{keywordToday, true}, {keywordLogWorkout, true}, {keywordConfirm, true}, {keywordCancel, true}, {keywordConfirmDelete, true},
-		{keywordDeleteData, true}, {keywordFixThis, true}, {keywordWeatherWarningOff, true}, {keywordQuakeOff, true},
-		{"跑步", true}, {"3公里", true}, {"90分鐘", true},
-		{"問 今天會下雨嗎", true}, {"記錄：牛肉麵", true}, {"選擇台北市", true}, {"完成訂閱", true},
-		{"今日統計嗎", false}, {"今日統計 ", false}, {"請問今日統計", false}, {"取消這筆嗎", false},
-		{"功能", false}, {"help", false}, {"?", false}, {"週統計", false},
-		{"問 ", false}, {"問", false}, {"問：天氣", false}, {"記錄：", false}, {"記錄 牛肉麵", false}, {"再加一杯珍奶", false},
-		{"選擇火星", false}, {"", false}, {"今天天氣如何", false},
+		{keywordToday, true},
+		{keywordLogWorkout, true},
+		{keywordConfirm, true},
+		{keywordCancel, true},
+		{keywordConfirmDelete, true},
+		{keywordDeleteData, true},
+		{keywordFixThis, true},
+		{keywordWeatherWarningOff, true},
+		{keywordQuakeOff, true},
+		{"跑步", true},
+		{"3公里", true},
+		{"90分鐘", true},
+		{"問 今天會下雨嗎", true},
+		{"記錄：牛肉麵", true},
+		{"選擇台北市", true},
+		{"完成訂閱", true},
+		{"今日統計嗎", false},
+		{"今日統計 ", false},
+		{"請問今日統計", false},
+		{"取消這筆嗎", false},
+		{"功能", false},
+		{"help", false},
+		{"?", false},
+		{"週統計", false},
+		{"問 ", false},
+		{"問", false},
+		{"問：天氣", false},
+		{"記錄：", false},
+		{"記錄 牛肉麵", false},
+		{"再加一杯珍奶", false},
+		{"選擇火星", false},
+		{"", false},
+		{"今天天氣如何", false},
 	}
 	for _, tt := range tests {
 		t.Run(strings.ReplaceAll(tt.text, " ", "_"), func(t *testing.T) {

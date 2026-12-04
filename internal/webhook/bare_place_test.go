@@ -69,22 +69,14 @@ func bareGeo() *bareGeocoder {
 	}}
 }
 
-// [F38-09] 沒有區域景點類結果時列「全部」結果，不是只列第一筆：卡上兩區都在、對話狀態候選 2 筆、有「不是要查天氣」.
-func TestBarePlaceNonAreaMultipleResultsListsAll(t *testing.T) {
-	f := newBareFixture(t, bareGeo(), answerJSON("none", "", "high"), true)
-	mustContain(t, f.say(t, "辦公室"), "台北市信義區", "台北市北投區", notWeatherLabel)
-	if st := f.clarifyState(t); st == nil || len(st.Candidates) != 2 {
-		t.Fatalf("state = %+v, want TypeLocationClarify with both candidates", st)
-	}
-}
-
-// [F38-09] AI 問答停用時不放「不是要查天氣」：點了只會回天氣查無句，與按鈕的意思相反.
+// [F1204-09] AI 問答停用時打「鹿港」：不送地名服務（決策 ca1567e6；舊斷言：送地名服務、出候選卡），落到查無地點的固定句.
 func TestBarePlaceNoNotWeatherButtonWithoutAI(t *testing.T) {
-	f := newBareFixture(t, bareGeo(), "", false)
+	geo := bareGeo()
+	f := newBareFixture(t, geo, "", false)
 	reply := f.say(t, "鹿港")
-	mustContain(t, reply, "彰化縣鹿港鎮")
-	if strings.Contains(reply, notWeatherLabel) {
-		t.Errorf("no QA to fall back to, so no not-weather button: %s", reply)
+	mustContain(t, reply, "找不到「鹿港」的天氣資料")
+	if len(geo.calls) != 0 || strings.Contains(reply, notWeatherLabel) {
+		t.Errorf("geocoder calls = %v reply = %s, want no call and no not-weather button", geo.calls, reply)
 	}
 }
 
@@ -109,110 +101,12 @@ func (f *intentFixture) clarifyState(t *testing.T) *conversation.State {
 	return st
 }
 
-// [F39-18] 單打地名卡上只剩 1 個區域類選項就沒得選:直接回該區天氣,不出卡、不留選地點狀態、AI 與問答 0 次.
-// 天母 → 台北市士林區;陽明山(北投區 Area + 金湖鎮只有公車站)→ 台北市北投區,不提金湖鎮;日月潭 → 南投縣魚池鄉.
-func TestBarePlaceSingleAreaRepliesForecastDirectly(t *testing.T) {
-	for _, tc := range []struct{ word, header, absent string }{
-		{"天母", "台北市 士林區", ""},
-		{"陽明山", "台北市 北投區", "金湖鎮"},
-		{"日月潭", "南投縣 魚池鄉", ""},
-	} {
-		t.Run(tc.word, func(t *testing.T) {
-			geo := bareGeo()
-			f := newBareFixture(t, geo, answerJSON("none", "", "high"), true)
-			reply := f.say(t, tc.word)
-			mustContain(t, reply, tc.header, "降雨機率")
-			if strings.Contains(reply, candidateConfirmAltText) || strings.Contains(reply, notWeatherLabel) {
-				t.Errorf("a single area choice must not show the card: %s", reply)
-			}
-			if tc.absent != "" && strings.Contains(reply, tc.absent) {
-				t.Errorf("a stop-only result must not show up: %s", reply)
-			}
-			if st := f.clarifyState(t); st != nil {
-				t.Errorf("no clarify state expected, got %+v", st)
-			}
-			if f.ai.count() != 0 || len(f.qa.asked) != 0 {
-				t.Errorf("intent AI = %d, QA = %d, want 0/0", f.ai.count(), len(f.qa.asked))
-			}
-			if !slices.Equal(geo.calls, []string{tc.word}) {
-				t.Errorf("geocoder calls = %v, want [%s]", geo.calls, tc.word)
-			}
-		})
-	}
-}
-
-// [F40-07] 單一 Area 結果但 NeedsConfirm=true（防禦性守門，parseResults 現況走不到）：不得直接回天氣，要出候選卡.
-// 與 TestBarePlaceSingleAreaRepliesForecastDirectly 成對：同一個結果 NeedsConfirm=false 才直接回.
-func TestBarePlaceSingleAreaNeedsConfirmShowsCard(t *testing.T) {
-	geo := bareGeo()
-	geo.byQuery["紗帽山"] = []geocoding.GeocodeResult{
-		{City: "台北市", District: "北投區", DisplayName: "紗帽山, 北投區, 台北市", Area: true, NeedsConfirm: true},
-	}
-	f := newBareFixture(t, geo, answerJSON("none", "", "high"), true)
-	reply := f.say(t, "紗帽山")
-	mustContain(t, reply, candidateConfirmAltText, notWeatherButtonJSON("紗帽山"), "台北市北投區")
-	if strings.Contains(reply, "降雨機率") {
-		t.Errorf("[F40-07] NeedsConfirm area must show the card, not a forecast: %s", reply)
-	}
-	if st := f.clarifyState(t); st == nil || st.Type != conversation.TypeLocationClarify || len(st.Candidates) != 1 {
-		t.Fatalf("[F40-07] state = %+v, want TypeLocationClarify with 1 candidate", st)
-	}
-	if f.ai.count() != 0 {
-		t.Errorf("[F40-07] intent AI = %d, want 0", f.ai.count())
-	}
-}
-
-// [F39-18] 2 個以上區域類選項照舊出卡(北投 → 北投區、淡水區);按鈕文字「台北市北投區」走既有選地點流程回天氣、狀態清除.
-func TestBarePlaceMultiAreaCardThenButtonReturnsForecast(t *testing.T) {
-	f := newBareFixture(t, bareGeo(), answerJSON("none", "", "high"), true)
-	reply := f.say(t, "北投")
-	mustContain(t, reply, "找到多個符合的地點，請選擇", "台北市北投區", "新北市淡水區")
-	if strings.Contains(reply, "降雨機率") {
-		t.Errorf("two area choices must show the card, not a forecast: %s", reply)
-	}
-	if st := f.clarifyState(t); st == nil || st.Type != conversation.TypeLocationClarify || len(st.Candidates) != 2 {
-		t.Fatalf("state = %+v, want TypeLocationClarify with 2 candidates", st)
-	}
-	mustContain(t, f.say(t, "台北市北投區"), "台北市 北投區", "降雨機率")
-	if st := f.clarifyState(t); st != nil {
-		t.Errorf("state must be cleared after the choice, got %+v", st)
-	}
-}
-
-// [F44-09] user:不要在回覆秀出 OpenStreetMap 來源標示 —— 地名服務直接回天氣、從地名服務的候選卡選地點,回覆都不帶它.
+// [F44-09][F1204-09] user:不要在回覆秀出 OpenStreetMap 來源標示 —— AI 抽出地名後地名服務直接回天氣，回覆不帶它.
+// （舊斷言另含單打「天母」「北投」候選卡路徑，隨決策 ca1567e6 移除.）
 func TestGeocodeForecastOmitsOSMAttribution(t *testing.T) {
-	f := newBareFixture(t, bareGeo(), answerJSON("none", "", "high"), true)
-	if reply := f.say(t, "天母"); !strings.Contains(reply, "降雨機率") || strings.Contains(reply, "OpenStreetMap") {
+	f := newBareFixture(t, bareGeo(), answerJSON("weather_query", "日月潭", "high"), true)
+	if reply := f.say(t, "日月潭天氣"); !strings.Contains(reply, "降雨機率") || strings.Contains(reply, "OpenStreetMap") {
 		t.Errorf("direct geocode forecast must not carry the OSM line: %s", reply)
-	}
-	f.say(t, "北投")
-	if reply := f.say(t, "台北市北投區"); !strings.Contains(reply, "降雨機率") || strings.Contains(reply, "OpenStreetMap") {
-		t.Errorf("forecast picked from the geocode card must not carry the OSM line: %s", reply)
-	}
-}
-
-// [F45-01] user:「西門直覺就要是台北的西門」—— 單打路徑接真的 CachedGeocoder(地名服務 client 為 nil:表內地點不該碰到它),
-// 打「西門」「西門町」直接回台北市萬華區天氣,不出卡、不留選地點狀態、不落到問答.
-func TestBarePlaceXimenRepliesWanhuaDirectly(t *testing.T) {
-	for _, word := range []string{"西門", "西門町"} {
-		t.Run(word, func(t *testing.T) {
-			f := newIntentFixture(t, answerJSON("none", "", "high"))
-			repo := &namedWeatherRepo{byDistrict: map[string][]weatherstore.WeatherForecast{"大安區": {forecastOf("台北市", "大安區")}}}
-			f.h = NewWebhookHandlerWithOptions(f.api.client, nil, weather.NewLookup(repo, nil, 60), f.alert, f.conv,
-				geocoding.NewCachedGeocoder(nil, nil, time.Hour), repo).
-				WithAssistant(assistant.New(&assistant.Config{Completer: f.qa}), nil).WithIntent(intent.New(f.ai))
-			reply := f.say(t, word)
-			mustContain(t, reply, "台北市 萬華區", "降雨機率")
-			if strings.Contains(reply, candidateConfirmAltText) || strings.Contains(reply, notWeatherLabel) {
-				t.Errorf("must reply the forecast directly, not a card: %s", reply)
-			}
-			if st := f.clarifyState(t); st != nil {
-				t.Errorf("no clarify state expected, got %+v", st)
-			}
-			if len(f.qa.asked) != 0 {
-				t.Errorf("QA = %d, want 0", len(f.qa.asked))
-			}
-		})
 	}
 }
 
@@ -226,7 +120,7 @@ func (r *failingCityRepo) FindByDistrictAndCity(context.Context, string, string)
 	return nil, r.err
 }
 
-// [F39-18] 地名服務唯一結果直接回天氣時(單打唯一區域類選項、意圖路徑唯一結果),查天氣失敗或查無資料要回對應的錯誤句,
+// [F39-18][F1204-09] 地名服務唯一結果直接回天氣時(意圖路徑唯一結果；單打路徑已隨決策 ca1567e6 移除),查天氣失敗或查無資料要回對應的錯誤句,
 // 不出卡、不留選地點狀態、不落到問答.
 func TestGeocodeForecastLookupFailureReplies(t *testing.T) {
 	for _, tc := range []struct {
@@ -234,8 +128,6 @@ func TestGeocodeForecastLookupFailureReplies(t *testing.T) {
 		err                error
 		want               string
 	}{
-		{"bare place, lookup error", "天母", answerJSON("none", "", "high"), errors.New("mongo down"), "查詢天氣資料時發生錯誤"},
-		{"bare place, no forecast", "天母", answerJSON("none", "", "high"), nil, "抱歉找不到該地點的天氣資料"},
 		{"intent place, lookup error", "日月潭天氣", answerJSON("weather_query", "日月潭", "high"), errors.New("mongo down"), "查詢天氣資料時發生錯誤"},
 		{"intent place, no forecast", "日月潭天氣", answerJSON("weather_query", "日月潭", "high"), nil, "抱歉找不到該地點的天氣資料"},
 	} {
@@ -264,74 +156,19 @@ func notWeatherButtonJSON(original string) string {
 	return `"label":"不是要查天氣","text":"問 ` + original + `"`
 }
 
-// [F38-09] 單打「鹿港」：地名服務回 1 筆非 Area → 出卡（舊：沒有 Area 回 false 落問答）；卡上有「不是要查天氣」、按鈕送「問 鹿港」；狀態只有 1 筆；問答 0 次.
-func TestBarePlaceNonAreaSingleResultShowsCardWithNotWeatherButton(t *testing.T) {
+// [F38-09][F1204-09] 「問 鹿港」（卡片「不是要查天氣」按鈕送出的字）是固定指令文法：直接問答 1 次且問題為「鹿港」，不查天氣、不叫分類器、地名服務 0 次.
+func TestBarePlaceNotWeatherButtonRoutesToQA(t *testing.T) {
 	geo := bareGeo()
 	f := newBareFixture(t, geo, answerJSON("none", "", "high"), true)
-	reply := f.say(t, "鹿港")
-	mustContain(t, reply, "彰化縣鹿港鎮", candidateConfirmAltText, notWeatherButtonJSON("鹿港"))
-	st := f.clarifyState(t)
-	if st == nil || st.Type != conversation.TypeLocationClarify || len(st.Candidates) != 1 || st.Candidates[0].District != "鹿港鎮" {
-		t.Fatalf("state = %+v, want TypeLocationClarify with only 鹿港鎮", st)
-	}
-	if len(f.qa.asked) != 0 || f.ai.count() != 0 {
-		t.Errorf("QA = %d, intent AI = %d, want 0/0", len(f.qa.asked), f.ai.count())
-	}
-}
-
-// [F38-09] 接著送「問 鹿港」（按鈕送出的字）→ 狀態清除、問答 1 次且問題為「鹿港」.
-func TestBarePlaceNotWeatherButtonRoutesToQA(t *testing.T) {
-	f := newBareFixture(t, bareGeo(), answerJSON("none", "", "high"), true)
-	f.say(t, "鹿港")
 	reply := f.say(t, "問 鹿港")
 	if strings.Contains(reply, "降雨機率") {
 		t.Errorf("the not-weather button must not return a forecast: %s", reply)
 	}
-	if st := f.clarifyState(t); st != nil {
-		t.Errorf("state must be cleared, got %+v", st)
-	}
 	if len(f.qa.asked) != 1 || !strings.Contains(f.qa.asked[0], "【問題】\n鹿港") {
 		t.Errorf("QA asked = %q, want exactly one with question 鹿港", f.qa.asked)
 	}
-}
-
-// [F38-09] 結果全非 Area（幸福只有車站）→ 出卡（舊 TestBarePlaceNonAreaFallsThroughToQA：落問答）；0 筆（謝謝）→ 不出卡、落問答.
-func TestBarePlaceAllNonAreaShowsCardAndZeroResultFallsToQA(t *testing.T) {
-	t.Run("幸福 shows a card", func(t *testing.T) {
-		f := newBareFixture(t, bareGeo(), answerJSON("none", "", "high"), true)
-		mustContain(t, f.say(t, "幸福"), "台東縣關山鎮", notWeatherButtonJSON("幸福"))
-		if len(f.qa.asked) != 0 {
-			t.Errorf("QA calls = %d, want 0", len(f.qa.asked))
-		}
-		if st := f.clarifyState(t); st == nil || len(st.Candidates) != 1 {
-			t.Errorf("state = %+v, want 1 candidate", st)
-		}
-	})
-	t.Run("謝謝 falls to QA", func(t *testing.T) {
-		geo := bareGeo()
-		f := newBareFixture(t, geo, answerJSON("none", "", "high"), true)
-		reply := f.say(t, "謝謝")
-		if strings.Contains(reply, "請確認") || strings.Contains(reply, "請選擇") || strings.Contains(reply, "不是要查天氣") {
-			t.Errorf("no card expected: %s", reply)
-		}
-		if len(f.qa.asked) != 1 {
-			t.Errorf("QA calls = %d, want 1", len(f.qa.asked))
-		}
-		if !slices.Equal(geo.calls, []string{"謝謝"}) {
-			t.Errorf("geocoder calls = %v, want [謝謝]", geo.calls)
-		}
-		if st := f.clarifyState(t); st != nil {
-			t.Errorf("no state expected, got %+v", st)
-		}
-	})
-}
-
-// [F38-09][F39-18] Area 卡(2 個以上區域類選項才出,北投)也有「不是要查天氣」;這顆按鈕不是候選.
-func TestBarePlaceAreaCardsAlsoHaveNotWeatherButton(t *testing.T) {
-	f := newBareFixture(t, bareGeo(), answerJSON("none", "", "high"), true)
-	mustContain(t, f.say(t, "北投"), "台北市北投區", "新北市淡水區", notWeatherButtonJSON("北投"))
-	if st := f.clarifyState(t); st == nil || len(st.Candidates) != 2 {
-		t.Errorf("candidates = %+v, want 北投區 and 淡水區 only (the not-weather button is not a candidate)", st)
+	if f.ai.count() != 0 || len(geo.calls) != 0 {
+		t.Errorf("classifier = %d, geocoder = %v, want 0/none", f.ai.count(), geo.calls)
 	}
 }
 
@@ -349,16 +186,15 @@ func TestIntentPathCandidateCardHasNoNotWeatherButton(t *testing.T) {
 	}
 }
 
-// [F38-09] 原文含區名的「士林區公所」：卡上有「不是要查天氣」；按鈕送的「問 士林區公所」不會被當成選了士林區（不回天氣）、狀態清除、問答 1 次.
+// [F38-09][F1204-09] 原文含區名的「問 士林區公所」不會被當成選了士林區（不回天氣）、問答 1 次、沒有候選狀態.
 func TestBarePlaceNotWeatherButtonNotEatenByDistrictNameInText(t *testing.T) {
 	f := newBareFixture(t, bareGeo(), answerJSON("none", "", "high"), true)
-	mustContain(t, f.say(t, "士林區公所"), "台北市士林區", notWeatherButtonJSON("士林區公所"))
 	reply := f.say(t, "問 士林區公所")
 	if strings.Contains(reply, "降雨機率") {
 		t.Errorf("the not-weather button must not be read as picking 士林區: %s", reply)
 	}
 	if st := f.clarifyState(t); st != nil {
-		t.Errorf("state must be cleared, got %+v", st)
+		t.Errorf("no state expected, got %+v", st)
 	}
 	if len(f.qa.asked) != 1 || !strings.Contains(f.qa.asked[0], "【問題】\n士林區公所") {
 		t.Errorf("QA asked = %q, want exactly one with question 士林區公所", f.qa.asked)
@@ -371,90 +207,14 @@ func TestBarePlaceZeroResultWithoutAIRepliesNotFound(t *testing.T) {
 	mustContain(t, f.say(t, "謝謝"), "找不到「謝謝」的天氣資料，請改打所在鄉鎮區（如：大安區）或直接傳送位置")
 }
 
-// [F38-02] 9 字以上不送地名服務；8 字送一次（上限邊界）.
-func TestBarePlaceLengthLimit(t *testing.T) {
-	geo := bareGeo()
-	f := newBareFixture(t, geo, answerJSON("none", "", "high"), true)
-	f.say(t, "一二三四五六七八九")
-	if len(geo.calls) != 0 {
-		t.Errorf("9 runes: geocoder calls = %v, want none", geo.calls)
-	}
-	f.say(t, "一二三四五六七八")
-	if !slices.Equal(geo.calls, []string{"一二三四五六七八"}) {
-		t.Errorf("8 runes: geocoder calls = %v, want exactly one", geo.calls)
-	}
-}
-
-// [F38-02] 官方鄉鎮名「大安區」直接回天氣，地名服務 0 次.
+// [F38-02][F1204-09] AI 停用時官方鄉鎮名「大安區」直接回天氣（本地精確比對），地名服務 0 次.
 func TestBarePlaceOfficialNameSkipsGeocoder(t *testing.T) {
 	geo := bareGeo()
 	f := newBareFixture(t, geo, answerJSON("none", "", "high"), true)
+	f.h.WithIntent(nil)
 	mustContain(t, f.say(t, "大安區"), "降雨機率")
 	if len(geo.calls) != 0 {
 		t.Errorf("geocoder calls = %v, want none", geo.calls)
-	}
-}
-
-// [F38-02] 地名服務出錯 → 不出卡、不回錯誤句，照舊落問答.
-func TestBarePlaceGeocoderErrorFallsThrough(t *testing.T) {
-	geo := &bareGeocoder{err: errors.New("nominatim down")}
-	f := newBareFixture(t, geo, answerJSON("none", "", "high"), true)
-	reply := f.say(t, "天母")
-	if strings.Contains(reply, "請確認") || strings.Contains(reply, "發生錯誤") {
-		t.Errorf("no card and no error sentence expected: %s", reply)
-	}
-	if len(f.qa.asked) != 1 || len(geo.calls) != 1 {
-		t.Errorf("QA = %d, geocoder calls = %d, want 1/1", len(f.qa.asked), len(geo.calls))
-	}
-}
-
-// [F38-07] 單打查詢最多等 2 秒：一般短句不能被全服務共用的 Nominatim 限速佇列拖住.
-func TestBarePlaceGeocodeHasDeadline(t *testing.T) {
-	geo := bareGeo()
-	f := newBareFixture(t, geo, answerJSON("none", "", "high"), true)
-	mustContain(t, f.say(t, "天母"), "台北市 士林區") // [F39-18] 唯一區域類選項直接回天氣
-	if len(geo.budgets) != 1 || geo.budgets[0] <= 0 || geo.budgets[0] > barePlaceGeocodeTimeout {
-		t.Errorf("geocode budgets = %v, want one deadline within %v", geo.budgets, barePlaceGeocodeTimeout)
-	}
-	if barePlaceGeocodeTimeout > 2*time.Second {
-		t.Errorf("barePlaceGeocodeTimeout = %v, want at most 2s", barePlaceGeocodeTimeout)
-	}
-}
-
-// [F38-07] 每人每天最多送 barePlaceDailyLimit 次地名服務；第 61 次往下（不送），別人不受影響.
-func TestBarePlaceDailyLimitPerUser(t *testing.T) {
-	geo := bareGeo()
-	f := newBareFixture(t, geo, answerJSON("none", "", "high"), true)
-	const word = "好喔好喔" // 不在夾具：0 筆、不出卡、不留對話狀態
-	for range barePlaceDailyLimit {
-		f.say(t, word)
-	}
-	if len(geo.calls) != barePlaceDailyLimit {
-		t.Fatalf("geocoder calls after %d messages = %d", barePlaceDailyLimit, len(geo.calls))
-	}
-	f.say(t, word)
-	if len(geo.calls) != barePlaceDailyLimit {
-		t.Errorf("message %d reached the geocoder: calls = %d", barePlaceDailyLimit+1, len(geo.calls))
-	}
-	mustContain(t, f.sayAs(t, "U2", "天母"), "台北市 士林區") // [F39-18] 唯一區域類選項直接回天氣
-	if len(geo.calls) != barePlaceDailyLimit+1 {
-		t.Errorf("U2 must still be looked up: calls = %d, want %d", len(geo.calls), barePlaceDailyLimit+1)
-	}
-}
-
-// [F38-08] 純數字或符號（驗證碼、電話、「!!」）不送地名服務；含字母的「台北101」照送.
-func TestBarePlaceDigitsOnlyNotSent(t *testing.T) {
-	geo := bareGeo()
-	f := newBareFixture(t, geo, answerJSON("none", "", "high"), true)
-	for _, text := range []string{"123456", "0912", "!!", "12/25"} {
-		f.say(t, text)
-	}
-	if len(geo.calls) != 0 {
-		t.Errorf("digits or symbols reached the geocoder: %v", geo.calls)
-	}
-	f.say(t, "台北101")
-	if !slices.Equal(geo.calls, []string{"台北101"}) {
-		t.Errorf("geocoder calls = %v, want [台北101]", geo.calls)
 	}
 }
 
@@ -512,5 +272,84 @@ func TestBarePlaceWorkoutWordSkipsGeocoder(t *testing.T) {
 	}
 	if len(geo.calls) != 0 {
 		t.Errorf("geocoder calls = %v, want none for a workout word", geo.calls)
+	}
+}
+
+// [F1204-09] 退路（AI 停用）不再把任何單打短句原文送地名服務（決策 ca1567e6，取代只修游/走別名的 7334212e）：
+// 「游30分鐘嗎」「走1小時嗎」「我是要你分析」「天母」地名服務 0 次、落問答；官方縣市鄉鎮名仍走本地比對回天氣、地名服務也是 0 次.
+func TestBareQuestionNotGeocoded(t *testing.T) {
+	// 實際落點：「我是要你分析」由 stepAssistant 前的分析路由回「想分析哪一部分?」（問答 0 次），其餘落問答 1 次.
+	for _, tc := range []struct {
+		text, landing string
+		wantQA        int
+	}{
+		{"游30分鐘嗎", assistantAnswer, 1},
+		{"走1小時嗎", assistantAnswer, 1},
+		{"我是要你分析", "想分析哪一部分", 0},
+		{"天母", assistantAnswer, 1},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			geo := bareGeo()
+			f := newBareFixture(t, geo, "", true)
+			f.h.WithIntent(nil) // 分類器 nil = AI 停用，走退路
+			reply := f.say(t, tc.text)
+			if len(geo.calls) != 0 {
+				t.Errorf("geocoder calls = %v, want none (the raw short text must not leave the process)", geo.calls)
+			}
+			if len(f.qa.asked) != tc.wantQA {
+				t.Errorf("assistant asked %d times, want %d", len(f.qa.asked), tc.wantQA)
+			}
+			mustContain(t, reply, tc.landing)
+			if st := f.clarifyState(t); st != nil {
+				t.Errorf("no candidate card state expected, got %+v", st)
+			}
+		})
+	}
+	t.Run("official county name still answers from the local match", func(t *testing.T) {
+		// 名稱出處：TestBarePlaceOfficialNameSkipsGeocoder 的「大安區」（newBareFixture 的官方地名資料）.
+		geo := bareGeo()
+		f := newBareFixture(t, geo, "", true)
+		f.h.WithIntent(nil)
+		mustContain(t, f.say(t, "大安區"), "降雨機率")
+		if len(geo.calls) != 0 {
+			t.Errorf("geocoder calls = %v, want none", geo.calls)
+		}
+		if len(f.qa.asked) != 0 {
+			t.Errorf("assistant asked %d times, want 0", len(f.qa.asked))
+		}
+	})
+}
+
+// [F1204-09] 單打短詞（含地標、車站名、帶數字的字串、8 與 9 字）在 AI 開啟與停用兩條路徑都不送地名服務、不出候選卡、不留選地點狀態（決策 ca1567e6）.
+// 取代舊的單打候選卡系列測試（卡片、單一區域直回天氣、字數上限、每日次數、逾時、純數字…）.
+func TestBareWordsNeverReachGeocoder(t *testing.T) {
+	words := []string{"天母", "陽明山", "日月潭", "北投", "鹿港", "幸福", "謝謝", "西門", "西門町", "台北101", "一二三四五六七八", "一二三四五六七八九", "123456"}
+	for _, aiOn := range []bool{true, false} {
+		name := "AI off"
+		if aiOn {
+			name = "AI on"
+		}
+		t.Run(name, func(t *testing.T) {
+			geo := bareGeo()
+			f := newBareFixture(t, geo, answerJSON("none", "", "high"), aiOn)
+			if !aiOn {
+				f.h.WithAssistant(assistant.New(&assistant.Config{Completer: f.qa}), nil)
+			}
+			for _, word := range words {
+				reply := f.say(t, word)
+				if strings.Contains(reply, candidateConfirmAltText) || strings.Contains(reply, notWeatherLabel) {
+					t.Errorf("%s: no candidate card expected: %s", word, reply)
+				}
+				if st := f.clarifyState(t); st != nil {
+					t.Errorf("%s: no clarify state expected, got %+v", word, st)
+				}
+			}
+			if len(geo.calls) != 0 {
+				t.Errorf("geocoder calls = %v, want none", geo.calls)
+			}
+			if len(f.qa.asked) != len(words) {
+				t.Errorf("QA asked %d times, want %d (every word lands in the assistant)", len(f.qa.asked), len(words))
+			}
+		})
 	}
 }

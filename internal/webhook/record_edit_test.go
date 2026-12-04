@@ -72,12 +72,13 @@ func TestEditGateTable(t *testing.T) {
 // 行為面：「把午餐改成牛肉麵」先被修改流程接住，不會走到記餐的 AI 估算.
 func TestEditStepOrderBeforeMealAndWorkout(t *testing.T) {
 	idx := map[string]int{}
-	for i, s := range textSteps {
+	// [F1204-04] 這些步驟現在是退路步驟表（legacySteps）；順序與 b083edf 的 textSteps 相同.
+	for i, s := range legacySteps {
 		idx[s.name] = i
 	}
 	for _, name := range []string{"recordEditWorkoutRule", "keyword", "recordEdit", "meal", "workout"} {
 		if _, ok := idx[name]; !ok {
-			t.Fatalf("step %q missing from textSteps: %v", name, idx)
+			t.Fatalf("step %q missing from legacySteps: %v", name, idx)
 		}
 	}
 	// 規則式運動解析在 keyword 步驟裡，所以它的修改快判要更早.
@@ -513,7 +514,7 @@ func TestEditDisabledWithoutStoreOrPlanner(t *testing.T) {
 func TestStepIntentEditRecordCallsPlanner(t *testing.T) {
 	f := newEditFixture(t)
 	f.seedMeal(t, "U1", "好市多黑麥酸種麵包", 120, time.Now().Add(-time.Minute))
-	f.h.WithIntent(&fakeClassifier{res: intent.Result{Intent: intent.EditRecord, Confidence: intent.ConfidenceHigh}})
+	f.h.WithIntent(&fakeClassifier{res: intent.Decision{Intent: intent.EditRecord, Confidence: intent.ConfidenceHigh}})
 	f.plan.answers = []string{planAddCheese}
 	reply := f.sayAs(t, "U1", "這個麵包其實夾了起司和火腿")
 	if EditGate("這個麵包其實夾了起司和火腿") {
@@ -532,8 +533,8 @@ func TestStepIntentNonEditDoesNotCallPlanner(t *testing.T) {
 		name string
 		c    *fakeClassifier
 	}{
-		{"none", &fakeClassifier{res: intent.Result{Intent: intent.None, Confidence: intent.ConfidenceHigh}}},
-		{"weather query", &fakeClassifier{res: intent.Result{Intent: intent.WeatherQuery, Place: "日月潭", Confidence: intent.ConfidenceHigh}}},
+		{"none", &fakeClassifier{res: intent.Decision{Intent: intent.None, Confidence: intent.ConfidenceHigh}}},
+		{"weather query", &fakeClassifier{res: intent.Decision{Intent: intent.WeatherQuery, Args: map[string]string{"place": "日月潭"}, Confidence: intent.ConfidenceHigh}}},
 		{"classifier failure", &fakeClassifier{err: errors.New("down")}},
 	}
 	for _, tt := range tests {
@@ -556,7 +557,7 @@ func TestStepIntentNonEditDoesNotCallPlanner(t *testing.T) {
 func TestStepIntentEditRecordLowConfidenceIgnored(t *testing.T) {
 	f := newEditFixture(t)
 	f.seedMeal(t, "U1", "麵包", 120, time.Now().Add(-time.Minute))
-	f.h.WithIntent(&fakeClassifier{res: intent.Result{Intent: intent.EditRecord, Confidence: intent.ConfidenceLow}})
+	f.h.WithIntent(&fakeClassifier{res: intent.Decision{Intent: intent.EditRecord, Confidence: intent.ConfidenceLow}})
 	f.quiet("U1", "這個麵包其實夾了起司和火腿")
 	if got := f.planner.calls.Load(); got != 0 {
 		t.Errorf("PlanEdit calls = %d, want 0 for low confidence", got)
@@ -569,7 +570,7 @@ func TestGeneralQuestionWithKcalWordStaysQA(t *testing.T) {
 		t.Run(q, func(t *testing.T) {
 			f := newEditFixture(t)
 			f.seedMeal(t, "U1", "麵包", 120, time.Now().Add(-time.Minute))
-			f.h.WithIntent(&fakeClassifier{res: intent.Result{Intent: intent.None, Confidence: intent.ConfidenceHigh}})
+			f.h.WithIntent(&fakeClassifier{res: intent.Decision{Intent: intent.None, Confidence: intent.ConfidenceHigh}})
 			reply := f.sayAs(t, "U1", q)
 			mustContain(t, reply, "好的")
 			if f.planner.calls.Load() != 0 || f.store.Puts.Load() != 0 {
@@ -584,7 +585,7 @@ func TestGeneralQuestionWithKcalWordStaysQA(t *testing.T) {
 func TestEditRecordIntentButPlannerNoneFallsThrough(t *testing.T) {
 	f := newEditFixture(t)
 	f.seedMeal(t, "U1", "麵包", 120, time.Now().Add(-time.Minute))
-	f.h.WithIntent(&fakeClassifier{res: intent.Result{Intent: intent.EditRecord, Confidence: intent.ConfidenceHigh}})
+	f.h.WithIntent(&fakeClassifier{res: intent.Decision{Intent: intent.EditRecord, Confidence: intent.ConfidenceHigh}})
 	f.plan.answers = []string{planNone}
 	reply := f.sayAs(t, "U1", "這個麵包其實夾了起司和火腿")
 	mustContain(t, reply, "好的")
@@ -600,7 +601,7 @@ func TestEditRecordIntentButPlannerNoneFallsThrough(t *testing.T) {
 func TestEditPlannerCalledAtMostOncePerMessage(t *testing.T) {
 	f := newEditFixture(t)
 	f.seedMeal(t, "U1", "麵包", 120, time.Now().Add(-time.Minute))
-	f.h.WithIntent(&fakeClassifier{res: intent.Result{Intent: intent.EditRecord, Confidence: intent.ConfidenceHigh}})
+	f.h.WithIntent(&fakeClassifier{res: intent.Decision{Intent: intent.EditRecord, Confidence: intent.ConfidenceHigh}})
 	f.plan.answers = []string{planNone, planNone}
 	f.sayAs(t, "U1", "算錯了，其實夾了起司")
 	if got := f.planner.calls.Load(); got != 1 {

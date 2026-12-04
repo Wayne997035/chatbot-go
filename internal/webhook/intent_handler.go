@@ -24,13 +24,7 @@ const (
 	intentDailyLimit = 300
 	// intentTimeoutDefault [F1204-08] 分類階段逾時上限的預設（limits.intent_timeout_seconds 未設時）.
 	intentTimeoutDefault = 5 * time.Second
-	// intentTimeoutMax 意圖 AI 單次呼叫的逾時上限.
-	intentTimeoutMax = 6 * time.Second
-	// intentMinBudget 排完後少於這個時間就不問 AI.
-	intentMinBudget = 2 * time.Second
-	// replyMargin 留給送出回覆的時間.
-	replyMargin = 4 * time.Second
-	// assistantWorstCase 之後的問答最久要多久（對照 assistant.answerTimeout = 40 秒）.
+	// assistantWorstCase 之後的問答最久要多久（對照 assistant.answerTimeout = 40 秒）；分類與修改規劃器階段都把它當 reserveAfter.
 	assistantWorstCase = 40 * time.Second
 	// maxListedRegions 「我開了什麼」最多列出幾個地區，其餘寫「等 N 個地區」.
 	maxListedRegions = 10
@@ -38,66 +32,106 @@ const (
 	intentCloseLabel = "確認關閉"
 )
 
+// 分類走不下去、改走退路的原因（log 的 fallback 欄位）；固定常數，不含使用者文字.
+const (
+	fallbackDisabled     = "disabled"       // 分類器 nil（AI 未設定）
+	fallbackFixedCommand = "fixed_command"  // 程式產生的固定指令沒被處理：不送 AI，走退路
+	fallbackBudget       = "budget"         // 剩餘時間不足（ai.StageTimeout）
+	fallbackAIQuota      = "ai_quota"       // 這則訊息的 AI 額度用完
+	fallbackDailyLimit   = "daily_limit"    // 每人每日額度用完
+	fallbackTimeout      = "timeout"        // 分類階段逾時
+	fallbackUnavailable  = "unavailable"    // 全部供應商失敗或冷卻
+	fallbackInvalidOuput = "invalid_output" // 輸出不合格式
+)
+
 // IntentClassifier 判斷訊息意圖（*intent.Classifier 實作）；webhook 只依賴這一個方法，測試用假物件.
 type IntentClassifier interface {
-	Classify(ctx context.Context, text string) (intent.Result, error)
+	Classify(ctx context.Context, text string, hints intent.Hints) (intent.Decision, error)
 }
 
-// WithIntent [F30-61] 啟用聊天意圖判斷；不呼叫（或傳 nil）時 stepIntent 一律不處理，等於 AI 停用.
+// WithIntent [F30-61] 啟用聊天意圖判斷；不呼叫（或傳 nil）時 AI 步驟一律走退路，等於 AI 停用.
 func (h *WebhookHandler) WithIntent(c IntentClassifier) *WebhookHandler {
 	h.intent = c
 	return h
 }
 
-// intentTimeout [F30-61] 意圖 AI 的逾時 = min(6 秒, 剩餘時間 − 40 秒問答 − 4 秒回覆餘裕)；少於 2 秒就不問.
-// 這樣意圖加問答加回覆不會超過事件的 55 秒上限（LINE reply token 約 1 分鐘內要用）.
-func intentTimeout(remaining time.Duration) (time.Duration, bool) {
-	t := min(intentTimeoutMax, remaining-assistantWorstCase-replyMargin)
-	return t, t >= intentMinBudget
-}
-
-// stepIntent [F30-61] 沒被任何規則接住的訊息由 AI 判一次意圖，bot 用既有功能只對傳訊者執行.
-// 回傳 false = 這一步不處理，訊息交給後面的問答（AI 停用、沒過閘門、額度用完、AI 失敗、意圖不明或信心不足、前置條件不成立）.
-func (h *WebhookHandler) stepIntent(ctx context.Context, m *textMessage) bool {
-	if h.intent == nil || !intent.PassesGate(m.text) {
-		return false
+// classifyIntent [F1204-04] 叫分類器前的守門與分類本身；回傳 fallback 非空 = 這則訊息改走退路（原因寫 log、不回錯誤給使用者）.
+// 順序：分類器 nil → 固定指令 → 剩餘時間（ai.StageTimeout，不夠就退路）→ 這則訊息的 AI 額度
+// → 每日額度（真的要叫 AI 才計次）→ Classify.
+func (h *WebhookHandler) classifyIntent(ctx context.Context, m *textMessage) (out intent.Decision, fallback string) {
+	if h.intent == nil {
+		return out, fallbackDisabled
 	}
-	timeout := intentTimeoutMax // ctx 沒有期限時視為剩餘時間無限大
-	if deadline, ok := ctx.Deadline(); ok {
-		var enough bool
-		if timeout, enough = intentTimeout(time.Until(deadline)); !enough {
-			return false
-		}
+	if m.fixedCommand {
+		return out, fallbackFixedCommand
 	}
-	// [F36-01] 這則訊息的 AI 額度（問答前最多 2 次）用完：靜默跳過，且不先扣每日計數.
+	hints := h.intentHints(ctx, m)
+	// 分類階段上限 = 設定值（預設 5 秒），之後的問答預留 40 秒、回覆再留 4 秒.
+	timeout, ok := ai.StageTimeout(ctx, h.limits.intentTimeout(), assistantWorstCase)
+	if !ok {
+		return out, fallbackBudget
+	}
+	// [F36-01] 這則訊息的 AI 額度（問答前最多 2 次）用完：靜默走退路，且不先扣每日計數.
 	if !ai.CanSpend(ctx, false) {
-		return false
+		return out, fallbackAIQuota
 	}
-	// 閘門通過、真的要呼叫 AI 之前才計次；額度用完靜默交給問答.
+	// 真的要呼叫 AI 之前才計次；額度用完靜默走退路.
 	if !h.withinDailyLimit(ctx, "intent:count", m.userID, h.limits.intent()) {
-		return false
+		return out, fallbackDailyLimit
 	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	res, err := h.intent.Classify(cctx, m.text)
+	start := time.Now()
+	res, err := h.intent.Classify(cctx, m.text, hints)
 	if err != nil {
 		// [F30-63] log 只記失敗類別，不記訊息、地名或 userID.
-		reason := "invalid_output"
-		if errors.Is(err, intent.ErrUnavailable) {
-			reason = "unavailable"
+		reason := fallbackInvalidOuput
+		switch {
+		case cctx.Err() != nil || errors.Is(err, context.DeadlineExceeded):
+			reason = fallbackTimeout
+		case errors.Is(err, intent.ErrUnavailable):
+			reason = fallbackUnavailable
 		}
-		slog.Warn("intent classify failed", "reason", reason)
+		slog.Warn("intent classify failed", "reason", reason, "latency_ms", time.Since(start).Milliseconds())
+		return out, reason
+	}
+	slog.Info("intent classified", "intent", res.Intent, "confidence", res.Confidence, "provider", res.Provider, "model", res.Model,
+		"latency_ms", time.Since(start).Milliseconds())
+	return res, ""
+}
+
+// intentHints [F1204-04] 送進分類器的封閉旗標：只有「上一輪助理剛提議改紀錄、這一句是肯定短句」；不送 userID、紀錄、對話歷史.
+func (h *WebhookHandler) intentHints(ctx context.Context, m *textMessage) intent.Hints {
+	return intent.Hints{
+		LastTurnOfferedEdit: isAffirmative(m.text) && h.assistant != nil && h.assistant.LastTurnOfferedEdit(ctx, m.userID),
+	}
+}
+
+// routeIntent [F1204-04] 分類成功後的唯一分派：查分派表；handler 回 Declined（前置條件不成立）→ false 交給問答，絕不回 legacy；
+// 回 routeNotMigrated（T3 還沒接手）→ 舊意圖分派.
+func (h *WebhookHandler) routeIntent(ctx context.Context, m *textMessage, res *intent.Decision) bool {
+	route, ok := intentRoutes[res.Intent]
+	if !ok || route.Handle == nil {
 		return false
 	}
-	slog.Info("intent classified", "intent", res.Intent, "confidence", res.Confidence, "provider", res.Provider, "model", res.Model)
+	switch route.Handle(h, ctx, m, res) {
+	case routeHandled:
+		return true
+	case routeNotMigrated:
+		return h.dispatchLegacyIntent(ctx, m, res)
+	default: // routeDeclined
+		return false
+	}
+}
+
+// dispatchLegacyIntent [F30-63][F1204-04] 舊意圖分派：T3 還沒接手的意圖（routeNotMigrated）照 b083edf 的意圖路徑處理，T3 全部完成後由收尾單刪除.
+// 只有封閉列舉內的意圖；所有動作只用 m.userID，AI 輸出的字串不當回覆、userID、地區或文件 ID.
+// 不認識的意圖（ask_question、chitchat、show_help…）回 false，由 assistant 步驟問答.
+func (h *WebhookHandler) dispatchLegacyIntent(ctx context.Context, m *textMessage, res *intent.Decision) bool {
+	// 承接 b083edf stepIntent 的守門：信心非 high 一律不分派、不寫入，交給問答.
 	if res.Confidence != intent.ConfidenceHigh {
 		return false
 	}
-	return h.dispatchIntent(ctx, m, &res)
-}
-
-// dispatchIntent [F30-63] 只有封閉列舉內的意圖；所有動作只用 m.userID，AI 輸出的字串不當回覆、userID、地區或文件 ID.
-func (h *WebhookHandler) dispatchIntent(ctx context.Context, m *textMessage, res *intent.Result) bool {
 	switch res.Intent {
 	case intent.ListSubscriptions:
 		return h.intentList(ctx, m)
@@ -112,7 +146,7 @@ func (h *WebhookHandler) dispatchIntent(ctx context.Context, m *textMessage, res
 	case intent.WeatherWarningOff:
 		return h.intentConfirmClose(ctx, m, alertsub.TypeWeatherWarning)
 	case intent.WeatherQuery:
-		return h.intentWeatherQuery(ctx, m, res.Place)
+		return h.intentWeatherQuery(ctx, m, res.Args["place"])
 	case intent.EditRecord:
 		// [F33-22] 分類器沒有寫入權限，只決定要不要叫修改規劃器；規劃器回 None 或這則訊息已叫過時回 false，交給問答.
 		return h.runRecordEdit(ctx, m)
@@ -236,6 +270,6 @@ func (h *WebhookHandler) intentWeatherQuery(ctx context.Context, m *textMessage,
 	if n < minPlaceQueryRunes || n > maxPlaceQueryRunes || !strings.Contains(m.text, place) {
 		return false
 	}
-	// [F30-66][F38-03] 只有 AI 抽出（且是原文子字串）的地名才送地名服務；用 geocodeExtracted（唯一且非公車站直接回天氣），不是單打的 geocodeBareText.
+	// [F30-66][F38-03] 只有 AI 抽出（且是原文子字串）的地名才送地名服務；用 geocodeExtracted（唯一且非公車站直接回天氣）；單打短句原文一律不送地名服務 [F1204-09].
 	return h.replyWeatherQuery(ctx, m.userID, place, m.replyToken, geocodeExtracted)
 }

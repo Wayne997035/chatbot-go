@@ -138,8 +138,8 @@ func TestLimitsOverrideIntentMealGeocode(t *testing.T) {
 		f := newIntentFixture(t, answerJSON("none", "", "high"))
 		f.h.assistant = nil
 		f.h.WithLimits(DailyLimits{Intent: 2})
-		for range 3 {
-			f.say(t, "我想請問地震通知的事情")
+		for i := range 3 {
+			f.say(t, fmt.Sprintf("我想請問地震通知的事情%d", i)) // [F1204-07] 不同的句子：同句快取命中不計次
 		}
 		if got := f.ai.count(); got != 2 {
 			t.Errorf("intent AI calls = %d, want 2", got)
@@ -156,14 +156,19 @@ func TestLimitsOverrideIntentMealGeocode(t *testing.T) {
 		}
 	})
 	t.Run("geocode", func(t *testing.T) {
+		// [F1204-09] 單打短句不再送地名服務（決策 ca1567e6），聊天路徑沒有地名服務次數可數；設定值仍映射到 geocode()，
+		// 舊的「好喔好喔送 2 次」斷言改成：設了 2 就是 2、沒設是預設；同一句送 3 次地名服務 0 次.
+		if got := (DailyLimits{Geocode: 2}).geocode(); got != 2 {
+			t.Errorf("geocode limit = %d, want 2", got)
+		}
 		geo := bareGeo()
 		f := newBareFixture(t, geo, answerJSON("none", "", "high"), true)
 		f.h.WithLimits(DailyLimits{Geocode: 2})
 		for range 3 {
 			f.say(t, "好喔好喔")
 		}
-		if len(geo.calls) != 2 {
-			t.Errorf("geocoder calls = %d, want 2", len(geo.calls))
+		if len(geo.calls) != 0 {
+			t.Errorf("geocoder calls = %d, want 0 (bare short text never leaves the process)", len(geo.calls))
 		}
 	})
 }

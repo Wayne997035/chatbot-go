@@ -100,8 +100,9 @@ func TestStrengthPhraseNotSentToGeocoder(t *testing.T) {
 		{"65公斤嗎", nil},
 		{"175公分嗎", nil},
 		{"30歲嗎", nil},
-		{"女王頭", []string{"女王頭"}},
-		{"中山", []string{"中山"}},
+		// [F1204-09] 單打短句一律不送地名服務（決策 ca1567e6）：原本「女王頭」「中山」會送，現在 0 次.
+		{"女王頭", nil},
+		{"中山", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.text, func(t *testing.T) {

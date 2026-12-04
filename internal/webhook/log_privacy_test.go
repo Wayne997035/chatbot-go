@@ -180,11 +180,19 @@ func TestGeocodeFailureLogsNoUserText(t *testing.T) {
 		}
 	}
 
-	t.Run("bare place", func(t *testing.T) {
+	// [F1204-09] 「bare place」子測試（單打短句送地名服務失敗的 log）隨該路徑移除（決策 ca1567e6）：
+	// 原文不再送地名服務，也就沒有這行 log；改成斷言地名服務 0 次、log 不含原文.
+	t.Run("bare place is no longer sent", func(t *testing.T) {
 		buf := captureSlog(t)
-		f := newBareFixture(t, &bareGeocoder{err: leaky}, answerJSON("none", "", "high"), true)
+		geo := &bareGeocoder{err: leaky}
+		f := newBareFixture(t, geo, answerJSON("none", "", "high"), true)
 		f.say(t, userText)
-		check(t, buf, "geocode bare place failed")
+		if len(geo.calls) != 0 {
+			t.Errorf("geocoder calls = %v, want none", geo.calls)
+		}
+		if strings.Contains(buf.String(), userText) {
+			t.Errorf("log leaked the user text: %s", buf.String())
+		}
 	})
 
 	t.Run("intent extracted place", func(t *testing.T) {
