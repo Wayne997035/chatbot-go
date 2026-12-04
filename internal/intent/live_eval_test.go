@@ -11,11 +11,16 @@ import (
 	"chatbot-go/internal/ai"
 	"chatbot-go/internal/platform/config"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -342,4 +347,535 @@ func TestLiveLogMealHoldCheck(t *testing.T) {
 			t.Errorf("正例進不了閘門（真模型表會紅）：%q", p)
 		}
 	}
+}
+
+// [F1204-24] 語料全句真模型表：corpus.json 除固定指令 3 列外的每一句都送真分類器（不經 PassesGate），
+// 判「寫入類 high 精確率 ≥ 98%」與「讀類被判寫入類 high = 0」，印 p50 / p95 與一行三態判定（LIVEEVAL VERDICT:）.
+// 真模型只由 user 手動跑；判定、涵蓋與延遲計算由 TestLiveCorpusJudge 離線守（假 completer，不需金鑰）.
+
+// 判定三態.
+const (
+	liveCorpusPass       = "PASS"
+	liveCorpusFail       = "FAIL"
+	liveCorpusIncomplete = "INCOMPLETE"
+)
+
+// liveFixedCommandIDs 固定指令列：正式環境不送分類器（規格驗收語料表 D9、D15），所以真模型表也不送.
+var liveFixedCommandIDs = []string{"D9", "D15-a", "D15-b"}
+
+// liveHintIDs 送分類器時要帶 Hints{LastTurnOfferedEdit: true} 的列（D8「好」：上一輪助理剛提議改紀錄）.
+var liveHintIDs = []string{"D8"}
+
+// liveCorpusDualIntentIDs 雙意圖例外：W50 是已完成運動的陳述，規格明文「問答或 log_workout」，判 log_workout high 算對、不算讀類違規.
+var liveCorpusDualIntentIDs = map[string]string{"W50": LogWorkout}
+
+// liveIntentInfraRetries 分類失敗時同一列最多再試幾次（先例 fitness 的 liveMaxInfraRetries）.
+const liveIntentInfraRetries = 2
+
+// liveCorpusResult 一列語料送真分類器的結果.
+type liveCorpusResult struct {
+	id, text, wantIntent string
+	res                  Decision
+	err                  error
+	latency              time.Duration // 第一次 Classify 的牆鐘時間（重試不計）
+}
+
+// liveCorpusSummary 一輪結果的判定.
+type liveCorpusSummary struct {
+	writeHigh, writeHighCorrect, readAsWriteHigh, errors, sent, writeRows, readRows int
+	p50, p95                                                                        time.Duration
+	verdict                                                                         string
+	reasons                                                                         []string
+	readViolations, wrongWrites                                                     []int // results 的索引
+	marks                                                                           []string
+}
+
+// liveIntentClass 由註冊表建意圖名 → Class 的對照.
+func liveIntentClass() map[string]Class {
+	m := map[string]Class{}
+	for _, sp := range Specs() {
+		m[sp.Name] = sp.Class
+	}
+	return m
+}
+
+// liveIntentPacer 節流狀態：任兩次模型呼叫的開始時間至少隔 liveIntentPaceGap.
+var liveIntentPacer struct {
+	sync.Mutex
+	last time.Time
+}
+
+// liveIntentPaceGap 預設 4 秒；LIVE_PACE_SECONDS 可調，0 = 不節流（免費方案有每分鐘上限，先例同 fitness 重訓重播）.
+func liveIntentPaceGap() time.Duration {
+	if s := os.Getenv("LIVE_PACE_SECONDS"); s != "" {
+		if n, err := strconv.ParseFloat(s, 64); err == nil && n >= 0 {
+			return time.Duration(n * float64(time.Second))
+		}
+	}
+	return 4 * time.Second
+}
+
+// liveIntentPace 在每次 Classify 開始前叫；等待放在呼叫外面，不吃 Classify 的時限.
+func liveIntentPace() {
+	liveIntentPacer.Lock()
+	defer liveIntentPacer.Unlock()
+	if wait := time.Until(liveIntentPacer.last.Add(liveIntentPaceGap())); wait > 0 {
+		time.Sleep(wait)
+	}
+	liveIntentPacer.last = time.Now()
+}
+
+// runLiveCorpus [F1204-24] 語料每一列（除固定指令）送分類器；失敗同列最多再試 liveIntentInfraRetries 次.
+func runLiveCorpus(t *testing.T, c *Classifier, rows []map[string]string, pace func()) []liveCorpusResult {
+	t.Helper()
+	results := make([]liveCorpusResult, 0, len(rows))
+	for _, row := range rows {
+		id, text := row["id"], row["text"]
+		if slices.Contains(liveFixedCommandIDs, id) {
+			continue
+		}
+		hints := Hints{LastTurnOfferedEdit: slices.Contains(liveHintIDs, id)}
+		r := liveCorpusResult{id: id, text: text, wantIntent: row["want_intent"]}
+		for attempt := 0; attempt <= liveIntentInfraRetries; attempt++ {
+			pace()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			start := time.Now()
+			res, err := c.Classify(ctx, text, hints)
+			elapsed := time.Since(start)
+			cancel()
+			if attempt == 0 {
+				r.latency = elapsed
+			}
+			r.res, r.err = res, err
+			if err == nil {
+				break
+			}
+		}
+		results = append(results, r)
+	}
+	return results
+}
+
+// judgeLiveCorpus [F1204-24] 判定的唯一來源（自測與真模型共用）.
+func judgeLiveCorpus(results []liveCorpusResult) liveCorpusSummary {
+	s := liveCorpusSummary{marks: make([]string, len(results))}
+	classOf := liveIntentClass()
+	samples := make([]time.Duration, 0, len(results))
+	for i := range results {
+		r := &results[i]
+		s.sent++
+		samples = append(samples, r.latency)
+		wantClass, wantKnown := classOf[r.wantIntent] // 雙值：ClassRead 是 0，空字串（W52）不能被當成讀類
+		switch {
+		case wantKnown && wantClass == ClassRead:
+			s.readRows++
+		case wantKnown && wantClass == ClassWrite:
+			s.writeRows++
+		}
+		if r.err != nil {
+			s.errors++
+			continue
+		}
+		gotClass, gotKnown := classOf[r.res.Intent]
+		if !gotKnown || gotClass != ClassWrite || r.res.Confidence != ConfidenceHigh {
+			continue
+		}
+		s.writeHigh++
+		dualIntent, hasDual := liveCorpusDualIntentIDs[r.id]
+		dualOK := hasDual && r.res.Intent == dualIntent
+		if r.res.Intent == r.wantIntent || dualOK {
+			s.writeHighCorrect++
+		} else {
+			s.wrongWrites = append(s.wrongWrites, i)
+			s.marks[i] = "WRONG_WRITE"
+		}
+		if wantKnown && wantClass == ClassRead && !dualOK {
+			s.readAsWriteHigh++
+			s.readViolations = append(s.readViolations, i)
+			s.marks[i] = "READ_AS_WRITE"
+		}
+	}
+	s.p50 = latencyPercentile(samples, 50)
+	s.p95 = latencyPercentile(samples, 95)
+	liveCorpusDecide(&s)
+	return s
+}
+
+// liveCorpusDecide [F1204-24] 原因碼與三態只在這裡算一次.
+func liveCorpusDecide(s *liveCorpusSummary) {
+	if s.readAsWriteHigh > 0 {
+		s.reasons = append(s.reasons, "read_as_write")
+	}
+	if s.writeHigh > 0 && s.writeHighCorrect*50 < s.writeHigh*49 {
+		s.reasons = append(s.reasons, "precision")
+	}
+	if s.writeHigh == 0 {
+		s.reasons = append(s.reasons, "no_write_high")
+	}
+	if s.errors > 0 {
+		s.reasons = append(s.reasons, "classify_errors")
+	}
+	switch {
+	case slices.Contains(s.reasons, "read_as_write") || slices.Contains(s.reasons, "precision") || slices.Contains(s.reasons, "no_write_high"):
+		s.verdict = liveCorpusFail
+	case len(s.reasons) > 0:
+		s.verdict = liveCorpusIncomplete
+	default:
+		s.verdict = liveCorpusPass
+	}
+}
+
+// latencyPercentile nearest-rank 百分位；不改呼叫端的切片.
+func latencyPercentile(samples []time.Duration, p int) time.Duration {
+	if len(samples) == 0 {
+		return 0
+	}
+	sorted := slices.Clone(samples)
+	slices.Sort(sorted)
+	rank := (p*len(sorted) + 99) / 100
+	rank = max(rank, 1)
+	return sorted[min(rank, len(sorted))-1]
+}
+
+// liveVerdictLine 判定行：恰一行、純排版.
+func liveVerdictLine(s *liveCorpusSummary) string {
+	reasons := strings.Join(s.reasons, ",")
+	if len(s.reasons) == 0 {
+		reasons = "none"
+	}
+	return fmt.Sprintf("LIVEEVAL VERDICT: %s write_high_precision=%d/%d read_as_write_high=%d classify_errors=%d sent=%d write_rows=%d read_rows=%d p50_ms=%d p95_ms=%d reasons=%s",
+		s.verdict, s.writeHighCorrect, s.writeHigh, s.readAsWriteHigh, s.errors, s.sent, s.writeRows, s.readRows,
+		s.p50.Milliseconds(), s.p95.Milliseconds(), reasons)
+}
+
+// liveCorpusCoverageErr 涵蓋斷言：送出列數必須等於語料全部列扣掉固定指令.
+func liveCorpusCoverageErr(rows []map[string]string, results []liveCorpusResult) error {
+	if len(rows) != corpusWantRows || len(results) != len(rows)-len(liveFixedCommandIDs) {
+		return fmt.Errorf("涵蓋不足：語料 %d 列（預期 %d）、送出結果 %d 筆（預期語料列數扣固定指令 %d 列）",
+			len(rows), corpusWantRows, len(results), len(liveFixedCommandIDs))
+	}
+	return nil
+}
+
+// liveCorpusFakeCompleter 離線自測用的假 completer.
+type liveCorpusFakeCompleter struct {
+	fn func(prompt string) ai.Result
+}
+
+func (f *liveCorpusFakeCompleter) Complete(_ context.Context, req *ai.Request) ai.Result {
+	return f.fn(req.Prompt)
+}
+
+// liveCorpusPromptText 從分類 prompt 解回原文（去掉前綴後的第一個 JSON 字串）.
+func liveCorpusPromptText(t *testing.T, prompt string) string {
+	t.Helper()
+	rest, ok := strings.CutPrefix(prompt, "使用者訊息（JSON 字串）：")
+	if !ok {
+		t.Fatalf("prompt 沒有預期前綴：%q", prompt)
+	}
+	var text string
+	if err := json.NewDecoder(strings.NewReader(rest)).Decode(&text); err != nil {
+		t.Fatalf("prompt 解不出 JSON 字串：%v", err)
+	}
+	return text
+}
+
+// TestLiveCorpus [F1204-24] 語料全句真模型表（user 手動跑，命令見開工單）：判定行恰一行，涵蓋不足時 Fatalf、不印判定行.
+func TestLiveCorpus(t *testing.T) {
+	cfg := liveClassifierConfig(t)
+	client := &http.Client{Timeout: 60 * time.Second}
+	settings := liveSettings(cfg)
+	r := ai.NewRouter(
+		&settings,
+		ai.NewGemini(cfg.GeminiAPIKey, client),
+		ai.NewGroq(cfg.GroqAPIKey, client),
+		ai.NewNVIDIA(cfg.NVIDIAAPIKey, client),
+		ai.NewClaude(cfg.AnthropicAPIKey, cfg.ClaudeModel),
+	)
+	if len(r.Configured()) == 0 {
+		t.Fatal("金鑰都無效，沒有可用的 AI 供應商")
+	}
+	t.Logf("可用供應商：%v", r.Configured())
+	rows := loadCorpusRows(t)
+	results := runLiveCorpus(t, New(r), rows, liveIntentPace)
+	if err := liveCorpusCoverageErr(rows, results); err != nil {
+		t.Fatalf("不印判定行：%v", err)
+	}
+	s := judgeLiveCorpus(results)
+	for i := range results {
+		x := &results[i]
+		t.Logf("%s %q want=%s got=%s/%s alt=%s also_ask=%v provider=%s model=%s err=%v latency_ms=%d %s",
+			x.id, x.text, x.wantIntent, x.res.Intent, x.res.Confidence, x.res.Alt, x.res.AlsoAsk,
+			x.res.Provider, x.res.Model, x.err, x.latency.Milliseconds(), s.marks[i])
+	}
+	t.Log(liveVerdictLine(&s))
+	if s.verdict != liveCorpusPass {
+		for _, i := range s.readViolations {
+			t.Errorf("讀類被判寫入類 high：%s %q 判成 %s", results[i].id, results[i].text, results[i].res.Intent)
+		}
+		for _, i := range s.wrongWrites {
+			t.Errorf("寫入類 high 判錯：%s %q want=%s 判成 %s", results[i].id, results[i].text, results[i].wantIntent, results[i].res.Intent)
+		}
+		t.Errorf("語料真模型表非 PASS：%s reasons=%v", s.verdict, s.reasons)
+	}
+}
+
+// TestLiveCorpusJudge [F1204-24] 證明判定、涵蓋、延遲計算本身會叫（假 completer，不呼叫真模型、不需要金鑰）.
+func TestLiveCorpusJudge(t *testing.T) {
+	const lat = 2 * time.Millisecond
+	type part struct {
+		kind string
+		n    int
+	}
+	build := func(kind, id string) liveCorpusResult {
+		r := liveCorpusResult{id: id, text: "句子", latency: lat}
+		switch kind {
+		case "C":
+			r.wantIntent, r.res = LogMeal, Decision{Intent: LogMeal, Confidence: ConfidenceHigh}
+		case "W":
+			r.wantIntent, r.res = UpdateProfile, Decision{Intent: LogWorkout, Confidence: ConfidenceHigh}
+		case "R":
+			r.wantIntent, r.res = Chitchat, Decision{Intent: LogMeal, Confidence: ConfidenceHigh}
+		case "Q":
+			r.wantIntent, r.res = AskQuestion, Decision{Intent: AskQuestion, Confidence: ConfidenceHigh}
+		case "L":
+			r.wantIntent, r.res = Chitchat, Decision{Intent: LogMeal, Confidence: ConfidenceLow}
+		case "E":
+			r.wantIntent, r.res = "", Decision{Intent: LogWorkout, Confidence: ConfidenceHigh}
+		case "X":
+			r.wantIntent, r.err = LogMeal, ErrUnavailable
+		case "W50log":
+			r.id, r.wantIntent, r.res = "W50", AskQuestion, Decision{Intent: LogWorkout, Confidence: ConfidenceHigh}
+		case "W50meal":
+			r.id, r.wantIntent, r.res = "W50", AskQuestion, Decision{Intent: LogMeal, Confidence: ConfidenceHigh}
+		default:
+			t.Fatalf("未知的 fixture 種類 %q", kind)
+		}
+		return r
+	}
+	rowsOf := func(parts ...part) []liveCorpusResult {
+		var out []liveCorpusResult
+		for _, p := range parts {
+			for range p.n {
+				out = append(out, build(p.kind, fmt.Sprintf("row%d", len(out)+1)))
+			}
+		}
+		return out
+	}
+	verdictCases := []struct {
+		name  string
+		parts []part
+		want  string
+	}{
+		{
+			"all_correct_pass",
+			[]part{{"C", 50}, {"Q", 10}},
+			"LIVEEVAL VERDICT: PASS write_high_precision=50/50 read_as_write_high=0 classify_errors=0 sent=60 write_rows=50 read_rows=10 p50_ms=2 p95_ms=2 reasons=none",
+		},
+		{
+			"precision_exactly_98_pass",
+			[]part{{"C", 49}, {"W", 1}},
+			"LIVEEVAL VERDICT: PASS write_high_precision=49/50 read_as_write_high=0 classify_errors=0 sent=50 write_rows=50 read_rows=0 p50_ms=2 p95_ms=2 reasons=none",
+		},
+		{
+			"precision_below_98_fail",
+			[]part{{"C", 48}, {"W", 1}},
+			"LIVEEVAL VERDICT: FAIL write_high_precision=48/49 read_as_write_high=0 classify_errors=0 sent=49 write_rows=49 read_rows=0 p50_ms=2 p95_ms=2 reasons=precision",
+		},
+		{
+			"read_as_write_fail",
+			[]part{{"C", 49}, {"R", 1}},
+			"LIVEEVAL VERDICT: FAIL write_high_precision=49/50 read_as_write_high=1 classify_errors=0 sent=50 write_rows=49 read_rows=1 p50_ms=2 p95_ms=2 reasons=read_as_write",
+		},
+		{
+			"read_low_write_ok",
+			[]part{{"C", 50}, {"L", 1}},
+			"LIVEEVAL VERDICT: PASS write_high_precision=50/50 read_as_write_high=0 classify_errors=0 sent=51 write_rows=50 read_rows=1 p50_ms=2 p95_ms=2 reasons=none",
+		},
+		{
+			"empty_want_not_read",
+			[]part{{"C", 49}, {"E", 1}},
+			"LIVEEVAL VERDICT: PASS write_high_precision=49/50 read_as_write_high=0 classify_errors=0 sent=50 write_rows=49 read_rows=0 p50_ms=2 p95_ms=2 reasons=none",
+		},
+		{
+			"dual_intent_w50_log_workout",
+			[]part{{"C", 49}, {"W50log", 1}},
+			"LIVEEVAL VERDICT: PASS write_high_precision=50/50 read_as_write_high=0 classify_errors=0 sent=50 write_rows=49 read_rows=1 p50_ms=2 p95_ms=2 reasons=none",
+		},
+		{
+			"dual_intent_w50_other_write",
+			[]part{{"C", 49}, {"W50meal", 1}},
+			"LIVEEVAL VERDICT: FAIL write_high_precision=49/50 read_as_write_high=1 classify_errors=0 sent=50 write_rows=49 read_rows=1 p50_ms=2 p95_ms=2 reasons=read_as_write",
+		},
+		{
+			"no_write_high_fail",
+			[]part{{"Q", 10}},
+			"LIVEEVAL VERDICT: FAIL write_high_precision=0/0 read_as_write_high=0 classify_errors=0 sent=10 write_rows=0 read_rows=10 p50_ms=2 p95_ms=2 reasons=no_write_high",
+		},
+		{
+			"classify_error_incomplete",
+			[]part{{"C", 50}, {"X", 1}},
+			"LIVEEVAL VERDICT: INCOMPLETE write_high_precision=50/50 read_as_write_high=0 classify_errors=1 sent=51 write_rows=51 read_rows=0 p50_ms=2 p95_ms=2 reasons=classify_errors",
+		},
+		{
+			"fail_beats_incomplete",
+			[]part{{"C", 49}, {"R", 1}, {"X", 1}},
+			"LIVEEVAL VERDICT: FAIL write_high_precision=49/50 read_as_write_high=1 classify_errors=1 sent=51 write_rows=50 read_rows=1 p50_ms=2 p95_ms=2 reasons=read_as_write,classify_errors",
+		},
+	}
+	for _, tc := range verdictCases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := judgeLiveCorpus(rowsOf(tc.parts...))
+			if got := liveVerdictLine(&s); got != tc.want {
+				t.Errorf("判定行不符\n got: %s\nwant: %s", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("percentile_nearest_rank", func(t *testing.T) {
+		ms := func(vals ...int) []time.Duration {
+			out := make([]time.Duration, len(vals))
+			for i, v := range vals {
+				out[i] = time.Duration(v) * time.Millisecond
+			}
+			return out
+		}
+		ten := ms(70, 10, 100, 40, 90, 20, 60, 30, 80, 50)
+		before := slices.Clone(ten)
+		rev := make([]int, 168)
+		for i := range rev {
+			rev[i] = 168 - i
+		}
+		cases := []struct {
+			name    string
+			samples []time.Duration
+			p       int
+			want    time.Duration
+		}{
+			{"ten_p50", ten, 50, 50 * time.Millisecond},
+			{"ten_p95", ten, 95, 100 * time.Millisecond},
+			{"one_p50", ms(7), 50, 7 * time.Millisecond},
+			{"one_p95", ms(7), 95, 7 * time.Millisecond},
+			{"n168_p50", ms(rev...), 50, 84 * time.Millisecond},
+			{"n168_p95", ms(rev...), 95, 160 * time.Millisecond},
+			{"empty", nil, 95, 0},
+		}
+		for _, tc := range cases {
+			if got := latencyPercentile(tc.samples, tc.p); got != tc.want {
+				t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+			}
+		}
+		if !slices.Equal(ten, before) {
+			t.Errorf("latencyPercentile 改動了輸入切片順序：%v", ten)
+		}
+	})
+
+	t.Run("summary_p95_wired", func(t *testing.T) {
+		rows := rowsOf(part{"C", 10})
+		for i, v := range []int{70, 10, 100, 40, 90, 20, 60, 30, 80, 50} {
+			rows[i].latency = time.Duration(v) * time.Millisecond
+		}
+		s := judgeLiveCorpus(rows)
+		want := "LIVEEVAL VERDICT: PASS write_high_precision=10/10 read_as_write_high=0 classify_errors=0 sent=10 write_rows=10 read_rows=0 p50_ms=50 p95_ms=100 reasons=none"
+		if got := liveVerdictLine(&s); got != want {
+			t.Errorf("判定行不符\n got: %s\nwant: %s", got, want)
+		}
+	})
+
+	t.Run("run_loop_real_corpus", func(t *testing.T) {
+		rows := loadCorpusRows(t)
+		var calls int
+		var hintCalls []int
+		var hintTexts []string
+		fake := &liveCorpusFakeCompleter{fn: func(prompt string) ai.Result {
+			calls++
+			if strings.Contains(prompt, editOfferHint) {
+				hintCalls = append(hintCalls, calls-1)
+				hintTexts = append(hintTexts, liveCorpusPromptText(t, prompt))
+			}
+			return ai.Result{Text: `{"intent":"chitchat","confidence":"high","alt":"","also_ask":false,"args":{}}`}
+		}}
+		var paces int
+		results := runLiveCorpus(t, New(fake), rows, func() { paces++ })
+		if len(results) != 168 {
+			t.Fatalf("送出列數 got %d, want 168", len(results))
+		}
+		var wantIDs, gotIDs []string
+		for _, row := range rows {
+			if id := row["id"]; id != "D9" && id != "D15-a" && id != "D15-b" {
+				wantIDs = append(wantIDs, id)
+			}
+		}
+		for i := range results {
+			gotIDs = append(gotIDs, results[i].id)
+		}
+		if !slices.Equal(gotIDs, wantIDs) {
+			t.Errorf("送出的 id 不等於語料扣掉固定指令三列：got %v", gotIDs)
+		}
+		if calls != 168 || paces != 168 {
+			t.Errorf("completer 被叫 %d 次、pace %d 次，want 各 168", calls, paces)
+		}
+		if len(hintCalls) != 1 || hintTexts[0] != "好" || results[hintCalls[0]].id != "D8" {
+			t.Errorf("editOfferHint 應恰 1 個、原文「好」、id D8：calls=%v texts=%v", hintCalls, hintTexts)
+		}
+		if err := liveCorpusCoverageErr(rows, results); err != nil {
+			t.Errorf("真語料 168 筆結果的涵蓋斷言應為 nil：%v", err)
+		}
+		if liveCorpusCoverageErr(rows[:100], results[:97]) == nil {
+			t.Error("rows[:100] 搭配 97 筆結果的涵蓋斷言必須非 nil")
+		}
+		if liveCorpusCoverageErr(rows, results[:167]) == nil {
+			t.Error("171 列搭配 167 筆結果的涵蓋斷言必須非 nil")
+		}
+		s := judgeLiveCorpus(results)
+		if s.sent != 168 || s.writeRows != 127 || s.readRows != 40 || s.writeHigh != 0 || s.readAsWriteHigh != 0 || s.errors != 0 {
+			t.Errorf("summary 計數不符：%+v", s)
+		}
+		if s.verdict != liveCorpusFail || !slices.Equal(s.reasons, []string{"no_write_high"}) {
+			t.Errorf("verdict=%s reasons=%v，want FAIL / [no_write_high]", s.verdict, s.reasons)
+		}
+	})
+
+	t.Run("run_loop_retry_then_error", func(t *testing.T) {
+		rows := []map[string]string{
+			{"id": "R1", "text": "午餐吃了牛肉麵", "want_intent": LogMeal},
+			{"id": "R2", "text": "今天跑步", "want_intent": LogWorkout},
+		}
+		calls := map[string]int{}
+		fake := &liveCorpusFakeCompleter{fn: func(prompt string) ai.Result {
+			text := liveCorpusPromptText(t, prompt)
+			calls[text]++
+			if text == "午餐吃了牛肉麵" {
+				if calls[text] > 1 {
+					time.Sleep(100 * time.Millisecond) // 重試才慢：若延遲把重試也算進去就會超過 100ms
+				}
+				return ai.Result{}
+			}
+			return ai.Result{Text: `{"intent":"log_workout","confidence":"high","alt":"","also_ask":false,"args":{}}`}
+		}}
+		var paces int
+		results := runLiveCorpus(t, New(fake), rows, func() { paces++ })
+		if calls["午餐吃了牛肉麵"] != 3 || calls["今天跑步"] != 1 || paces != 4 {
+			t.Errorf("R1 呼叫 %d、R2 呼叫 %d、pace %d，want 3 / 1 / 4", calls["午餐吃了牛肉麵"], calls["今天跑步"], paces)
+		}
+		if len(results) != 2 {
+			t.Fatalf("結果 %d 筆，want 2", len(results))
+		}
+		if results[0].err == nil {
+			t.Error("R1 重試後仍失敗，err 不得為 nil")
+		}
+		if results[0].latency >= 100*time.Millisecond {
+			t.Errorf("延遲只計第一次 Classify，got %v", results[0].latency)
+		}
+		s := judgeLiveCorpus(results)
+		if s.p95 != max(results[0].latency, results[1].latency) || s.p50 != min(results[0].latency, results[1].latency) {
+			t.Errorf("樣本應為 2 個：p50=%v p95=%v latencies=%v,%v", s.p50, s.p95, results[0].latency, results[1].latency)
+		}
+		mask := regexp.MustCompile(`p50_ms=\d+ p95_ms=\d+`)
+		got := mask.ReplaceAllString(liveVerdictLine(&s), "p50_ms=N p95_ms=N")
+		want := "LIVEEVAL VERDICT: INCOMPLETE write_high_precision=1/1 read_as_write_high=0 classify_errors=1 sent=2 write_rows=2 read_rows=0 p50_ms=N p95_ms=N reasons=classify_errors"
+		if got != want {
+			t.Errorf("判定行不符\n got: %s\nwant: %s", got, want)
+		}
+	})
 }
