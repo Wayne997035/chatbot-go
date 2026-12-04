@@ -44,6 +44,9 @@ const (
 	// TypeStrengthSets [F1203-53] 重訓句有動作與重量但沒有可數的東西，已回問組數，等使用者回答；只存待記的原句.
 	TypeStrengthSets StateType = "strength_sets"
 
+	// TypeIntentClarify [F1204-20] AI 沒把握時出的反問卡，等使用者按按鈕；狀態欄位歸 T3e.
+	TypeIntentClarify StateType = "intent_clarify"
+
 	stateTTL  = 5 * time.Minute
 	keyPrefix = "conv:"
 

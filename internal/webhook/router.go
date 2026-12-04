@@ -137,6 +137,10 @@ func (h *WebhookHandler) stepAIIntent(ctx context.Context, m *textMessage) bool 
 		}
 		return h.runLegacy(ctx, m)
 	}
+	// [F1204-20] 反問卡閘門：分類成功（含快取命中）後、分派前；退路已在上面返回，不經閘門.
+	if clarifyGate(h, ctx, m, &res) {
+		return true
+	}
 	return h.routeIntent(ctx, m, &res)
 }
 
@@ -217,6 +221,9 @@ func (h *WebhookHandler) stepConversation(ctx context.Context, m *textMessage) b
 	case conversation.TypeRecordFix:
 		// [F34-64] 回傳 false 表示直通（選單指令、打字確認／取消）或規劃器沒出卡；狀態已清，照一般流程處理.
 		return h.handleRecordFixConversation(ctx, m)
+	case conversation.TypeIntentClarify:
+		// [F1204-20] 反問卡的按鈕回覆；回傳 false 表示照一般流程處理.
+		return clarifyAnswer(h, ctx, m)
 	default:
 		return h.handleFitnessConversation(ctx, m.userID, m.text, m.replyToken, m.state)
 	}
