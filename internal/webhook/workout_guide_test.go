@@ -72,6 +72,7 @@ func TestWorkoutGuideSkipsIntentHintMessages(t *testing.T) {
 	p := newBudgetProvider()
 	p.qa = []string{budgetQAAnswer}
 	f := newBudgetFixture(t, p)
+	withBudgetIntent(f, p) // [F1204-04] 夾具預設不接分類器；這個測試要的就是訊息進意圖 AI
 
 	f.sayAs(t, "U1", "每小時提醒我")
 

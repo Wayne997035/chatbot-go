@@ -91,8 +91,8 @@ func TestAiT1RouteStubsDecline(t *testing.T) {
 	for name, route := range intentRoutes {
 		t.Run(name, func(t *testing.T) {
 			got := route.Handle(&WebhookHandler{}, context.Background(), &textMessage{text: "x"}, &intent.Decision{Intent: name})
-			if got != routeDeclined {
-				t.Fatalf("stub route %q returned %v, want routeDeclined", name, got)
+			if got != routeNotMigrated {
+				t.Fatalf("stub route %q returned %v, want routeNotMigrated", name, got)
 			}
 		})
 	}
