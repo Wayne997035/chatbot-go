@@ -25,8 +25,6 @@ const (
 	editDailyLimit = 40
 	// editTimeoutMax 規劃器單次呼叫的逾時上限.
 	editTimeoutMax = 10 * time.Second
-	// editMinBudget 排完後少於這個時間就不叫規劃器.
-	editMinBudget = 2 * time.Second
 	// maxEditCandidates 候選按鈕最多幾顆（規格：最多 5 個）.
 	maxEditCandidates = 5
 	// maxEditSummaryRunes 確認卡文字的保險上限（LINE 文字上限 5000）.
@@ -106,9 +104,9 @@ func (h *WebhookHandler) recordEditEnabled() bool {
 }
 
 // editTimeout [F33-22] 規劃器的逾時 = min(10 秒, 剩餘時間 − 40 秒問答 − 4 秒回覆餘裕)；少於 2 秒就不叫（剩餘 < 46 秒）.
+// [F1204-06] 公式只有 ai.StageBudget 一份，這裡只帶入規劃器的上限與問答預留.
 func editTimeout(remaining time.Duration) (time.Duration, bool) {
-	t := min(editTimeoutMax, remaining-assistantWorstCase-replyMargin)
-	return t, t >= editMinBudget
+	return ai.StageBudget(remaining, editTimeoutMax, assistantWorstCase)
 }
 
 // stepRecordEdit [F33-22] 排在 stepMeal / stepWorkout 之前：「把午餐改成牛肉麵」符合記餐、「跑步改成 30 分鐘」符合記運動，

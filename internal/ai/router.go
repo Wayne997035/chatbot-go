@@ -187,6 +187,10 @@ func (r *Router) walk(ctx context.Context, p Provider, req *Request, res *Result
 		// 每家預算也跟著放寬，否則 10 秒預算會先截斷 15 秒的單次.
 		attemptTimeout, budget = max(attemptTimeout, visionAttemptTimeout), max(budget, visionAttemptTimeout)
 	}
+	// [F1204-06] 這次請求自帶的單次上限（分類 2.5 秒）：只縮短不放寬，看圖放寬之後再套，卡死的第一家才不吃光階段預算.
+	if req.AttemptTimeout > 0 && req.AttemptTimeout < attemptTimeout {
+		attemptTimeout = req.AttemptTimeout
+	}
 	deadline := r.now().Add(budget)
 	if d, ok := ctx.Deadline(); ok {
 		if callerDeadline := r.now().Add(time.Until(d)); callerDeadline.Before(deadline) {

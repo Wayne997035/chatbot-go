@@ -51,6 +51,9 @@ type Request struct {
 	Order []string
 	// Final 這是一則訊息的最後一步（只有問答設 true）；額度保證留 1 次給它. [F36-01]
 	Final bool
+	// AttemptTimeout 這次請求單次模型呼叫的上限（零值 = 不限制，沿用 Settings.AttemptTimeout 與供應商自帶上限）；
+	// 只會縮短、不會放寬：取它與路由器單次上限的較小者. 分類用 2.5 秒，卡死的第一家不吃光整個階段預算. [F1204-06]
+	AttemptTimeout time.Duration
 }
 
 // Capability 依內容判斷需要的模型能力.
