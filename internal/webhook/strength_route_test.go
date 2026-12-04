@@ -93,6 +93,9 @@ func TestStrengthPhraseNotSentToGeocoder(t *testing.T) {
 	}{
 		{"深蹲 3組10下", nil},
 		{"深蹲 3組", nil},
+		// [F1203-56] SE-R2-01 身體資料問句不送第三方地名服務（R1-01 的問句守門讓它們落到單打地名路徑）.
+		{"體重70嗎", nil},
+		{"身高170嗎", nil},
 		{"中山", []string{"中山"}},
 	}
 	for _, tt := range tests {
