@@ -170,10 +170,11 @@
             [
               {
                 "kind": "text",
-                "text": "想分析哪一部分?",
+                "text": "助理的回答",
                 "quick_replies": [
-                  "message|分析今天整體|分析今天整體",
-                  "message|分析這週|分析這週"
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
                 ]
               }
             ]
@@ -184,17 +185,15 @@
       "meal_writes": 0,
       "profile_changed": false,
       "profile_after": "",
-      "geocoder_calls": [
-        "我是要你分析"
-      ],
-      "qa_calls": 0,
+      "geocoder_calls": [],
+      "qa_calls": 1,
       "strength_ai_calls": 0,
       "estimate_calls": 0,
       "workouts": [],
       "meals": [],
       "pending_state": ""
     },
-    "override": ""
+    "override": "7334212e"
   },
   {
     "id": "A4",
@@ -1163,10 +1162,11 @@
             [
               {
                 "kind": "text",
-                "text": "想分析哪一部分?",
+                "text": "助理的回答",
                 "quick_replies": [
-                  "message|分析今天整體|分析今天整體",
-                  "message|分析這週|分析這週"
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
                 ]
               }
             ]
@@ -1177,17 +1177,15 @@
       "meal_writes": 0,
       "profile_changed": false,
       "profile_after": "",
-      "geocoder_calls": [
-        "我是要你分析"
-      ],
-      "qa_calls": 0,
+      "geocoder_calls": [],
+      "qa_calls": 1,
       "strength_ai_calls": 0,
       "estimate_calls": 0,
       "workouts": [],
       "meals": [],
       "pending_state": ""
     },
-    "override": ""
+    "override": "7334212e"
   },
   {
     "id": "C04",
