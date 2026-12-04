@@ -54,8 +54,8 @@ func aiT2b1Fixture(t *testing.T, res *intent.Decision) (*mealFixture, *aiT2Class
 	return f, c
 }
 
-func aiT2b1LogMeal(confidence string) *intent.Decision {
-	return &intent.Decision{Intent: intent.LogMeal, Confidence: confidence, Args: map[string]string{}}
+func aiT2b1LogMeal() *intent.Decision {
+	return &intent.Decision{Intent: intent.LogMeal, Confidence: intent.ConfidenceHigh, Args: map[string]string{}}
 }
 
 // [F1204-20] 閘門只在分類成功後被叫（退路不經過）、TypeIntentClarify 狀態一定交給按鈕回覆接點.
@@ -65,7 +65,7 @@ func TestClarifyHooksWiring(t *testing.T) {
 			t.Fatalf("premise: %q must not be a fixed command", aiT2b1MealText)
 		}
 		s := aiT2b1Install(t)
-		f, c := aiT2b1Fixture(t, aiT2b1LogMeal(intent.ConfidenceHigh))
+		f, c := aiT2b1Fixture(t, aiT2b1LogMeal())
 		f.h.handleTextMessage(context.Background(), "U1", aiT2b1MealText, "tok")
 		if len(s.gateCalls) != 1 || s.gateCalls[0].Intent != intent.LogMeal {
 			t.Errorf("gate calls = %+v, want exactly one with Intent=log_meal", s.gateCalls)
@@ -78,7 +78,7 @@ func TestClarifyHooksWiring(t *testing.T) {
 	t.Run("gate_true_skips_route", func(t *testing.T) {
 		s := aiT2b1Install(t)
 		s.gateResult = true
-		f, c := aiT2b1Fixture(t, aiT2b1LogMeal(intent.ConfidenceHigh))
+		f, c := aiT2b1Fixture(t, aiT2b1LogMeal())
 		f.h.handleTextMessage(context.Background(), "U1", aiT2b1MealText, "tok")
 		if len(s.gateCalls) != 1 {
 			t.Fatalf("gate calls = %d, want 1 (control: the gate must have been reached)", len(s.gateCalls))
@@ -94,7 +94,7 @@ func TestClarifyHooksWiring(t *testing.T) {
 
 	t.Run("gate_sees_cached_decision", func(t *testing.T) {
 		s := aiT2b1Install(t)
-		f, c := aiT2b1Fixture(t, aiT2b1LogMeal(intent.ConfidenceHigh))
+		f, c := aiT2b1Fixture(t, aiT2b1LogMeal())
 		mr := miniredis.RunT(t)
 		f.h.limiter = redis.NewClient(&redis.Options{Addr: mr.Addr()})
 		t.Cleanup(func() { _ = f.h.limiter.Close() })
@@ -111,7 +111,7 @@ func TestClarifyHooksWiring(t *testing.T) {
 	t.Run("fallback_skips_gate", func(t *testing.T) {
 		// 正對照：同一組 spy 在 gate_called_after_classify 被叫過 1 次；這裡兩種退路都 0 次.
 		s := aiT2b1Install(t)
-		f, c := aiT2b1Fixture(t, aiT2b1LogMeal(intent.ConfidenceHigh))
+		f, c := aiT2b1Fixture(t, aiT2b1LogMeal())
 		c.err = intent.ErrUnavailable
 		f.h.handleTextMessage(context.Background(), "U1", aiT2b1MealText, "tok")
 		if c.count() != 1 {
@@ -134,7 +134,7 @@ func TestClarifyHooksWiring(t *testing.T) {
 	t.Run("clarify_state_goes_to_answer_hook", func(t *testing.T) {
 		s := aiT2b1Install(t)
 		s.answerRes = true
-		f, c := aiT2b1Fixture(t, aiT2b1LogMeal(intent.ConfidenceHigh))
+		f, c := aiT2b1Fixture(t, aiT2b1LogMeal())
 		setState(t, f, conversation.TypeIntentClarify)
 		f.h.handleTextMessage(context.Background(), "U1", aiT2b1MealText, "tok")
 		if s.answerCalls != 1 || c.count() != 0 || len(s.gateCalls) != 0 {
@@ -145,7 +145,7 @@ func TestClarifyHooksWiring(t *testing.T) {
 	t.Run("clarify_answer_false_falls_through", func(t *testing.T) {
 		s := aiT2b1Install(t)
 		s.answerRes = false
-		f, c := aiT2b1Fixture(t, aiT2b1LogMeal(intent.ConfidenceHigh))
+		f, c := aiT2b1Fixture(t, aiT2b1LogMeal())
 		setState(t, f, conversation.TypeIntentClarify)
 		f.h.handleTextMessage(context.Background(), "U1", aiT2b1MealText, "tok")
 		if s.answerCalls != 1 || c.count() != 1 {
@@ -156,7 +156,7 @@ func TestClarifyHooksWiring(t *testing.T) {
 	t.Run("other_state_skips_answer_hook", func(t *testing.T) {
 		s := aiT2b1Install(t)
 		s.answerRes = true
-		f, _ := aiT2b1Fixture(t, aiT2b1LogMeal(intent.ConfidenceHigh))
+		f, _ := aiT2b1Fixture(t, aiT2b1LogMeal())
 		setState(t, f, conversation.TypeStrengthSets)
 		f.h.handleTextMessage(context.Background(), "U1", aiT2b1MealText, "tok")
 		if s.answerCalls != 0 {
