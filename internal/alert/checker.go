@@ -9,6 +9,8 @@ import (
 	"chatbot-go/internal/region"
 	"chatbot-go/internal/storage/database/alertsub"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,12 +20,19 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/redis/go-redis/v9"
 )
 
 // maxAlertAge 地震、海嘯超過這個時間就不推（資料源只給最新一筆時，舊地震才不會每天重推）.
 const maxAlertAge = 3 * time.Hour
+
+// alertIDMax 推播去重 id 的上界（bytes）；alertIDPrefix 超長時保留的前綴 bytes. 詳見 boundedAlertID.
+const alertIDMax = 1024
+
+// alertIDPrefix 見 alertIDMax.
+const alertIDPrefix = 64
 
 // tsunamiTriggerPrefix 新地震順便查海嘯的去重鍵前綴（後接地震編號；鍵不含使用者 ID）.
 const tsunamiTriggerPrefix = "cwa:tsunami-trigger:"
@@ -596,9 +605,27 @@ func flattenErrors(err error) []error {
 	return []error{err}
 }
 
+// boundedAlertID [F1208-53][F1208-54] 推播去重 id 寫進 log 與 Redis 鍵之前的長度上界.
+// 上限 1024 bytes 是為了讓現有所有正常 id（地震編號 6 碼、海嘯 `編號_報告號`、天氣 `縣市:縣市:現象等級@Unix秒數,…`，
+// 多個現象時縣市每段重複）原樣保留：部署後既有寄送紀錄的鍵不變、不重推。
+// 超長才換成「前 alertIDPrefix bytes（退到合法 UTF-8 邊界）+ # + 全文 sha256 前 8 bytes 的 hex」：
+// 雜湊取全文，所以前綴相同、尾端不同的 id 仍是不同的鍵（仍可去重、不撞）.
+func boundedAlertID(id string) string {
+	if len(id) <= alertIDMax {
+		return id
+	}
+	cut := alertIDPrefix
+	for cut > 0 && !utf8.RuneStart(id[cut]) {
+		cut--
+	}
+	sum := sha256.Sum256([]byte(id))
+	return id[:cut] + "#" + hex.EncodeToString(sum[:8])
+}
+
 // deliver 逐位推播：每個人各自記錄是否送過；失敗的人下一輪重試（有上限），已送過的不會再收到.
 // [F30-42] 回傳本次新佔到的收件人數（sent + failed）.
 func (c *Checker) deliver(ctx context.Context, kind, id, msg string, subs []alertsub.AlertSubscription) int {
+	id = boundedAlertID(id)
 	var sent, failed int
 	for i := range subs {
 		if ctx.Err() != nil {
