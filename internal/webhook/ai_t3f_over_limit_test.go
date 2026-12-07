@@ -9,7 +9,7 @@ import (
 // [F1204-25][F1204-26] 超限重訓句兩路都拒收（決策 506208d7）：0 筆、回 implausibleWorkoutMessage、不落問答.
 // 全部經 aiT3bSend 走 processEvents 全管線；本檔頂層識別字一律 aiT3f 開頭（Test 函式除外）.
 
-// 重訓 AI 的假回答：C30 / C32 的超限明細、C31 的合格計時組、「每組 2 小時」只有 AI 讀得出的超限.
+// 重訓 AI 的假回答：C30 / C32 的超限明細、C31 的合格計時組、「每組 2 小時」的超限（AI 讀出時第 1 層拒收，AI 沒讀出時第 2 層 P 條也拒收，決策 542908f9）.
 const (
 	aiT3fC30Answer   = `{"kind":"strength","exercises":[{"name":"硬舉","sets":1,"reps":5,"weight_kg":1000}],"total_minutes":0,"comment":"超限"}`
 	aiT3fC32Answer   = `{"kind":"strength","exercises":[{"name":"棒式","sets":1,"seconds":7200}],"total_minutes":0,"comment":"超限"}`
@@ -69,7 +69,7 @@ func TestOverLimitStrengthRejected(t *testing.T) {
 		})
 	}
 
-	// 第 1 層唯一不會被第 2 層接住的句子：第 2 層讀不到「每組2小時」.
+	// 「每組2小時」：AI 讀出時第 1 層拒收（log ai=out_of_range）；重訓 AI 失敗時第 2 層 P 條拒收（決策 542908f9）.
 	const perSetText = "棒式 2組 每組2小時"
 	t.Run("ai_only_per_set_hours", func(t *testing.T) {
 		f := aiT3bFixture(t, intent.LogWorkout, false, aiT3fPerSetHours)
@@ -78,10 +78,8 @@ func TestOverLimitStrengthRejected(t *testing.T) {
 	})
 	t.Run("ai_only_per_set_hours_strength_failed_control", func(t *testing.T) {
 		f := aiT3bFixture(t, intent.LogWorkout, false, "")
-		aiT3bSend(t, f, perSetText)
-		if len(f.workouts.Items) != 1 || f.workouts.Items[0].Source != "text" {
-			t.Errorf("workouts=%+v, want one text-source record (sets fallback reads 2 sets)", f.workouts.Items)
-		}
+		turn, logs := aiT3fRun(t, f, perSetText)
+		aiT3fExpectRejected(t, f, turn, logs, aiFailed)
 	})
 
 	// 正對照：合法句不得被擋.

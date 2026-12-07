@@ -131,6 +131,7 @@ func TestExceedsStrengthLimits(t *testing.T) {
 		{"硬舉 1組5下 1000公斤", true},
 		{"棒式 2小時", true},
 		{"硬舉 600kg 1下", true},
+		{"棒式 2組 每組2小時", true}, // [F1204-31] 決策 542908f9：P 條（原本是合法區的 false）
 		// 合法.
 		{"深蹲 硬舉 臥推 共2小時", false},
 		{"棒式 1小時", false},
@@ -143,9 +144,43 @@ func TestExceedsStrengthLimits(t *testing.T) {
 		{"棒式 3600秒", false},
 		{"棒式 45秒 共90分鐘", false},
 		{"重訓 棒式 2小時", false},
-		{"棒式 2組 每組2小時", false},
 		{"今天天氣很好", false},
 		{"", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.text, func(t *testing.T) {
+			if got := ExceedsStrengthLimits(tc.text); got != tc.want {
+				t.Errorf("ExceedsStrengthLimits(%q) = %v, want %v", tc.text, got, tc.want)
+			}
+		})
+	}
+}
+
+// [F1204-31] T3f 漏網的三種規則讀不到的超限（決策 542908f9）：每組時間（P1 / P2）、總時間（D）、器材詞單一計時組（T 放寬）.
+// 每個 false 案例都是恰在上限或不該被擋的邊界，守「不誤擋合法句」.
+func TestExceedsStrengthLimitsGaps(t *testing.T) {
+	cases := []struct {
+		text string
+		want bool
+	}{
+		{"棒式 2組 每組90分鐘", true},      // P1
+		{"棒式 6組 每組1小時", true},       // P2：6 × 60 = 360 > 300
+		{"深蹲 3組 共400分鐘", true},      // D
+		{"深蹲 3組 共5小時1分", true},      // D：301 分鐘
+		{"重訓 深蹲 3組 共400分鐘", true},   // D：活動為重訓
+		{"深蹲 硬舉 臥推 共6小時", true},    // D：360 分鐘
+		{"單槓懸吊 2小時", true},          // T 放寬：器材詞
+		{"壺鈴擺盪 2小時", true},          // T 放寬：器材詞
+		{"棒式 2組 每組60分鐘", false},     // P1 邊界：3600 秒
+		{"棒式 5組 每組1小時", false},      // P2 邊界：300 分鐘
+		{"深蹲 3組10下 每組休息2分鐘", false}, // 休息不是每組時間
+		{"深蹲 3組 共300分鐘", false},     // D 邊界
+		{"跑步 400分鐘 深蹲 3組", false},   // D 活動限制：時間屬於跑步
+		{"單槓懸吊 1小時", false},         // T 邊界
+		{"重訓 啞鈴 2小時", false},        // 有活動名
+		{"散步 2小時", false},
+		{"啞鈴 30分鐘", false},
+		{"做了三組瑜珈 每組十分鐘", false}, // 語料 C57：P2 = 30 分鐘
 	}
 	for _, tc := range cases {
 		t.Run(tc.text, func(t *testing.T) {

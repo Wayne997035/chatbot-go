@@ -82,7 +82,68 @@ func ExceedsStrengthLimits(text string) bool {
 		literalOver(countSetsRe, s, maxExerciseSets, "") ||
 		literalOver(limitRepsRe, s, maxExerciseReps, notRepsNextChars) ||
 		literalOver(countSecondsRe, s, maxExerciseSeconds, "") ||
+		perSetTimeOverLimit(s) ||
+		totalMinutesOverLimit(text) ||
 		timedSingleOverLimit(text, s)
+}
+
+// limitPerSetTimeRe [F1204-31] 「每組2小時」「每組90分鐘」：每組後只隔空白就是數字（「每組休息2分鐘」不比對）；第 1 組數字、第 2 組單位.
+var limitPerSetTimeRe = regexp.MustCompile(`每組\s*(\d+(?:\.\d+)?)\s*個?\s*(小時|鐘頭|分鐘|分)`)
+
+// perSetTimeOverLimit [F1204-31] 每組時間寫成小時 / 分鐘（組數退路只數組與秒，讀不到）（決策 542908f9）.
+// P1：每組時間換成秒超過每組秒數上限；P2：「N組」到下一個「N組」或行尾之間的第一個每組時間，組數 × 每組分鐘超過重訓總分鐘上限
+// （第 1 層對同一組數字也是組數 × 每組秒數估算）.不乘「左右」（少擋不誤擋）；s 為 normalize 後文字，解析失敗不算.
+func perSetTimeOverLimit(s string) bool {
+	for _, line := range strings.Split(s, "\n") {
+		for _, m := range limitPerSetTimeRe.FindAllStringSubmatch(line, -1) {
+			if perSetMin, ok := perSetMinutes(m[1], m[2]); ok && perSetMin*60 > maxExerciseSeconds {
+				return true
+			}
+		}
+		setLocs := countSetsRe.FindAllStringSubmatchIndex(line, -1)
+		for gi, loc := range setLocs {
+			sets, err := strconv.Atoi(line[loc[2]:loc[3]])
+			if err != nil || sets <= 0 || sets > maxCountedSets {
+				continue
+			}
+			segEnd := len(line)
+			if gi+1 < len(setLocs) {
+				segEnd = setLocs[gi+1][0]
+			}
+			m := limitPerSetTimeRe.FindStringSubmatch(line[loc[1]:segEnd])
+			if m == nil {
+				continue
+			}
+			if perSetMin, ok := perSetMinutes(m[1], m[2]); ok && float64(sets)*perSetMin > maxStrengthMinutes {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// perSetMinutes 數字加單位換成分鐘（小時、鐘頭 × 60）；數字解析失敗回 false.
+func perSetMinutes(num, unit string) (float64, bool) {
+	n, err := strconv.ParseFloat(num, 64)
+	if err != nil {
+		return 0, false
+	}
+	if unit == "小時" || unit == "鐘頭" {
+		n *= 60
+	}
+	return n, true
+}
+
+// totalMinutesOverLimit [F1204-31] 句子寫的總時間超過重訓總分鐘上限（「深蹲 3組 共400分鐘」；組數退路只數組與秒，讀不到）.
+// 句子帶非重訓活動名（跑步、游泳…）時 Parse 讀到的時間屬於那個活動，不當重訓總時間（裁決 g#2）.
+func totalMinutesOverLimit(text string) bool {
+	p := Parse(text)
+	return (p.Activity == nil || isStrengthOrRowing(p.Activity)) && p.DurationMin > maxStrengthMinutes
+}
+
+// isStrengthOrRowing 活動是重訓或划船（與 NeedsStrengthAI 同一組名稱）.
+func isStrengthOrRowing(a *Activity) bool {
+	return a.Name == "重訓" || a.Name == "划船"
 }
 
 // literalOver re 的第 1 組數字（解析失敗、溢位不算）大於 limit；skipNext 內的字緊接在比對結果後面時不算（「3下午」）.
@@ -102,12 +163,12 @@ func literalOver(re *regexp.Regexp, s string, limit float64, skipNext string) bo
 	return false
 }
 
-// timedSingleOverLimit [F1204-26] 只有一個計時組：沒有活動名、恰好一個重訓動作詞、沒有組 / 下句型、不是「動作詞加重量加 1下」、
-// 沒有「N秒」，而時間換成秒超過每組秒數上限（「棒式 2小時」）.讀法同語料 oracle（strength_corpus_test.go）：動作詞加時間、沒有其他可數的 = 一個計時組.
-// 多個動作詞加總時間（「深蹲 硬舉 臥推 共2小時」）不是單一計時組，不判.
+// timedSingleOverLimit [F1204-26][F1204-31] 只有一個計時組：沒有活動名、詞表（含器材詞）命中且動作詞至多一個、沒有組 / 下句型、不是「動作詞加重量加 1下」、
+// 沒有「N秒」，而時間換成秒超過每組秒數上限（「棒式 2小時」「單槓懸吊 2小時」）.讀法同語料 oracle（strength_corpus_test.go）：詞加時間、沒有其他可數的 = 一個計時組.
+// 器材詞也算（裁決 g#1，決策 542908f9 ④）；多個動作詞加總時間（「深蹲 硬舉 臥推 共2小時」）不是單一計時組，不判.
 func timedSingleOverLimit(text, s string) bool {
 	p := Parse(text)
-	return p.Activity == nil && HasStrengthActionWord(text) && strengthActionWordCount(text) == 1 &&
+	return p.Activity == nil && HasStrengthLexicon(text) && strengthActionWordCount(text) <= 1 &&
 		!hasCountPattern(s) && !hasOneRepWithWeight(text) && !countSecondsRe.MatchString(s) &&
 		p.DurationMin*60 > maxExerciseSeconds
 }
