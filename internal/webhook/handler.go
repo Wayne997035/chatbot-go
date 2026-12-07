@@ -87,6 +87,7 @@ type WebhookHandler struct {
 	editStore     recordedit.Store     // [F33-25] 待確認的修改提議暫存；nil = 聊天修改紀錄停用
 	editPlanner   recordedit.Planner   // [F33-26] 修改規劃器（WithAssistant 內設定）；nil = 停用
 	subsOnce      sync.Once
+	fallbacks     intentFallbackCounts // [F1204-28] AI 先判斷的退路原因計數（零值可用；只在記憶體）
 }
 
 // 背景處理的上限：同時處理的批次與「處理中 + 排隊中」的批次（每批最大 1 MB）.

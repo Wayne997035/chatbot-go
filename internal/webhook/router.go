@@ -133,6 +133,7 @@ func (h *WebhookHandler) runLegacy(ctx context.Context, m *textMessage) bool {
 func (h *WebhookHandler) stepAIIntent(ctx context.Context, m *textMessage) bool {
 	res, fallback := h.classifyIntent(ctx, m)
 	if fallback != "" {
+		h.fallbacks.add(fallback) // [F1204-28] 8 種原因全計（含 log 不記的 disabled 與 fixed_command）
 		if fallback != fallbackDisabled && fallback != fallbackFixedCommand {
 			slog.InfoContext(ctx, "intent fallback to legacy", "fallback", fallback, reqid.Attr(ctx)) // [F1204-27] 補 req
 		}
