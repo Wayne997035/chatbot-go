@@ -233,7 +233,8 @@ func (c *Checker) checkWeatherWarnings(ctx context.Context) error {
 func (c *Checker) countySubs(ctx context.Context, county string) []alertsub.AlertSubscription {
 	subs, err := c.alertSubRepo.FindEnabledByTypeAndRegions(ctx, alertsub.TypeWeatherWarning, region.Areas(county))
 	if err != nil {
-		slog.Error("find weather warning subs", "county", county, "error", redact.Error(err))
+		// [F1208-60] 縣市名稱來自氣象署，寫進 log 前有長度上界.
+		slog.Error("find weather warning subs", "county", boundedAlertID(county), "error", redact.Error(err))
 		return nil
 	}
 	return subs
@@ -671,7 +672,8 @@ func (c *Checker) tooOld(kind, originTime string) bool {
 	if t, ok := parseCWATime(originTime); ok {
 		return c.now().Sub(t) > maxAlertAge
 	}
-	slog.Warn("unparsable alert time", "kind", kind, "value", originTime)
+	// [F1208-59] 氣象署原始字串寫進 log 前有長度上界.
+	slog.Warn("unparsable alert time", "kind", kind, "value", boundedAlertID(originTime))
 	return false
 }
 
