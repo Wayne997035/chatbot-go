@@ -134,12 +134,13 @@ func (h *WebhookHandler) stepAIIntent(ctx context.Context, m *textMessage) bool 
 	res, fallback := h.classifyIntent(ctx, m)
 	if fallback != "" {
 		if fallback != fallbackDisabled && fallback != fallbackFixedCommand {
-			slog.Info("intent fallback to legacy", "fallback", fallback)
+			slog.InfoContext(ctx, "intent fallback to legacy", "fallback", fallback, reqid.Attr(ctx)) // [F1204-27] 補 req
 		}
 		return h.runLegacy(ctx, m)
 	}
 	// [F1204-20] 反問卡閘門：分類成功（含快取命中）後、分派前；退路已在上面返回，不經閘門.
 	if clarifyGate(h, ctx, m, &res) {
+		logIntentRouted(ctx, &res, routeLogGate) // [F1204-27] 出卡與直接問答都記 gate
 		return true
 	}
 	return h.routeIntent(ctx, m, &res)

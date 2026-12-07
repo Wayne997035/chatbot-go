@@ -3,6 +3,7 @@ package webhook
 import (
 	"chatbot-go/internal/ai"
 	"chatbot-go/internal/intent"
+	"chatbot-go/internal/reqid"
 	"context"
 	"errors"
 	"log/slog"
@@ -57,7 +58,8 @@ func (h *WebhookHandler) classifyIntent(ctx context.Context, m *textMessage) (ou
 	cacheable := hints == (intent.Hints{})
 	if cacheable {
 		if res, hit := h.lookupIntentCache(ctx, m.text); hit {
-			slog.Info("intent classified", "intent", res.Intent, "confidence", res.Confidence, "cache", true)
+			// [F1204-27] 補 req：同一則訊息的 AI 路徑 log 與 text message handled 串得起來.
+			slog.InfoContext(ctx, "intent classified", "intent", res.Intent, "confidence", res.Confidence, "cache", true, reqid.Attr(ctx))
 			return res, ""
 		}
 	}
@@ -87,11 +89,13 @@ func (h *WebhookHandler) classifyIntent(ctx context.Context, m *textMessage) (ou
 		case errors.Is(err, intent.ErrUnavailable):
 			reason = fallbackUnavailable
 		}
-		slog.Warn("intent classify failed", "reason", reason, "latency_ms", time.Since(start).Milliseconds())
+		// [F1204-27] 補 req（用外層 ctx，cctx 只管分類逾時）.
+		slog.WarnContext(ctx, "intent classify failed", "reason", reason, "latency_ms", time.Since(start).Milliseconds(), reqid.Attr(ctx))
 		return out, reason
 	}
-	slog.Info("intent classified", "intent", res.Intent, "confidence", res.Confidence, "provider", res.Provider, "model", res.Model,
-		"latency_ms", time.Since(start).Milliseconds())
+	// [F1204-27] 補 req.
+	slog.InfoContext(ctx, "intent classified", "intent", res.Intent, "confidence", res.Confidence,
+		"provider", res.Provider, "model", res.Model, "latency_ms", time.Since(start).Milliseconds(), reqid.Attr(ctx))
 	if cacheable {
 		h.storeIntentCache(ctx, m.text, &res)
 	}
@@ -109,9 +113,12 @@ func (h *WebhookHandler) intentHints(ctx context.Context, m *textMessage) intent
 func (h *WebhookHandler) routeIntent(ctx context.Context, m *textMessage, res *intent.Decision) bool {
 	route, ok := intentRoutes[res.Intent]
 	if !ok || route.Handle == nil {
+		logIntentRouted(ctx, res, routeLogUnrouted) // [F1204-27]
 		return false
 	}
-	switch route.Handle(h, ctx, m, res) {
+	outcome := route.Handle(h, ctx, m, res)
+	logIntentRouted(ctx, res, routeLogName(outcome)) // [F1204-27]
+	switch outcome {
 	case routeHandled:
 		return true
 	default: // routeDeclined
