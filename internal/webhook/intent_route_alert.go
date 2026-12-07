@@ -40,10 +40,15 @@ func (h *WebhookHandler) routeListSubscriptions(ctx context.Context, m *textMess
 
 // routeWeatherWarningOn [F1204-17] 走既有訂閱流程（出縣市卡、進選地區狀態）.
 func (h *WebhookHandler) routeWeatherWarningOn(ctx context.Context, m *textMessage, d *intent.Decision) routeOutcome {
+	return alertRouteSubscribe(ctx, m, d, h.handleWeatherWarningSubscribe)
+}
+
+// alertRouteSubscribe 兩個「開啟」路由共用：信心不足 Declined；否則呼叫傳入的既有訂閱流程並回 Handled.
+func alertRouteSubscribe(ctx context.Context, m *textMessage, d *intent.Decision, subscribe func(ctx context.Context, userID, replyToken string)) routeOutcome {
 	if !alertRouteConfident(d) {
 		return routeDeclined
 	}
-	h.handleWeatherWarningSubscribe(ctx, m.userID, m.replyToken)
+	subscribe(ctx, m.userID, m.replyToken)
 	return routeHandled
 }
 
@@ -57,11 +62,7 @@ func (h *WebhookHandler) routeWeatherWarningOff(ctx context.Context, m *textMess
 
 // routeQuakeOn [F1204-17] 走既有地震海嘯訂閱流程，只對傳訊者.
 func (h *WebhookHandler) routeQuakeOn(ctx context.Context, m *textMessage, d *intent.Decision) routeOutcome {
-	if !alertRouteConfident(d) {
-		return routeDeclined
-	}
-	h.handleEarthquakeTsunamiSubscribe(ctx, m.userID, m.replyToken)
-	return routeHandled
+	return alertRouteSubscribe(ctx, m, d, h.handleEarthquakeTsunamiSubscribe)
 }
 
 // routeQuakeOff [F1204-17] 只出確認卡，不直接寫.

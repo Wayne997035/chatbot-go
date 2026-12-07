@@ -37,11 +37,17 @@ func aiT3cDecision(name, confidence string, args map[string]string) intent.Decis
 	return intent.Decision{Intent: name, Confidence: confidence, Args: args}
 }
 
+// aiT3cDecisionRef 同 aiT3cDecision，回指標給夾具用（Decision 96 bytes，傳值會觸發 hugeParam）.
+func aiT3cDecisionRef(name, confidence string, args map[string]string) *intent.Decision {
+	d := aiT3cDecision(name, confidence, args)
+	return &d
+}
+
 // aiT3cFixture 黃金檔夾具 + 固定回答的分類器.
-func aiT3cFixture(t *testing.T, res intent.Decision) (*legacyGoldenFixture, *aiT3cClassifier) {
+func aiT3cFixture(t *testing.T, res *intent.Decision) (*legacyGoldenFixture, *aiT3cClassifier) {
 	t.Helper()
 	f := newLegacyGoldenFixture(t)
-	c := &aiT3cClassifier{res: res}
+	c := &aiT3cClassifier{res: *res}
 	f.h.WithIntent(c)
 	return f, c
 }
@@ -97,7 +103,7 @@ func TestUpdateProfileRouteCorpus(t *testing.T) {
 			if isFixedCommand(tc.text) {
 				t.Fatalf("%q is a fixed command and never reaches the classifier", tc.text)
 			}
-			f, c := aiT3cFixture(t, aiT3cDecision(intent.UpdateProfile, intent.ConfidenceHigh, tc.args))
+			f, c := aiT3cFixture(t, aiT3cDecisionRef(intent.UpdateProfile, intent.ConfidenceHigh, tc.args))
 			f.send(t, tc.text)
 
 			got := aiT3cProfile(f)
@@ -124,7 +130,7 @@ func TestUpdateProfileRouteCorpus(t *testing.T) {
 			if isFixedCommand(tc.text) {
 				t.Fatalf("%q is a fixed command and never reaches the classifier", tc.text)
 			}
-			f, c := aiT3cFixture(t, tc.res)
+			f, c := aiT3cFixture(t, &tc.res)
 			f.send(t, tc.text)
 
 			if got := aiT3cProfile(f); got != (profile.Profile{}) {
@@ -198,7 +204,7 @@ func TestUpdateProfileRouteGuards(t *testing.T) {
 	route := intentRoutes[intent.UpdateProfile].Handle
 
 	t.Run("empty_args_declined", func(t *testing.T) {
-		f, _ := aiT3cFixture(t, aiT3cDecision(intent.UpdateProfile, intent.ConfidenceHigh, nil))
+		f, _ := aiT3cFixture(t, aiT3cDecisionRef(intent.UpdateProfile, intent.ConfidenceHigh, nil))
 		d := aiT3cDecision(intent.UpdateProfile, intent.ConfidenceHigh, nil)
 		if got := route(f.h, context.Background(), aiT3cMessage("體重 70"), &d); got != routeDeclined {
 			t.Errorf("route = %v, want routeDeclined", got)
@@ -213,7 +219,7 @@ func TestUpdateProfileRouteGuards(t *testing.T) {
 	})
 	t.Run("non_numeric_declined", func(t *testing.T) {
 		args := map[string]string{"weight_kg": "abc"}
-		f, _ := aiT3cFixture(t, aiT3cDecision(intent.UpdateProfile, intent.ConfidenceHigh, args))
+		f, _ := aiT3cFixture(t, aiT3cDecisionRef(intent.UpdateProfile, intent.ConfidenceHigh, args))
 		d := aiT3cDecision(intent.UpdateProfile, intent.ConfidenceHigh, args)
 		if got := route(f.h, context.Background(), aiT3cMessage("體重 70"), &d); got != routeDeclined {
 			t.Errorf("route = %v, want routeDeclined", got)
@@ -227,7 +233,7 @@ func TestUpdateProfileRouteGuards(t *testing.T) {
 		}
 	})
 	t.Run("profile_repo_nil", func(t *testing.T) {
-		f, _ := aiT3cFixture(t, aiT3cDecision(intent.UpdateProfile, intent.ConfidenceHigh, map[string]string{"weight_kg": "70"}))
+		f, _ := aiT3cFixture(t, aiT3cDecisionRef(intent.UpdateProfile, intent.ConfidenceHigh, map[string]string{"weight_kg": "70"}))
 		f.h.profileRepo = nil
 		turn := f.send(t, "體重 70")
 
@@ -239,7 +245,7 @@ func TestUpdateProfileRouteGuards(t *testing.T) {
 		}
 	})
 	t.Run("erased_before_processing", func(t *testing.T) {
-		f, _ := aiT3cFixture(t, aiT3cDecision(intent.UpdateProfile, intent.ConfidenceHigh, nil))
+		f, _ := aiT3cFixture(t, aiT3cDecisionRef(intent.UpdateProfile, intent.ConfidenceHigh, nil))
 		markErased(t, f.h.erased, context.Background(), fromUser["userId"])
 		d := aiT3cDecision(intent.UpdateProfile, intent.ConfidenceHigh, map[string]string{"weight_kg": "70"})
 
@@ -254,7 +260,7 @@ func TestUpdateProfileRouteGuards(t *testing.T) {
 		}
 	})
 	t.Run("low_confidence_declined", func(t *testing.T) {
-		f, _ := aiT3cFixture(t, aiT3cDecision(intent.UpdateProfile, intent.ConfidenceLow, nil))
+		f, _ := aiT3cFixture(t, aiT3cDecisionRef(intent.UpdateProfile, intent.ConfidenceLow, nil))
 		d := aiT3cDecision(intent.UpdateProfile, intent.ConfidenceLow, map[string]string{"weight_kg": "65"})
 
 		got := route(f.h, context.Background(), aiT3cMessage("我最近瘦到 65公斤"), &d)

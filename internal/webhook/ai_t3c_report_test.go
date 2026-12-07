@@ -53,7 +53,7 @@ func TestShowReportRoute(t *testing.T) {
 			if isFixedCommand(tc.text) {
 				t.Fatalf("%q is a fixed command and never reaches the classifier", tc.text)
 			}
-			f, c := aiT3cFixture(t, aiT3cDecision(intent.ShowReport, intent.ConfidenceHigh, map[string]string{"report": tc.report}))
+			f, c := aiT3cFixture(t, aiT3cDecisionRef(intent.ShowReport, intent.ConfidenceHigh, map[string]string{"report": tc.report}))
 			f.send(t, tc.text)
 			if len(f.api.replies) != 1 {
 				t.Fatalf("replies = %d, want 1", len(f.api.replies))
@@ -72,7 +72,7 @@ func TestShowReportRoute(t *testing.T) {
 
 	t.Run("report_not_in_table", func(t *testing.T) {
 		for _, args := range []map[string]string{{"report": "monthly"}, {"report": ""}, {}} {
-			f, _ := aiT3cFixture(t, aiT3cDecision(intent.ShowReport, intent.ConfidenceHigh, args))
+			f, _ := aiT3cFixture(t, aiT3cDecisionRef(intent.ShowReport, intent.ConfidenceHigh, args))
 			d := aiT3cDecision(intent.ShowReport, intent.ConfidenceHigh, args)
 			if got := intentRoutes[intent.ShowReport].Handle(f.h, context.Background(), aiT3cMessage("月統計"), &d); got != routeDeclined {
 				t.Errorf("args %v: route = %v, want routeDeclined", args, got)
@@ -94,7 +94,7 @@ func TestShowReportRoute(t *testing.T) {
 		}
 		for _, tc := range nils {
 			t.Run(tc.name, func(t *testing.T) {
-				f, _ := aiT3cFixture(t, aiT3cDecision(intent.ShowReport, intent.ConfidenceHigh, map[string]string{"report": tc.report}))
+				f, _ := aiT3cFixture(t, aiT3cDecisionRef(intent.ShowReport, intent.ConfidenceHigh, map[string]string{"report": tc.report}))
 				tc.unset(f)
 				d := aiT3cDecision(intent.ShowReport, intent.ConfidenceHigh, map[string]string{"report": tc.report})
 				if got := intentRoutes[intent.ShowReport].Handle(f.h, context.Background(), aiT3cMessage("統計"), &d); got != routeDeclined {
@@ -108,7 +108,7 @@ func TestShowReportRoute(t *testing.T) {
 		}
 	})
 	t.Run("low_confidence_declined", func(t *testing.T) {
-		f, _ := aiT3cFixture(t, aiT3cDecision(intent.ShowReport, intent.ConfidenceLow, nil))
+		f, _ := aiT3cFixture(t, aiT3cDecisionRef(intent.ShowReport, intent.ConfidenceLow, nil))
 		d := aiT3cDecision(intent.ShowReport, intent.ConfidenceLow, map[string]string{"report": "week_stats"})
 		if got := intentRoutes[intent.ShowReport].Handle(f.h, context.Background(), aiT3cMessage("週統計"), &d); got != routeDeclined {
 			t.Errorf("route = %v, want routeDeclined", got)
@@ -118,7 +118,7 @@ func TestShowReportRoute(t *testing.T) {
 		}
 	})
 	t.Run("read_error_same_as_button", func(t *testing.T) {
-		f, c := aiT3cFixture(t, aiT3cDecision(intent.ShowReport, intent.ConfidenceHigh, map[string]string{"report": "week_stats"}))
+		f, c := aiT3cFixture(t, aiT3cDecisionRef(intent.ShowReport, intent.ConfidenceHigh, map[string]string{"report": "week_stats"}))
 		f.h.workoutRepo = aiT3cFailingWorkouts{WorkoutStore: f.workouts}
 		d := aiT3cDecision(intent.ShowReport, intent.ConfidenceHigh, map[string]string{"report": "week_stats"})
 		if got := intentRoutes[intent.ShowReport].Handle(f.h, context.Background(), aiT3cMessage("週統計"), &d); got != routeHandled {
@@ -142,7 +142,7 @@ func TestShowHelpRoute(t *testing.T) {
 			if isFixedCommand(text) {
 				t.Fatalf("%q is a fixed command and never reaches the classifier", text)
 			}
-			f, c := aiT3cFixture(t, aiT3cDecision(intent.ShowHelp, intent.ConfidenceHigh, nil))
+			f, c := aiT3cFixture(t, aiT3cDecisionRef(intent.ShowHelp, intent.ConfidenceHigh, nil))
 			turn := f.send(t, text)
 
 			if len(turn.Replies) != 1 || len(turn.Replies[0]) != 1 {
@@ -154,7 +154,7 @@ func TestShowHelpRoute(t *testing.T) {
 			}
 			var wantQuick []string
 			for _, it := range helpQuickReplies() {
-				wantQuick = append(wantQuick, aiT3cQuickText(t, it))
+				wantQuick = append(wantQuick, aiT3cQuickText(t, &it))
 			}
 			if !slices.Equal(msg.QuickReplies, wantQuick) {
 				t.Fatalf("quick replies = %v, want %v", msg.QuickReplies, wantQuick)
@@ -165,7 +165,7 @@ func TestShowHelpRoute(t *testing.T) {
 		})
 	}
 	t.Run("low_confidence_declined", func(t *testing.T) {
-		f, _ := aiT3cFixture(t, aiT3cDecision(intent.ShowHelp, intent.ConfidenceLow, nil))
+		f, _ := aiT3cFixture(t, aiT3cDecisionRef(intent.ShowHelp, intent.ConfidenceLow, nil))
 		d := aiT3cDecision(intent.ShowHelp, intent.ConfidenceLow, nil)
 		if got := intentRoutes[intent.ShowHelp].Handle(f.h, context.Background(), aiT3cMessage("功能"), &d); got != routeDeclined {
 			t.Errorf("route = %v, want routeDeclined", got)
@@ -177,7 +177,7 @@ func TestShowHelpRoute(t *testing.T) {
 }
 
 // aiT3cQuickText 快速回覆項目經 JSON 轉成與夾具解析相同的字串形式.
-func aiT3cQuickText(t *testing.T, item models.QuickReplyItem) string {
+func aiT3cQuickText(t *testing.T, item *models.QuickReplyItem) string {
 	t.Helper()
 	raw, err := json.Marshal(item)
 	if err != nil {

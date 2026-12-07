@@ -38,11 +38,17 @@ func aiT3dWeatherSay(t *testing.T, f *intentFixture, text string) string {
 	return f.api.lastReply(t)
 }
 
+// aiT3dDecisionRef 同 aiT3dDecision，回指標給夾具用（Decision 96 bytes，傳值會觸發 hugeParam）.
+func aiT3dDecisionRef(name, confidence string, args map[string]string) *intent.Decision {
+	d := aiT3dDecision(name, confidence, args)
+	return &d
+}
+
 // aiT3dWeatherFixture 地名服務對任何地名回 results；分類器固定回 d.
-func aiT3dWeatherFixture(t *testing.T, d intent.Decision, results []geocoding.GeocodeResult) (*intentFixture, *recordingGeocoder, *aiT3dClassifier) {
+func aiT3dWeatherFixture(t *testing.T, d *intent.Decision, results []geocoding.GeocodeResult) (*intentFixture, *recordingGeocoder, *aiT3dClassifier) {
 	t.Helper()
 	f, geo := newGeoFixture(t, "", results)
-	c := &aiT3dClassifier{d: d}
+	c := &aiT3dClassifier{d: *d}
 	f.h.WithIntent(c)
 	return f, geo, c
 }
@@ -80,7 +86,7 @@ func TestWeatherQueryOnlyExtractedPlace(t *testing.T) {
 			if conf == "" {
 				conf = intent.ConfidenceHigh
 			}
-			f, geo, c := aiT3dWeatherFixture(t, aiT3dDecision(intent.WeatherQuery, conf, args), tc.results)
+			f, geo, c := aiT3dWeatherFixture(t, aiT3dDecisionRef(intent.WeatherQuery, conf, args), tc.results)
 			reply := aiT3dWeatherSay(t, f, tc.text)
 			if c.calls != 1 {
 				t.Errorf("classifier calls = %d, want 1", c.calls)
@@ -126,7 +132,7 @@ func TestWeatherQueryOnlyExtractedPlace(t *testing.T) {
 			if !tc.noPlaceKey {
 				args["place"] = tc.place
 			}
-			f, geo, _ := aiT3dWeatherFixture(t, aiT3dDecision(intent.WeatherQuery, intent.ConfidenceHigh, args), tc.results)
+			f, geo, _ := aiT3dWeatherFixture(t, aiT3dDecisionRef(intent.WeatherQuery, intent.ConfidenceHigh, args), tc.results)
 			d := aiT3dDecision(intent.WeatherQuery, intent.ConfidenceHigh, args)
 			m := &textMessage{userID: "U1", text: strings.ReplaceAll(tc.text, "臺", "台"), replyToken: "tok"}
 			got := route(f.h, context.Background(), m, &d)

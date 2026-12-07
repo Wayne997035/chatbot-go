@@ -12,10 +12,10 @@ import (
 )
 
 // aiT3dAlertFixture 分類器固定回 d；已訂閱天氣特報（台北市）與地震海嘯的 U1 由呼叫端決定.
-func aiT3dAlertFixture(t *testing.T, d intent.Decision) (*intentFixture, *aiT3dClassifier) {
+func aiT3dAlertFixture(t *testing.T, d *intent.Decision) (*intentFixture, *aiT3dClassifier) {
 	t.Helper()
 	f := newIntentFixture(t, "")
-	c := &aiT3dClassifier{d: d}
+	c := &aiT3dClassifier{d: *d}
 	f.h.WithIntent(c)
 	return f, c
 }
@@ -32,7 +32,7 @@ func aiT3dAlertSay(t *testing.T, f *intentFixture, text string) string {
 
 // [F1204-17] 開關訂閱 4 個意圖與 list_subscriptions：關閉只出確認卡、開啟走既有流程、列表只讀、讀取失敗轉問答、低信心不動作.
 func TestSubscriptionIntentRoutes(t *testing.T) {
-	high := func(name string) intent.Decision { return aiT3dDecision(name, intent.ConfidenceHigh, nil) }
+	high := func(name string) *intent.Decision { return aiT3dDecisionRef(name, intent.ConfidenceHigh, nil) }
 
 	t.Run("quake_off_confirm", func(t *testing.T) {
 		f, _ := aiT3dAlertFixture(t, high(intent.QuakeOff))
@@ -129,12 +129,12 @@ func TestSubscriptionIntentRoutes(t *testing.T) {
 
 	t.Run("quake_on_low", func(t *testing.T) {
 		low := aiT3dDecision(intent.QuakeOn, intent.ConfidenceLow, nil)
-		f, _ := aiT3dAlertFixture(t, low)
+		f, _ := aiT3dAlertFixture(t, &low)
 		aiT3dAlertSay(t, f, "地震通知是什麼")
 		if len(f.subs.writes) != 0 {
 			t.Errorf("low confidence must not write (pipeline): %v", f.subs.writes)
 		}
-		g, _ := aiT3dAlertFixture(t, low)
+		g, _ := aiT3dAlertFixture(t, &low)
 		m := &textMessage{userID: "U1", text: "地震通知是什麼", replyToken: "tok"}
 		if got := intentRoutes[intent.QuakeOn].Handle(g.h, context.Background(), m, &low); got != routeDeclined {
 			t.Errorf("route = %v, want routeDeclined", got)
