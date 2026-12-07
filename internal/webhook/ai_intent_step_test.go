@@ -284,7 +284,7 @@ func TestNotMigratedIntentUsesOldDispatch(t *testing.T) {
 		}
 	})
 	t.Run("new intents the old dispatch does not know go to the assistant", func(t *testing.T) {
-		for _, name := range []string{intent.AskQuestion, intent.Chitchat, intent.ShowHelp, intent.None} {
+		for _, name := range []string{intent.AskQuestion, intent.Chitchat, intent.None} {
 			fx := setup(t, aiT2Decision(name, intent.ConfidenceHigh))
 			qaBefore := len(fx.f.qa.asked)
 			fx.f.sayAs(t, "U1", "跑步 會消耗比較多就對了")

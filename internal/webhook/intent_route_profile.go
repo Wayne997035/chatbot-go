@@ -1,21 +1,112 @@
 package webhook
 
 import (
+	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/intent"
 	"context"
+	"math"
+	"strconv"
 )
 
-// 身體資料、報表、說明類意圖的 route（T3c 擁有）[F1204-03]：目前都是 stub，一律 routeDeclined，不寫入、不回覆.
+// 身體資料、報表、說明類意圖的 route（T3c 擁有）[F1204-14][F1204-15]：
+// 三條路由的第一步都是 profileRouteConfident（非 high → routeDeclined，且在那之前不讀任何 handler 欄位）；
+// 前置不成立一律 routeDeclined（交問答），NEVER routeNotMigrated；AI 輸出的字串不進回覆文字.
 
-func (*WebhookHandler) routeUpdateProfile(context.Context, *textMessage, *intent.Decision) routeOutcome {
-	return routeNotMigrated
+// profileRouteConfident 防呆：只有 high 才處理（窄字集否決與低信心反問在分派前的閘門，裁決 c-L1、c-L2）.
+func profileRouteConfident(d *intent.Decision) bool {
+	return d.Confidence == intent.ConfidenceHigh
 }
 
-func (*WebhookHandler) routeShowReport(context.Context, *textMessage, *intent.Decision) routeOutcome {
-	return routeNotMigrated
+// profileRouteParseArgs [F1204-14] 把 AI 給的 args（T1 Parse 已驗過在原文且在範圍）轉成 ProfileUpdate，只含 AI 給的欄位.
+// 任一鍵轉型失敗，或一個欄位都沒有 → ok=false.
+func profileRouteParseArgs(args map[string]string) (fitness.ProfileUpdate, bool) {
+	var u fitness.ProfileUpdate
+	n := 0
+	if v, ok := args["weight_kg"]; ok {
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil {
+			return fitness.ProfileUpdate{}, false
+		}
+		u.WeightKG = f
+		n++
+	}
+	if v, ok := args["height_cm"]; ok {
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil {
+			return fitness.ProfileUpdate{}, false
+		}
+		u.HeightCM = f
+		n++
+	}
+	if v, ok := args["age"]; ok {
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil || f != math.Trunc(f) || f > math.MaxInt32 {
+			return fitness.ProfileUpdate{}, false
+		}
+		u.Age = int(f)
+		n++
+	}
+	if v, ok := args["sex"]; ok {
+		u.Sex = v
+		n++
+	}
+	if n == 0 {
+		return fitness.ProfileUpdate{}, false
+	}
+	return u, true
 }
 
-// routeShowHelp 與 routeShowReport 同為讀類意圖，stub 階段共用同一個結果；T3c 各自實作.
+// routeUpdateProfile [F1204-14] high 且 args 轉得出 → 經既有 updateProfile 寫入（刪除守門與原子 Merge 都在裡面）；否則 Declined → 問答.
+func (h *WebhookHandler) routeUpdateProfile(ctx context.Context, m *textMessage, d *intent.Decision) routeOutcome {
+	if !profileRouteConfident(d) {
+		return routeDeclined
+	}
+	update, ok := profileRouteParseArgs(d.Args)
+	if !ok {
+		return routeDeclined
+	}
+	h.updateProfile(ctx, m.userID, m.replyToken, &update)
+	return routeHandled
+}
+
+// routeShowReport [F1204-15] report 封閉值對映既有四個回覆函式；對應 repo 沒接或值不在表內 → Declined → 問答.
+// 讀取失敗由既有函式自己回固定失敗句（與按鈕一致，裁決 c-L4）.
+func (h *WebhookHandler) routeShowReport(ctx context.Context, m *textMessage, d *intent.Decision) routeOutcome {
+	if !profileRouteConfident(d) {
+		return routeDeclined
+	}
+	switch d.Args["report"] {
+	case "today_stats":
+		if h.workoutRepo == nil {
+			return routeDeclined
+		}
+		h.replyTodayStats(ctx, m.userID, m.replyToken)
+	case "week_stats":
+		if h.workoutRepo == nil {
+			return routeDeclined
+		}
+		h.replyWeekStats(ctx, m.userID, m.replyToken)
+	case "today_meals":
+		if h.mealRepo == nil {
+			return routeDeclined
+		}
+		h.replyToday(ctx, m.userID, m.replyToken)
+	case "profile":
+		if h.profileRepo == nil {
+			return routeDeclined
+		}
+		h.replyProfile(ctx, m.userID, m.replyToken)
+	default:
+		return routeDeclined
+	}
+	return routeHandled
+}
+
+// routeShowHelp [F1204-15] 與「說明」按鈕同一則回覆（helpMessage + helpQuickReplies）.
 func (h *WebhookHandler) routeShowHelp(ctx context.Context, m *textMessage, d *intent.Decision) routeOutcome {
-	return h.routeShowReport(ctx, m, d)
+	if !profileRouteConfident(d) {
+		return routeDeclined
+	}
+	_ = h.line.ReplyText(ctx, m.replyToken, helpMessage, helpQuickReplies()...)
+	return routeHandled
 }
