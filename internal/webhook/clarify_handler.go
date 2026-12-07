@@ -4,6 +4,7 @@ import (
 	"chatbot-go/internal/conversation"
 	"chatbot-go/internal/intent"
 	"chatbot-go/internal/models"
+	"chatbot-go/internal/redact"
 	"context"
 	"log/slog"
 	"maps"
@@ -116,7 +117,7 @@ func (h *WebhookHandler) askIntentClarify(ctx context.Context, m *textMessage, d
 		return true
 	}
 	if err != nil {
-		slog.Error("set intent clarify state", "error", err)
+		slog.Error("set intent clarify state", "error", redact.Error(err))
 		h.answer(ctx, m.userID, m.text, m.replyToken, m.editTried)
 		return true
 	}
