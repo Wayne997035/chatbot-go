@@ -137,10 +137,10 @@ func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool 
 	if nutrition.LooksLikePlan(m.text) {
 		return h.guideOrPass(ctx, m, sport, exitPlan, aiSkipped)
 	}
-	// [F1203-53] 動作詞加重量但完全沒有可數的東西（「我今天深蹲60公斤」）：回問組數、不寫入；
-	// 日期與計畫句已在前面判過，所以未來日與計畫不會被問.
+	// [F1203-53] 動作詞加重量但完全沒有可數的東西（「我今天深蹲60公斤」）：回問組數、不寫入；日期與計畫句已在前面判過.
+	// [F1204-32] 決策 542908f9：重量超限（「深蹲 600公斤」）先拒收，不先問組數.
 	if fitness.NeedsSetsAnswer(m.text) {
-		h.askStrengthSets(ctx, m)
+		h.askStrengthSetsOrReject(ctx, m)
 		return true
 	}
 	// [F1203-39] 有動作詞卻沒有任何數字：AI 不可能產生合法明細（估算會被擋），不燒額度與等待，直接放行.
@@ -204,6 +204,16 @@ func (h *WebhookHandler) replyOverLimit(ctx context.Context, m *textMessage, aiS
 	_ = h.line.ReplyText(ctx, m.replyToken, implausibleWorkoutMessage, activityQuickReplies()...)
 	logWorkoutNotRecorded(exitImplausible, aiState, m.text)
 	return true
+}
+
+// askStrengthSetsOrReject [F1204-32] 回問組數之前先判上限（決策 542908f9）：超限走 replyOverLimit（不叫重訓 AI、不建回問狀態，
+// log 的 ai 欄 = skipped 因為 AI 沒被叫），否則照舊回問組數.不另判 fallbackOK：NeedsSetsAnswer 已要求動作詞（詞表的子集）.
+func (h *WebhookHandler) askStrengthSetsOrReject(ctx context.Context, m *textMessage) {
+	if fitness.ExceedsStrengthLimits(m.text) {
+		h.replyOverLimit(ctx, m, aiSkipped)
+		return
+	}
+	h.askStrengthSets(ctx, m)
 }
 
 // dayRoute [F1203-37] strengthStep 最前面的日期判斷：stop=true 時 handled 就是 strengthStep 的回傳值.
