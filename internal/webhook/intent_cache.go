@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/intent"
 	"context"
 	"crypto/sha256"
@@ -17,7 +18,7 @@ import (
 //   - 鍵 = SHA-256(去頭尾空白的原文)，不含 userID（同一句話對任何人分類結果相同，也不會洩漏誰說了什麼）.
 //   - 值 = 驗證過的分類契約 JSON（意圖、信心、alt、also_ask、args）[F1207-04]；args 可能含原文子字串
 //     （weather_query.place、add_to_meal.food，經 Parse 驗證只要求是原文子字串、各 ≤50 字，短句時可能等於整句原文），不含 userID；命中時重新過 intent.Parse，壞值當沒命中.
-//   - update_profile 的結果不入快取（args 帶身體數字）；失敗不快取；上一輪助理提議改紀錄的肯定短句（旗標為真）不查也不存（分類取決於對話）.
+//   - update_profile 的結果不入快取（args 帶身體數字）；[F1207-07] args 任一值含身體數值也不入快取；失敗不快取；上一輪助理提議改紀錄的肯定短句（旗標為真）不查也不存（分類取決於對話）.
 //   - Redis nil 或出錯 = 不快取，直接問 AI（沿用 nutrition/estcache.go 的降級做法）.
 const (
 	intentCachePrefix = "intentcls:v1:"
@@ -36,8 +37,19 @@ func intentCacheKey(text string) string {
 }
 
 // cachableIntent 這個分類結果可不可以進快取.
+// [F1207-07] args 任一值含身體數值也不入快取（讀寫兩端都經過這裡，舊值命中也拒）.
 func cachableIntent(res *intent.Decision) bool {
-	return res.Intent != intent.UpdateProfile
+	return res.Intent != intent.UpdateProfile && !argsHaveBodyData(res.Args)
+}
+
+// argsHaveBodyData [F1207-07] args 任一值含身體數值（體重、身高、年齡）= true.
+func argsHaveBodyData(args map[string]string) bool {
+	for _, v := range args {
+		if fitness.HasBodyData(v) {
+			return true
+		}
+	}
+	return false
 }
 
 // encodeIntentCache 分類契約的 JSON（和模型輸出同形，所以讀回來可以直接用 intent.Parse 重新驗證）.
