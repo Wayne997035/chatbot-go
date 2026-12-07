@@ -439,6 +439,20 @@ func TestWriteVetoNarrowWords(t *testing.T) {
 		}
 	})
 
+	// [F1207-06] 小問號 U+FE56 是問號的相容字形，同樣要被否決.
+	t.Run("small_question_mark", func(t *testing.T) {
+		spy := aiT3eSpy(t, intent.UpdateProfile, true)
+		d := aiT3eHigh(intent.UpdateProfile)
+		d.Args = map[string]string{"weight_kg": "70"}
+		f := newAiT3eFix(t, d)
+		f.say(t, "體重70﹖")
+		aiT3eWantCard(t, f, "更新身體資料", aiT3eAskOnly, aiT3eCancel)
+		if spy.n() != 0 {
+			t.Errorf("update_profile route calls = %d, want 0", spy.n())
+		}
+		aiT3eWantNoWrites(t, f)
+	})
+
 	t.Run("out_of_scope_write_not_vetoed", func(t *testing.T) {
 		spy := aiT3eSpy(t, intent.QuakeOn, true)
 		f := newAiT3eFix(t, aiT3eHigh(intent.QuakeOn))
