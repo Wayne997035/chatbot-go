@@ -2,8 +2,15 @@ package webhook
 
 import (
 	"chatbot-go/internal/intent"
+	"chatbot-go/internal/models"
+	"chatbot-go/internal/redact"
 	"chatbot-go/internal/storage/database/alertsub"
+	"chatbot-go/internal/subscription"
 	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+	"unicode/utf8"
 )
 
 // 天氣與訂閱類意圖的 route（T3d 擁有）[F1204-16][F1204-17]：高信心才處理；前置不成立一律 routeDeclined（交問答，絕不回 legacy）.
@@ -74,4 +81,111 @@ func (h *WebhookHandler) routeQuakeOff(ctx context.Context, m *textMessage, d *i
 		return routeDeclined
 	}
 	return alertRouteOutcome(h.intentConfirmClose(ctx, m, alertsub.TypeEarthquakeTsunami))
+}
+
+// [F1204-30] 列表（intentList）與關閉確認卡（intentConfirmClose）用的兩個常數.
+const (
+	// maxListedRegions 「我開了什麼」最多列出幾個地區，其餘寫「等 N 個地區」.
+	maxListedRegions = 10
+	// intentCloseLabel 關閉確認卡唯一的按鈕.
+	intentCloseLabel = "確認關閉"
+)
+
+// subscriptionItem 傳訊者的某一種訂閱；沒有這筆或 Enabled=false 都算沒開. 讀取失敗回 err（呼叫端不得當成沒開）.
+func (h *WebhookHandler) subscriptionItem(ctx context.Context, userID, alertType string) (item subscription.Item, on bool, err error) {
+	items, err := h.subscriptions().List(ctx, userID)
+	if err != nil {
+		return subscription.Item{}, false, err
+	}
+	for _, it := range items {
+		if it.AlertType == alertType {
+			return it, it.Enabled, nil
+		}
+	}
+	return subscription.Item{}, false, nil
+}
+
+// intentList [F30-62] 「我現在開了什麼通知」：固定樣板列出傳訊者的訂閱，只讀不寫.
+func (h *WebhookHandler) intentList(ctx context.Context, m *textMessage) bool {
+	items, err := h.subscriptions().List(ctx, m.userID)
+	if err != nil {
+		// 讀不到不能回「未開啟」，交給後面的問答.
+		slog.Error("intent list subscriptions", "error", redact.Error(err))
+		return false
+	}
+	weatherOn, quakeOn := false, false
+	var regions []string
+	for _, it := range items {
+		switch {
+		case it.AlertType == alertsub.TypeWeatherWarning && it.Enabled:
+			weatherOn, regions = true, it.Regions
+		case it.AlertType == alertsub.TypeEarthquakeTsunami && it.Enabled:
+			quakeOn = true
+		}
+	}
+	var b strings.Builder
+	b.WriteString("目前的通知設定：\n天氣特報：")
+	var buttons []models.QuickReplyItem
+	if weatherOn {
+		b.WriteString("已開啟（地區：" + listRegions(regions) + "）")
+		buttons = append(buttons, models.MessageItem(truncateLabel("關閉天氣特報", maxQuickReplyLabelLen), keywordWeatherWarningOff))
+	} else {
+		b.WriteString("未開啟")
+		buttons = append(buttons, models.MessageItem(truncateLabel("開啟天氣特報", maxQuickReplyLabelLen), keywordWeatherWarningOn))
+	}
+	b.WriteString("\n地震海嘯警告：")
+	if quakeOn {
+		b.WriteString("已開啟")
+		buttons = append(buttons, models.MessageItem(truncateLabel("關閉地震海嘯警告", maxQuickReplyLabelLen), keywordQuakeOff))
+	} else {
+		b.WriteString("未開啟")
+		buttons = append(buttons, models.MessageItem(truncateLabel("開啟地震海嘯警告", maxQuickReplyLabelLen), keywordQuakeOn))
+	}
+	_ = h.line.ReplyText(ctx, m.replyToken, b.String(), buttons...)
+	return true
+}
+
+// listRegions 地區清單；太多時只列前幾個.
+func listRegions(regions []string) string {
+	if len(regions) <= maxListedRegions {
+		return strings.Join(regions, "、")
+	}
+	return strings.Join(regions[:maxListedRegions], "、") + fmt.Sprintf(" 等 %d 個地區", len(regions))
+}
+
+// intentConfirmClose [F30-62] 關閉類：先讀狀態；沒開就說沒開，有開就出確認卡，不寫入.
+// 確認卡只有一個快速回覆，文字就是固定的關閉指令，按下去由既有的關閉指令處理（不再叫 AI）.
+func (h *WebhookHandler) intentConfirmClose(ctx context.Context, m *textMessage, alertType string) bool {
+	item, on, err := h.subscriptionItem(ctx, m.userID, alertType)
+	if err != nil {
+		slog.Error("intent read subscription", "alertType", alertType, "error", redact.Error(err))
+		return false
+	}
+	name, command, prompt := "地震海嘯警告", keywordQuakeOff, "要關閉地震海嘯警告通知嗎？"
+	if alertType == alertsub.TypeWeatherWarning {
+		name, command, prompt = "天氣特報", keywordWeatherWarningOff, "要關閉天氣特報通知嗎？"
+		if on {
+			prompt += "目前訂閱的地區：" + listRegions(item.Regions) + "，關閉後這些地區都會取消。"
+		}
+	}
+	if !on {
+		_ = h.line.ReplyText(ctx, m.replyToken, "目前沒有開啟"+name)
+		return true
+	}
+	_ = h.line.ReplyText(ctx, m.replyToken, prompt,
+		models.MessageItem(truncateLabel(intentCloseLabel, maxQuickReplyLabelLen), command))
+	return true
+}
+
+// intentWeatherQuery [F30-62] weather_query：地名必須是傳訊者原文的子字串、2~50 字；走精確 → 模糊 → 地名服務.
+// 查不到回 false（交給問答），這一步不回「找不到」.
+func (h *WebhookHandler) intentWeatherQuery(ctx context.Context, m *textMessage, place string) bool {
+	// [F302-01] 與 router.go 對原文的轉換相同（臺→台），否則 AI 回「臺北」時比不上已轉換的 m.text.
+	place = strings.ReplaceAll(strings.TrimSpace(place), "臺", "台")
+	n := utf8.RuneCountInString(place)
+	if n < minPlaceQueryRunes || n > maxPlaceQueryRunes || !strings.Contains(m.text, place) {
+		return false
+	}
+	// [F30-66][F38-03] 只有 AI 抽出（且是原文子字串）的地名才送地名服務；用 geocodeExtracted（唯一且非公車站直接回天氣）；單打短句原文一律不送地名服務 [F1204-09].
+	return h.replyWeatherQuery(ctx, m.userID, place, m.replyToken, geocodeExtracted)
 }

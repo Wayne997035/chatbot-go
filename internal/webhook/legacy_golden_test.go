@@ -39,6 +39,8 @@ var legacyGoldenUpdate = flag.Bool("update", false, "rewrite testdata/legacy_gol
 const (
 	legacyGoldenCorpusFile = "../intent/testdata/corpus.json"
 	legacyGoldenFile       = "testdata/legacy_golden.json"
+	// legacyGoldenRowCount 黃金檔與語料恰有的列數；增刪列等於改了 b083edf 快照範圍，要在 b083edf 重錄並經決策.
+	legacyGoldenRowCount = 171
 	// legacyGoldenOverrideTicket override 列的標記（GTD 7334212e）.
 	legacyGoldenOverrideTicket = "7334212e"
 	// legacyGoldenQAAnswer 問答 fake 的固定回答.
@@ -602,6 +604,10 @@ func TestLegacyGolden(t *testing.T) {
 	}
 	golden := legacyGoldenLoad(t)
 	legacyGoldenCheckStructure(t, corpus, golden)
+	// [F1204-30] 語料與黃金檔同步增刪列時，上面兩邊相等的檢查抓不到；列數釘死.
+	if len(golden) != legacyGoldenRowCount {
+		t.Fatalf("golden has %d rows, want exactly legacyGoldenRowCount=%d (rows added or removed in both files)", len(golden), legacyGoldenRowCount)
+	}
 	raw, err := os.ReadFile(legacyGoldenFile)
 	if err != nil {
 		t.Fatalf("read golden: %v", err)
