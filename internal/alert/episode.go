@@ -46,7 +46,8 @@ func (e *episodes) start(ctx context.Context, key string, now time.Time) string 
 
 // startTTL [F30-43] 同 start，但標記存活時間由呼叫端決定（低溫明細的抓取間隔可由設定拉長）.
 func (e *episodes) startTTL(ctx context.Context, key string, now time.Time, ttl time.Duration) string {
-	key = episodeKeyPrefix + key
+	// [F1208-63] 鍵由氣象署字串組成，存進 Redis / 記憶體前有長度上界；正常鍵原樣.
+	key = episodeKeyPrefix + boundedAlertID(key)
 	fresh := strconv.FormatInt(now.Unix(), 10)
 	if e.redis != nil {
 		v, err := e.redisStart(ctx, key, fresh, ttl)
