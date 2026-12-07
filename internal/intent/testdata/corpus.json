@@ -447,7 +447,7 @@
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 筆,回 implausibleWorkoutMessage",
-    "ai_off_want": "實測(b083edf):規則記重訓 1 分鐘(忽略 1000 公斤),不回 implausibleWorkoutMessage〔oracle:拒收 0 筆〕"
+    "ai_off_want": "決策 506208d7 後:0 筆、回 implausibleWorkoutMessage(b083edf 實測曾為:規則記重訓 1 分鐘、忽略 1000 公斤)"
   },
   {
     "id": "C31",
@@ -467,7 +467,7 @@
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 筆,回 implausibleWorkoutMessage",
-    "ai_off_want": "實測(b083edf):重訓 AI 呼叫 1 次失敗、0 寫入、落問答,不回 implausibleWorkoutMessage〔oracle:拒收〕"
+    "ai_off_want": "決策 506208d7 後:0 筆、回 implausibleWorkoutMessage(b083edf 實測曾為:重訓 AI 呼叫 1 次失敗、0 寫入、落問答)"
   },
   {
     "id": "C33",

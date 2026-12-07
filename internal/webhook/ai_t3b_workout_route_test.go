@@ -249,7 +249,7 @@ func TestLogWorkoutRoute(t *testing.T) {
 			}
 		})
 	}
-	// 超限句（rejectCase，比照 strength_corpus_test.go:115-118；裁決 t3b#2）：重訓 AI 假回答給出超限的動作，整份作廢、視同 AI 失敗，下游照 b083edf 退路.
+	// 超限句（rejectCase，比照 strength_corpus_test.go:115-118；決策 506208d7，取代 t3b#2）：重訓 AI 假回答給出超限的動作，AI 開與 AI 停用兩路都拒收 —— 0 筆、回 implausibleWorkoutMessage.
 	const (
 		c29Answer = `{"kind":"strength","exercises":[{"name":"深蹲","sets":999,"reps":10}],"total_minutes":0,"comment":"超限"}`
 		c30Answer = `{"kind":"strength","exercises":[{"name":"硬舉","sets":1,"reps":5,"weight_kg":1000}],"total_minutes":0,"comment":"超限"}`
@@ -266,17 +266,18 @@ func TestLogWorkoutRoute(t *testing.T) {
 		text := aiT3bCorpusText(t, "C30")
 		on := aiT3bFixture(t, intent.LogWorkout, false, c30Answer)
 		off := aiT3bOffFixture(t, "")
-		gotOn := aiT3bSnapshot(t, on, aiT3bSend(t, on, text))
-		gotOff := aiT3bSnapshot(t, off, aiT3bSend(t, off, text))
-		if len(on.workouts.Items) != 1 || on.workouts.Items[0].Source != "text" || gotOn != gotOff {
-			t.Errorf("AI on %+v vs AI off %+v, want the same sets-fallback record (1 row, source text)", gotOn, gotOff)
+		turnOn, turnOff := aiT3bSend(t, on, text), aiT3bSend(t, off, text)
+		gotOn, gotOff := aiT3bSnapshot(t, on, turnOn), aiT3bSnapshot(t, off, turnOff)
+		if len(on.workouts.Items) != 0 || len(off.workouts.Items) != 0 ||
+			aiT3bLastText(turnOn) != implausibleWorkoutMessage || aiT3bLastText(turnOff) != implausibleWorkoutMessage || gotOn != gotOff {
+			t.Errorf("AI on %+v vs AI off %+v, want both 0 rows with implausibleWorkoutMessage and equal snapshots", gotOn, gotOff)
 		}
 	})
 	t.Run("C32", func(t *testing.T) {
 		f := aiT3bFixture(t, intent.LogWorkout, false, c32Answer)
-		aiT3bSend(t, f, aiT3bCorpusText(t, "C32"))
-		if len(f.workouts.Items) != 0 {
-			t.Errorf("workouts=%+v, want 0 (rejected)", f.workouts.Items)
+		turn := aiT3bSend(t, f, aiT3bCorpusText(t, "C32"))
+		if len(f.workouts.Items) != 0 || aiT3bLastText(turn) != implausibleWorkoutMessage {
+			t.Errorf("workouts=%+v reply=%q, want 0 and implausibleWorkoutMessage", f.workouts.Items, aiT3bLastText(turn))
 		}
 	})
 	t.Run("W45", func(t *testing.T) {

@@ -89,6 +89,7 @@ const (
 	aiNotStrength = "not_strength"
 	aiEstInvalid  = "estimate_invalid"
 	aiSkipped     = "skipped"
+	aiOutOfRange  = "out_of_range" // [F1204-25] AI 答了結構合格的明細、但數值超出範圍：拒收
 )
 
 // logWorkoutNotRecorded [F1203-40] 句子像重訓卻沒記成（或非 AI 寫入）時留一行 log，只帶出口、AI 狀態與字數：
@@ -158,6 +159,9 @@ func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool 
 		aiState = aiEstInvalid
 		res.Kind = "" // 估算失敗視同 AI 失敗（不是「AI 答了非重訓」）
 	}
+	if h.rejectOverLimit(ctx, m, &res, aiState) {
+		return true
+	}
 	parsed := fitness.Parse(m.text)
 	if ruleRecordable(parsed) {
 		exit := h.recordWorkout(ctx, m.userID, m.replyToken, parsed, workout.SourceText, offset)
@@ -179,6 +183,27 @@ func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool 
 		}
 	}
 	return h.guideOrPass(ctx, m, sport, exitPassed, aiState)
+}
+
+// rejectOverLimit [F1204-25][F1204-26] 超限重訓句的唯一拒收出口（決策 506208d7；放在規則與組數退路之前，超限句不論規則記不記得起來都拒收）：
+// 回 implausibleWorkoutMessage、不寫入、不落問答；log 只帶出口、AI 狀態與字數；回傳 true = 已拒收.
+// 第 1 層：AI 答了結構合格的明細、數值超出範圍（不走退路）.
+// 第 2 層：AI 沒給可用答案（停用、失敗、額度、時間不足）、句子有重訓訊號且規則讀得到的字面超限；AI 答 other / none 時尊重 AI.
+func (h *WebhookHandler) rejectOverLimit(ctx context.Context, m *textMessage, res *fitness.StrengthResult, aiState string) bool {
+	if res.OutOfRange {
+		return h.replyOverLimit(ctx, m, aiOutOfRange)
+	}
+	if res.Kind == "" && fallbackOK(m.text) && fitness.ExceedsStrengthLimits(m.text) {
+		return h.replyOverLimit(ctx, m, aiState)
+	}
+	return false
+}
+
+// replyOverLimit [F1204-25][F1204-26] 兩層共用的拒收回覆（既有字串與按鈕，不新增回覆字串）與 log.
+func (h *WebhookHandler) replyOverLimit(ctx context.Context, m *textMessage, aiState string) bool {
+	_ = h.line.ReplyText(ctx, m.replyToken, implausibleWorkoutMessage, activityQuickReplies()...)
+	logWorkoutNotRecorded(exitImplausible, aiState, m.text)
+	return true
 }
 
 // dayRoute [F1203-37] strengthStep 最前面的日期判斷：stop=true 時 handled 就是 strengthStep 的回傳值.

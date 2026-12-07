@@ -3,8 +3,9 @@ package webhook
 // [F1204-01] 退路黃金檔：AI 停用（意圖分類器不可用）時，現行管線對語料表每一句的實際行為快照.
 //
 // 黃金檔取自 b083edf（#48/#49 上線版本）：每句（多輪情境為每個情境）用全新夾具跑 processEvents，記下回覆、寫入筆數、
-// 身體資料、地名服務呼叫、問答/重訓 AI/記餐估算呼叫次數. 之後改版的退路必須逐句重現它；唯一例外是 override 列（GTD 7334212e：
-// 游/走單字別名問句不再送第三方地名服務），observed 照 b083edf 實測、expected 由固定規則產生.
+// 身體資料、地名服務呼叫、問答/重訓 AI/記餐估算呼叫次數. 之後改版的退路必須逐句重現它；例外是 override 列：
+// GTD 7334212e（游/走單字別名問句不再送第三方地名服務）與決策 506208d7（超限重訓句 C30、C32 改回 implausibleWorkoutMessage、0 筆、不落問答），
+// observed 照 b083edf 實測、expected 由固定規則產生.
 //
 // 重錄：`go test ./internal/webhook/ -run 'TestLegacyGolden$' -count=1 -update`（只准在 b083edf 上用；不帶旗標時不寫檔）.
 // [F1204-09] override 列預設就比對 expected（T0 的 AI_INTENT_T2 切換已移除）；其他列照舊比對 observed（與 expected 相同）.
@@ -61,6 +62,12 @@ var legacyGoldenSkips = map[string]string{
 // legacyGoldenOverrideIDs override 集合恰為這四列（7334212e 擴大為「legacy 單打短句原文外送」整類，GTD ca1567e6）：
 // A12、A13（游/走 + 數字 + 問句字）與 A3、C03（「我是要你分析」）；判準 = observed 經 stepWeather 的 geocodeBareText 送了地名服務.
 var legacyGoldenOverrideIDs = []string{"A3", "A12", "A13", "C03"}
+
+// legacyGoldenStrengthLimitTicket [F1204-26] 超限重訓句 override 列的標記（決策 506208d7）.
+const legacyGoldenStrengthLimitTicket = "506208d7"
+
+// legacyGoldenStrengthLimitIDs [F1204-26] 506208d7 的 override 列：C30（1000 公斤）與 C32（單一計時組 2 小時）；b083edf 實測是記 1 分鐘與落問答.
+var legacyGoldenStrengthLimitIDs = []string{"C30", "C32"}
 
 // legacyGoldenDateMark 回覆裡不走 h.dailyNow() 的日期標記（週統計等用 time.Now()）：錄製端與比對端都正規化成 MM/DD.
 var legacyGoldenDateMark = regexp.MustCompile(`\d\d/\d\d`)
@@ -415,6 +422,30 @@ func legacyGoldenOverrideExpected(t *testing.T, obs *legacyGoldenObserved) *lega
 	return exp
 }
 
+// legacyGoldenStrengthLimitExpected [F1204-26] 506208d7 列的 expected 依固定規則產生（不手寫）：observed 的複本，改成 implausibleWorkoutMessage
+// 加 activityQuickReplies 的一則回覆、0 筆、不落問答；重訓 AI 呼叫次數沿用 observed（拒收在 parseStrength 之後）.
+func legacyGoldenStrengthLimitExpected(t *testing.T, obs *legacyGoldenObserved) *legacyGoldenObserved {
+	t.Helper()
+	exp := legacyGoldenClone(t, obs)
+	msg := legacyGoldenMsg{Kind: "text", Text: implausibleWorkoutMessage, QuickReplies: []string{}}
+	for _, item := range activityQuickReplies() {
+		raw, err := json.Marshal(item)
+		if err != nil {
+			t.Fatalf("marshal quick reply: %v", err)
+		}
+		var generic any
+		if err := json.Unmarshal(raw, &generic); err != nil {
+			t.Fatalf("unmarshal quick reply: %v", err)
+		}
+		msg.QuickReplies = append(msg.QuickReplies, legacyGoldenQuickItem(generic))
+	}
+	exp.Turns = []legacyGoldenTurn{{Replies: [][]legacyGoldenMsg{{msg}}}}
+	exp.WorkoutWrites = 0
+	exp.Workouts = []string{}
+	exp.QACalls = 0
+	return exp
+}
+
 // ---------- 讀檔與結構檢查 ----------
 
 func legacyGoldenLoadCorpus(t *testing.T) []legacyGoldenCorpusRow {
@@ -465,8 +496,25 @@ func legacyGoldenCheckStructure(t *testing.T, corpus []legacyGoldenCorpusRow, go
 			overrides = append(overrides, row.ID)
 		}
 	}
-	if !slices.Equal(overrides, legacyGoldenOverrideIDs) {
-		t.Errorf("override ids = %v, want exactly %v", overrides, legacyGoldenOverrideIDs)
+	// corpus 順序：A3 A12 A13 C03 C30 C32.
+	wantOverrides := slices.Concat(legacyGoldenOverrideIDs, legacyGoldenStrengthLimitIDs)
+	if !slices.Equal(overrides, wantOverrides) {
+		t.Errorf("override ids = %v, want exactly %v", overrides, wantOverrides)
+	}
+}
+
+// legacyGoldenCheckStrengthLimitRow [F1204-26] 506208d7 列：票號、observed 釘住 b083edf 沒拒收、expected 等於規則產生值.
+func legacyGoldenCheckStrengthLimitRow(t *testing.T, row *legacyGoldenRow) {
+	t.Helper()
+	if row.Override != legacyGoldenStrengthLimitTicket {
+		t.Errorf("%s: override = %q, want %q", row.ID, row.Override, legacyGoldenStrengthLimitTicket)
+	}
+	if row.Observed.WorkoutWrites < 1 && row.Observed.QACalls < 1 {
+		t.Errorf("%s: observed must pin that b083edf did not reject (workout_writes>=1 or qa_calls>=1); got %d/%d",
+			row.ID, row.Observed.WorkoutWrites, row.Observed.QACalls)
+	}
+	if diff := legacyGoldenDiff(t, legacyGoldenStrengthLimitExpected(t, row.Observed), row.Expected); diff != "" {
+		t.Errorf("%s: expected must equal the rule-generated value from observed: %s", row.ID, diff)
 	}
 }
 
@@ -484,6 +532,10 @@ func legacyGoldenCheckRow(t *testing.T, row *legacyGoldenRow) {
 	}
 	if row.Observed == nil || row.Expected == nil {
 		t.Errorf("%s: observed and expected are both required", row.ID)
+		return
+	}
+	if slices.Contains(legacyGoldenStrengthLimitIDs, row.ID) {
+		legacyGoldenCheckStrengthLimitRow(t, row)
 		return
 	}
 	if row.Override == "" {
@@ -523,10 +575,14 @@ func legacyGoldenRecord(t *testing.T, corpus []legacyGoldenCorpusRow) {
 		if row.SkipReason == "" {
 			obs := legacyGoldenRun(t, c.ID, c.Text)
 			row.Observed = obs
-			if slices.Contains(legacyGoldenOverrideIDs, c.ID) {
+			switch {
+			case slices.Contains(legacyGoldenOverrideIDs, c.ID):
 				row.Override = legacyGoldenOverrideTicket
 				row.Expected = legacyGoldenOverrideExpected(t, obs)
-			} else {
+			case slices.Contains(legacyGoldenStrengthLimitIDs, c.ID):
+				row.Override = legacyGoldenStrengthLimitTicket
+				row.Expected = legacyGoldenStrengthLimitExpected(t, obs)
+			default:
 				row.Expected = legacyGoldenClone(t, obs)
 			}
 		}

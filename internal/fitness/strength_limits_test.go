@@ -1,0 +1,157 @@
+package fitness
+
+import (
+	"chatbot-go/internal/ai"
+	"context"
+	"testing"
+)
+
+// [F1204-25][F1204-26] 超限重訓句的偵測：第 1 層（AI 答了超限明細，StrengthResult.OutOfRange）與第 2 層（規則讀得到的字面，ExceedsStrengthLimits）.
+// 本檔頂層 helper 一律以 overLimit 開頭，或重用 strength_ai_test.go 的 fakeCompleter、strengthAnswerJSON.
+
+// overLimitSkipsAccept 不呼叫 Accept 的假 completer：模擬「completer 沒套用 Accept、直接把答案交回」.
+type overLimitSkipsAccept struct{ answer string }
+
+func (c overLimitSkipsAccept) Complete(_ context.Context, _ *ai.Request) ai.Result {
+	return ai.Result{Text: c.answer, Provider: "fake"}
+}
+
+// overLimitSequence 比照 ai.Router 換模型：依序給答案、每個都過 Accept、第一個被收下就停.
+type overLimitSequence struct{ answers []string }
+
+func (c overLimitSequence) Complete(_ context.Context, req *ai.Request) ai.Result {
+	for _, a := range c.answers {
+		if req.Accept == nil || req.Accept(a) {
+			return ai.Result{Text: a, Provider: "fake"}
+		}
+	}
+	return ai.Result{}
+}
+
+func overLimitEx(name string, sets, reps, seconds int, weight float64) map[string]any {
+	return map[string]any{"name": name, "sets": sets, "reps": reps, "seconds": seconds, "weight_kg": weight}
+}
+
+func overLimitMany(n int, ex map[string]any) []any {
+	out := make([]any, 0, n)
+	for range n {
+		out = append(out, ex)
+	}
+	return out
+}
+
+func overLimitStrength(t *testing.T, exercises []any, totalMinutes float64) string {
+	t.Helper()
+	return strengthAnswerJSON(t, map[string]any{"kind": "strength", "exercises": exercises, "total_minutes": totalMinutes})
+}
+
+// [F1204-25] 超限 → OutOfRange；失敗不是超限；邊界合格；換模型行為不變.
+func TestStrengthParserOutOfRange(t *testing.T) {
+	squat := func(sets, reps int, weight float64) []any { return []any{overLimitEx("深蹲", sets, reps, 0, weight)} }
+	cases := []struct {
+		name      string
+		answer    string
+		wantOK    bool
+		wantKind  string
+		wantRange bool
+	}{
+		// 超限：結構合格、數值超出既有上限.
+		{name: "sets_31", answer: overLimitStrength(t, squat(31, 10, 0), 0), wantRange: true},
+		{name: "reps_501", answer: overLimitStrength(t, squat(3, 501, 0), 0), wantRange: true},
+		{name: "seconds_3601", answer: overLimitStrength(t, []any{overLimitEx("棒式", 1, 0, 3601, 0)}, 0), wantRange: true},
+		{name: "weight_501", answer: overLimitStrength(t, squat(3, 5, 501), 0), wantRange: true},
+		{name: "exercises_21", answer: overLimitStrength(t, overLimitMany(21, overLimitEx("深蹲", 1, 5, 0, 0)), 0), wantRange: true},
+		{name: "total_sets_104", answer: overLimitStrength(t, overLimitMany(4, overLimitEx("深蹲", 26, 10, 0, 0)), 0), wantRange: true},
+		{name: "minutes_360", answer: overLimitStrength(t, overLimitMany(6, overLimitEx("棒式", 1, 0, 3600, 0)), 0), wantRange: true},
+		{name: "total_minutes_301", answer: overLimitStrength(t, squat(3, 10, 0), 301), wantRange: true},
+		// 失敗不是超限.
+		{name: "not_json", answer: "我不知道"},
+		{name: "unknown_kind", answer: strengthAnswerJSON(t, map[string]any{"kind": "yoga", "exercises": squat(31, 10, 0)})},
+		{name: "empty_exercises", answer: overLimitStrength(t, []any{}, 0)},
+		{name: "negative_sets", answer: overLimitStrength(t, squat(-1, 10, 0), 0)},
+		{name: "fractional_sets", answer: strengthAnswerJSON(t, map[string]any{"kind": "strength", "exercises": []any{map[string]any{"name": "深蹲", "sets": 2.5}}})},
+		{name: "negative_total_minutes", answer: overLimitStrength(t, squat(3, 10, 0), -1)},
+		{name: "all_zero", answer: overLimitStrength(t, squat(0, 0, 0), 0)},
+		{name: "negative_weight_with_over_sets", answer: overLimitStrength(t, squat(31, 10, -5), 0)},
+		// 邊界合格（等於上限照收）.
+		{name: "sets_30", answer: overLimitStrength(t, squat(30, 10, 0), 0), wantOK: true, wantKind: StrengthKindStrength},
+		{name: "reps_500", answer: overLimitStrength(t, squat(3, 500, 0), 0), wantOK: true, wantKind: StrengthKindStrength},
+		{name: "seconds_3600", answer: overLimitStrength(t, []any{overLimitEx("棒式", 1, 0, 3600, 0)}, 0), wantOK: true, wantKind: StrengthKindStrength},
+		{name: "weight_500", answer: overLimitStrength(t, squat(3, 5, 500), 0), wantOK: true, wantKind: StrengthKindStrength},
+		{name: "exercises_20", answer: overLimitStrength(t, overLimitMany(20, overLimitEx("深蹲", 1, 5, 0, 0)), 0), wantOK: true, wantKind: StrengthKindStrength},
+		{name: "total_minutes_300", answer: overLimitStrength(t, squat(3, 10, 0), 300), wantOK: true, wantKind: StrengthKindStrength},
+		{name: "kind_other", answer: strengthAnswerJSON(t, map[string]any{"kind": "other"}), wantKind: StrengthKindOther},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := NewStrengthParser(&fakeCompleter{answer: tc.answer, provider: "fake"})
+			r, ok := p.Parse(context.Background(), "深蹲 3組")
+			if ok != tc.wantOK || r.Kind != tc.wantKind || r.OutOfRange != tc.wantRange {
+				t.Errorf("ok=%v kind=%q OutOfRange=%v, want ok=%v kind=%q OutOfRange=%v",
+					ok, r.Kind, r.OutOfRange, tc.wantOK, tc.wantKind, tc.wantRange)
+			}
+		})
+	}
+
+	over := overLimitStrength(t, squat(31, 10, 0), 0)
+	good := overLimitStrength(t, squat(3, 10, 0), 0)
+	t.Run("skips_accept", func(t *testing.T) {
+		r, ok := NewStrengthParser(overLimitSkipsAccept{answer: over}).Parse(context.Background(), "深蹲 3組")
+		if ok || r.Kind != "" || !r.OutOfRange {
+			t.Errorf("ok=%v kind=%q OutOfRange=%v, want false, empty, true", ok, r.Kind, r.OutOfRange)
+		}
+	})
+	t.Run("failover_over_then_good", func(t *testing.T) {
+		r, ok := NewStrengthParser(overLimitSequence{answers: []string{over, good}}).Parse(context.Background(), "深蹲 3組")
+		if !ok || r.Kind != StrengthKindStrength || r.OutOfRange {
+			t.Errorf("ok=%v kind=%q OutOfRange=%v, want true, strength, false", ok, r.Kind, r.OutOfRange)
+		}
+	})
+	t.Run("failover_over_then_not_json", func(t *testing.T) {
+		r, ok := NewStrengthParser(overLimitSequence{answers: []string{over, "我不知道"}}).Parse(context.Background(), "深蹲 3組")
+		if ok || r.Kind != "" || !r.OutOfRange {
+			t.Errorf("ok=%v kind=%q OutOfRange=%v, want false, empty, true", ok, r.Kind, r.OutOfRange)
+		}
+	})
+}
+
+// [F1204-26] 規則讀得到的字面超出同一組上限；helper 本身不看重訓訊號（那由 webhook 的 fallbackOK 決定）.
+func TestExceedsStrengthLimits(t *testing.T) {
+	cases := []struct {
+		text string
+		want bool
+	}{
+		// 超限.
+		{"肩推舉 2小時", true},
+		{"深蹲 31組", true},
+		{"伏地挺身 1組 501下", true},
+		{"棒式 3601秒", true},
+		{"做了40組", true},
+		{"深蹲 999組 每組10下", true},
+		{"硬舉 1組5下 1000公斤", true},
+		{"棒式 2小時", true},
+		{"硬舉 600kg 1下", true},
+		// 合法.
+		{"深蹲 硬舉 臥推 共2小時", false},
+		{"棒式 1小時", false},
+		{"深蹲 30組", false},
+		{"棒式 1分30秒", false},
+		{"棒式 45秒 共10分鐘", false},
+		{"硬舉 140kg 1下", false},
+		{"硬舉 1組5下 500公斤", false},
+		{"伏地挺身 1組 500下", false},
+		{"棒式 3600秒", false},
+		{"棒式 45秒 共90分鐘", false},
+		{"重訓 棒式 2小時", false},
+		{"棒式 2組 每組2小時", false},
+		{"今天天氣很好", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.text, func(t *testing.T) {
+			if got := ExceedsStrengthLimits(tc.text); got != tc.want {
+				t.Errorf("ExceedsStrengthLimits(%q) = %v, want %v", tc.text, got, tc.want)
+			}
+		})
+	}
+}

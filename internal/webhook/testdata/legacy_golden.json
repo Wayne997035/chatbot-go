@@ -3011,18 +3011,23 @@
             [
               {
                 "kind": "text",
-                "text": "✅ 已記錄：重訓 1 分鐘\nAI 暫時無法分析，先依組數記 1 分鐘\n依組數估算：1 組 × 1 分鐘（每組含休息） ＝ 1 分鐘\n消耗約 5 大卡（以 60 公斤估算，輸入「體重 70」可更準確）\n今日運動共消耗 5 大卡",
+                "text": "這筆數字看起來不太對（時間超過一天、距離超過 500 公里或熱量超過 10000 大卡），請再確認一次",
                 "quick_replies": [
-                  "message|今日統計|今日統計",
-                  "message|本週統計|本週統計",
-                  "message|刪除這筆|刪除上一筆運動"
+                  "message|跑步|跑步",
+                  "message|快走|快走",
+                  "message|騎車|騎車",
+                  "message|重訓|重訓",
+                  "message|游泳|游泳",
+                  "message|瑜珈|瑜珈",
+                  "message|羽球|羽球",
+                  "message|HIIT|HIIT"
                 ]
               }
             ]
           ]
         }
       ],
-      "workout_writes": 1,
+      "workout_writes": 0,
       "meal_writes": 0,
       "profile_changed": false,
       "profile_after": "",
@@ -3030,13 +3035,11 @@
       "qa_calls": 0,
       "strength_ai_calls": 1,
       "estimate_calls": 0,
-      "workouts": [
-        "重訓|1.0 min|5.0 kcal|text|day-0"
-      ],
+      "workouts": [],
       "meals": [],
       "pending_state": ""
     },
-    "override": ""
+    "override": "506208d7"
   },
   {
     "id": "C31",
@@ -3143,11 +3146,16 @@
             [
               {
                 "kind": "text",
-                "text": "助理的回答",
+                "text": "這筆數字看起來不太對（時間超過一天、距離超過 500 公里或熱量超過 10000 大卡），請再確認一次",
                 "quick_replies": [
-                  "message|今日統計|今日統計",
-                  "message|本週統計|本週統計",
-                  "message|記運動|記運動"
+                  "message|跑步|跑步",
+                  "message|快走|快走",
+                  "message|騎車|騎車",
+                  "message|重訓|重訓",
+                  "message|游泳|游泳",
+                  "message|瑜珈|瑜珈",
+                  "message|羽球|羽球",
+                  "message|HIIT|HIIT"
                 ]
               }
             ]
@@ -3159,14 +3167,14 @@
       "profile_changed": false,
       "profile_after": "",
       "geocoder_calls": [],
-      "qa_calls": 1,
+      "qa_calls": 0,
       "strength_ai_calls": 1,
       "estimate_calls": 0,
       "workouts": [],
       "meals": [],
       "pending_state": ""
     },
-    "override": ""
+    "override": "506208d7"
   },
   {
     "id": "C33",

@@ -97,7 +97,8 @@ var textSteps = []textStep{
 }
 
 // legacySteps [F1204-04] AI 不可用時的退路步驟表（只由 runLegacy 呼叫）：順序與 b083edf 的 textSteps 去掉已前移與已移除的步驟相同；
-// 行為由 TestLegacyGolden / TestFallbackMatchesLegacyGolden 鎖住（唯一例外 stepWeather 不再送單打短句，決策 ca1567e6）.
+// 行為由 TestLegacyGolden / TestFallbackMatchesLegacyGolden 鎖住（例外 stepWeather 不再送單打短句，決策 ca1567e6；
+// 超限重訓句改回 implausibleWorkoutMessage，決策 506208d7）.
 var legacySteps = []textStep{
 	// [F33-22] 「跑步改成 30 分鐘」會被 keyword 步驟裡的規則式運動解析直接記成一筆新運動，所以這種句子的修改快判要排在 keyword 之前；
 	// 規劃器回 None（或功能停用）時回 false，keyword 照舊把它記成運動，行為不變.
