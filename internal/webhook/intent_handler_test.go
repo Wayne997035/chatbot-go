@@ -966,12 +966,14 @@ func TestNonMealAndQuestionsAreNotRecorded(t *testing.T) {
 			t.Errorf("intent=%d meals=%d estimate=%d qa=%d, want 1/0/0/1", ic.count(), len(f.meals.Items), len(f.ai.reqs), len(f.qa.asked))
 		}
 	})
-	t.Run("question: intent misfires as log_meal, the question guard stops it", func(t *testing.T) {
+	// [F1204-10] AI 路徑不再套寬問句表（規格規則 7）：log_meal/high 交給既有記餐，願望句守門回 planReply、不記、不估算、不問答.
+	t.Run("question: intent misfires as log_meal, the plan-sentence guard stops it", func(t *testing.T) {
 		f, ic := newMealIntentFixture(t, answerJSON("log_meal", "", "high"), noodleText)
-		f.say(t, "今天晚上要吃什麼好呢")
-		if ic.count() != 1 || len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 || len(f.qa.asked) != 1 {
-			t.Errorf("intent=%d meals=%d estimate=%d qa=%d, want 1/0/0/1", ic.count(), len(f.meals.Items), len(f.ai.reqs), len(f.qa.asked))
+		reply := f.say(t, "今天晚上要吃什麼好呢")
+		if ic.count() != 1 || len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 || len(f.qa.asked) != 0 {
+			t.Errorf("intent=%d meals=%d estimate=%d qa=%d, want 1/0/0/0", ic.count(), len(f.meals.Items), len(f.ai.reqs), len(f.qa.asked))
 		}
+		mustContain(t, reply, "看起來還沒吃喔")
 	})
 }
 
