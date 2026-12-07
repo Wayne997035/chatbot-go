@@ -94,9 +94,9 @@ var intentHintWords = []string{
 	"早上", "中午", "下午", "晚上", "早餐", "午餐", "晚餐", "宵夜", "消夜", "點心", "下午茶",
 }
 
-// PassesGate [F30-60][F36-03] 要不要問 AI：只看提示詞，含任一詞才過.
-// 以前 2~8 字的短訊息一律放行（單打地名如「日月潭」沒有提示詞）；決策 b8a19dfd ③ 拿掉，
-// 單打地標改成「地標＋天氣」才走意圖 AI（決策 2894f439），否則每則短句都白花一次 AI 額度.
+// PassesGate [F30-60][F36-03] 只看提示詞，含任一詞才過.
+// [F1204-04] AI 先判斷後，打字訊息不再靠它決定要不要問分類 AI；現在只由 AI 不可用時的退路（legacySteps，router.go）
+// 與重訓判斷（strength_handler.go）使用.
 func PassesGate(text string) bool {
 	text = strings.ReplaceAll(strings.TrimSpace(text), "臺", "台")
 	lower := strings.ToLower(text)

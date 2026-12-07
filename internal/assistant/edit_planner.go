@@ -20,7 +20,7 @@ import (
 // 編譯期確認 *Assistant 滿足 webhook 依賴的 recordedit.Planner 介面.
 var _ recordedit.Planner = (*Assistant)(nil)
 
-// 編號表大小與規劃器時限（規格 §4、§3b；分類補漏走 stepIntent 時實際預算由呼叫端的 ctx 決定）.
+// 編號表大小與規劃器時限（規格 §4、§3b；分類補漏走 AI 先判斷的分類步驟時實際預算由呼叫端的 ctx 決定）.
 const (
 	editMealRows    = 12
 	editWorkoutRows = 8

@@ -134,7 +134,7 @@ const (
 )
 
 // replyWeatherQuery 依序用精確、模糊、geocoding 比對地名並回覆天氣；回傳 true 表示已回覆.
-// [F30-66] 打字原文只走精確與模糊（geocodeOff）；[F1204-09] 單打短文字不再送地名服務；意圖 AI 抽出的地名（intentWeatherQuery）傳 geocodeExtracted.
+// [F30-66] 打字原文只走精確與模糊（geocodeOff）；[F1204-09] 使用者直接打的短文字不再送地名服務；意圖 AI 抽出的地名（intentWeatherQuery）傳 geocodeExtracted.
 func (h *WebhookHandler) replyWeatherQuery(ctx context.Context, userID, text, replyToken string, mode geocodeMode) bool {
 	// 精確比對
 	forecasts, err := h.weatherLookup.ByDistrict(ctx, text)
@@ -265,7 +265,7 @@ func (h *WebhookHandler) geocodeLoadingDelayOrDefault() time.Duration {
 // 因為 handleEventSafely 的 recover 罩不到新 goroutine，panic 轉成錯誤，呼叫端照出錯路徑往下.
 // StartLoading 用自己的短期限 ctx（由事件 ctx 派生），且地名結果提早到達也不取消它：取消會讓動畫請求半途中止，「動畫先於回覆」就失效.
 func (h *WebhookHandler) geocodeWithLoading(ctx, gctx context.Context, userID, text string) ([]geocoding.GeocodeResult, error) {
-	// [F40-02] 兩條呼叫路徑（意圖、單打）都經過這裡：把帳號放進 ctx，geocoding 層據此讓同一帳號同時只有一個未命中快取的查詢佔共用限速.
+	// [F40-02] 地名服務的呼叫都經過這裡（直接打地名的路徑已刪，現在只剩意圖路徑）：把帳號放進 ctx，geocoding 層據此讓同一帳號同時只有一個未命中快取的查詢佔共用限速.
 	// userID 只放 ctx，不進 log 與錯誤字串.
 	gctx = geocoding.WithGateKey(gctx, userID)
 	ch := make(chan geocodeOutcome, 1)
@@ -392,7 +392,7 @@ func (h *WebhookHandler) replyGeocodeCandidates(
 	_ = h.line.ReplyFlex(ctx, replyToken, altText, card)
 }
 
-// candidateConfirmAltText [F241-14][F38-02] 只有一個候選（只來自公車站，或單打地名只有一個區域）時的通知文字.
+// candidateConfirmAltText [F241-14][F38-02] 只有一個候選（只來自公車站，或意圖抽出的地名只有一個區域）時的通知文字.
 const candidateConfirmAltText = "找到一個符合的地點，請確認"
 
 // buildCandidateFlexMessage [F24-03] 產生候選地點選擇 Flex Message.

@@ -22,14 +22,14 @@ const (
 
 // 分類走不下去、改走退路的原因（log 的 fallback 欄位）；固定常數，不含使用者文字.
 const (
-	fallbackDisabled     = "disabled"       // 分類器 nil（AI 未設定）
-	fallbackFixedCommand = "fixed_command"  // 程式產生的固定指令沒被處理：不送 AI，走退路
-	fallbackBudget       = "budget"         // 剩餘時間不足（ai.StageTimeout）
-	fallbackAIQuota      = "ai_quota"       // 這則訊息的 AI 額度用完
-	fallbackDailyLimit   = "daily_limit"    // 每人每日額度用完
-	fallbackTimeout      = "timeout"        // 分類階段逾時
-	fallbackUnavailable  = "unavailable"    // 全部供應商失敗或冷卻
-	fallbackInvalidOuput = "invalid_output" // 輸出不合格式
+	fallbackDisabled      = "disabled"       // 分類器 nil（AI 未設定）
+	fallbackFixedCommand  = "fixed_command"  // 程式產生的固定指令沒被處理：不送 AI，走退路
+	fallbackBudget        = "budget"         // 剩餘時間不足（ai.StageTimeout）
+	fallbackAIQuota       = "ai_quota"       // 這則訊息的 AI 額度用完
+	fallbackDailyLimit    = "daily_limit"    // 每人每日額度用完
+	fallbackTimeout       = "timeout"        // 分類階段逾時
+	fallbackUnavailable   = "unavailable"    // 全部供應商失敗或冷卻
+	fallbackInvalidOutput = "invalid_output" // 輸出不合格式
 )
 
 // IntentClassifier 判斷訊息意圖（*intent.Classifier 實作）；webhook 只依賴這一個方法，測試用假物件.
@@ -82,7 +82,7 @@ func (h *WebhookHandler) classifyIntent(ctx context.Context, m *textMessage) (ou
 	res, err := h.intent.Classify(cctx, m.text, hints)
 	if err != nil {
 		// [F30-63] log 只記失敗類別，不記訊息、地名或 userID.
-		reason := fallbackInvalidOuput
+		reason := fallbackInvalidOutput
 		switch {
 		case cctx.Err() != nil || errors.Is(err, context.DeadlineExceeded):
 			reason = fallbackTimeout

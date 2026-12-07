@@ -231,9 +231,9 @@ func TestIntentNilClassifierSkips(t *testing.T) {
 	})
 }
 
-// [F1204-04] AI 先判斷：沒有閘門，每則非固定指令的打字訊息都問意圖 AI 恰 1 次（舊 TestIntentGateSkipsAI 的語意反轉：以前沒提示字的句子 0 次）.
+// [F1204-04] AI 先判斷：沒有閘門，每則非固定指令的打字訊息都問意圖 AI 恰 1 次（語意與舊閘門相反：以前沒提示字的句子 0 次）.
 // 決策 251a5bcc：按鈕固定指令與進行中對話以外，所有打字訊息先經 AI.
-func TestIntentGateSkipsAI(t *testing.T) {
+func TestEveryTypedMessageGoesToClassifier(t *testing.T) {
 	f := newIntentFixture(t, answerJSON("none", "", "high"))
 	texts := []string{"我覺得這家店的老闆很親切而且環境乾淨", "最近工作真的很忙需要好好休息一下", "我想請問地震通知的事情", "今天中午到底要吃什麼好呢"}
 	for i, text := range texts {

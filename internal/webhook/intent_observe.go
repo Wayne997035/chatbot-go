@@ -41,7 +41,7 @@ var intentFallbackSince = time.Now()
 // intentFallbackReasons [F1204-28] 退路原因的唯一清單，直接引用 intent_handler.go 的常數（不另抄字串）.
 var intentFallbackReasons = []string{
 	fallbackDisabled, fallbackFixedCommand, fallbackBudget, fallbackAIQuota,
-	fallbackDailyLimit, fallbackTimeout, fallbackUnavailable, fallbackInvalidOuput,
+	fallbackDailyLimit, fallbackTimeout, fallbackUnavailable, fallbackInvalidOutput,
 }
 
 // intentFallbackCounts [F1204-28] 退路原因 → 次數；每個 WebhookHandler 一份，零值可用；鍵只來自 fallback 常數，不含任何使用者文字.

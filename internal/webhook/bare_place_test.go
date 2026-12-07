@@ -70,7 +70,7 @@ func bareGeo() *bareGeocoder {
 }
 
 // [F1204-09] AI 問答停用時打「鹿港」：不送地名服務（決策 ca1567e6；舊斷言：送地名服務、出候選卡），落到查無地點的固定句.
-func TestBarePlaceNoNotWeatherButtonWithoutAI(t *testing.T) {
+func TestBarePlaceWithoutAIDoesNotGeocode(t *testing.T) {
 	geo := bareGeo()
 	f := newBareFixture(t, geo, "", false)
 	reply := f.say(t, "鹿港")

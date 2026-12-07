@@ -13,7 +13,7 @@ import (
 
 // 意圖註冊表 [F1204-02]：意圖的唯一來源。prompt（BuildPrompt）、輸出驗證（Parse）、webhook 分派表與語料同步測試都從這裡讀；
 // 新增意圖 = 這裡加一列 + webhook intentRoutes 加一列 + 語料加一列，其他檔案不動.
-// 舊的 ParseIntent / validIntents / systemPrompt 住在 intent.go，由 T2 切換後刪除，本檔不碰它們.
+// 舊的單意圖解析與 prompt 已隨 T2 切換刪除；本檔是意圖契約的唯一來源.
 
 // 新契約新增的意圖名（舊的九個 + edit_record 仍定義在 intent.go）.
 const (

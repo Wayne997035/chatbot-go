@@ -17,7 +17,7 @@ func TestLandmarkWithWeatherHintStillUsesIntentAI(t *testing.T) {
 }
 
 // [F36-03][F1204-04] G3 語意反轉：AI 先判斷，沒有提示字的短句（G1 五句）也各問意圖 AI 恰 1 次，地名服務 0 次（舊：意圖 Completer 0 次、原文直送地名服務）.
-func TestShortMessagesSkipIntentAI(t *testing.T) {
+func TestShortMessagesAreClassified(t *testing.T) {
 	f := newIntentFixture(t, answerJSON("none", "", "high"))
 	texts := []string{"日月潭", "天母", "平安", "早安", "一二三四五六七八"}
 	for _, text := range texts {

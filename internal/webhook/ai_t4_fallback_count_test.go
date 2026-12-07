@@ -15,7 +15,7 @@ import (
 func aiT4Reasons() []string {
 	return []string{
 		fallbackDisabled, fallbackFixedCommand, fallbackBudget, fallbackAIQuota,
-		fallbackDailyLimit, fallbackTimeout, fallbackUnavailable, fallbackInvalidOuput,
+		fallbackDailyLimit, fallbackTimeout, fallbackUnavailable, fallbackInvalidOutput,
 	}
 }
 
@@ -43,7 +43,7 @@ func TestIntentFallbackReasonCounts(t *testing.T) {
 		"classifier nil":                   fallbackDisabled,
 		"classifier returns timeout error": fallbackTimeout,
 		"all providers failed":             fallbackUnavailable,
-		"invalid output":                   fallbackInvalidOuput,
+		"invalid output":                   fallbackInvalidOutput,
 		"daily limit exhausted":            fallbackDailyLimit,
 		"remaining time below 46s":         fallbackBudget,
 	}
