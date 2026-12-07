@@ -289,7 +289,7 @@ func wpStrengthAnswerCases(t *testing.T) {
 		if reply := replyTextOf(t, f.api.lastReply(t)); !strings.Contains(reply, erasedMessage) {
 			t.Errorf("reply = %s, want erasedMessage", reply)
 		}
-		if n := fake.sets("conv:"); n != 0 || fake.has("conv:U1") {
+		if n := fake.convSets(); n != 0 || fake.has("conv:U1") {
 			t.Errorf("SET conv:* count = %d, conv:U1 present = %v, want 0/false (the pre-check must stop the write)", n, fake.has("conv:U1"))
 		}
 		if len(f.workouts.Items) != 0 {

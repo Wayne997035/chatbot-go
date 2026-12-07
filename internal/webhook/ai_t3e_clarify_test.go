@@ -169,7 +169,7 @@ func TestLowConfidenceClarify(t *testing.T) {
 	t.Run("clarified_edit_record_declined_keeps_edit_tried", func(t *testing.T) {
 		const text = "把牛肉三明治改為早餐"
 		f := newHonestyFixture(t)
-		c := &aiT2Classifier{res: aiT3eHigh(intent.EditRecord)}
+		c := &aiT2Classifier{res: *aiT3eHigh(intent.EditRecord)}
 		f.h.WithIntent(c)
 		f.plan.answers = []string{planNone}
 		if err := f.h.convManager.Set(context.Background(), "U1", &conversation.State{
@@ -194,7 +194,7 @@ func TestLowConfidenceClarify(t *testing.T) {
 
 		// 正對照：同一個夾具、不經卡片、分類器直接回 edit_record high → 備註一樣取得到.
 		g := newHonestyFixture(t)
-		g.h.WithIntent(&aiT2Classifier{res: aiT3eHigh(intent.EditRecord)})
+		g.h.WithIntent(&aiT2Classifier{res: *aiT3eHigh(intent.EditRecord)})
 		g.plan.answers = []string{planNone}
 		g.quiet("U1", text)
 		if len(g.qa.asked) != 1 || !strings.Contains(g.qa.asked[0], aiT3eNote1) || !strings.Contains(g.qa.asked[0], aiT3eNote2) {
@@ -208,7 +208,7 @@ func TestLowConfidenceClarify(t *testing.T) {
 			t.Fatalf("premise: %q must not be a fixed command", text)
 		}
 		f := newHonestyFixture(t)
-		c := &aiT2Classifier{res: aiT3eLow(intent.EditRecord, "")}
+		c := &aiT2Classifier{res: *aiT3eLow(intent.EditRecord, "")}
 		f.h.WithIntent(c)
 		f.plan.answers = []string{planNone}
 		f.quiet("U1", text)
@@ -330,7 +330,7 @@ func TestLowConfidenceClarify(t *testing.T) {
 		if reply := replyTextOf(t, f.api.lastReply(t)); !strings.Contains(reply, erasedMessage) {
 			t.Errorf("reply = %s, want erasedMessage", reply)
 		}
-		if n := fake.sets("conv:"); n != 0 || fake.has("conv:U1") {
+		if n := fake.convSets(); n != 0 || fake.has("conv:U1") {
 			t.Errorf("SET conv:* count = %d, conv:U1 present = %v, want 0/false", n, fake.has("conv:U1"))
 		}
 		aiT3eWantNoWrites(t, f)
@@ -524,17 +524,29 @@ func TestIntentClarifyLabelsCoverWriteIntents(t *testing.T) {
 		}
 	}
 	// 十個標籤字面照 decision f19129bb 第 1 點.
-	wantLabels := map[string]string{
-		intent.LogMeal: "記成一餐", intent.LogWorkout: "記成運動", intent.UpdateProfile: "更新身體資料", intent.EditRecord: "修改紀錄",
-		intent.AdjustPortion: "調整份量", intent.AddToMeal: "加進上一餐", intent.WeatherWarningOn: "開啟天氣特報",
-		intent.WeatherWarningOff: "關閉天氣特報", intent.QuakeOn: "開啟地震海嘯警告", intent.QuakeOff: "關閉地震海嘯警告",
+	wantLabels := []struct{ name, label string }{
+		{intent.LogMeal, "記成一餐"},
+		{intent.LogWorkout, "記成運動"},
+		{intent.UpdateProfile, "更新身體資料"},
+		{intent.EditRecord, "修改紀錄"},
+		{intent.AdjustPortion, "調整份量"},
+		{intent.AddToMeal, "加進上一餐"},
+		{intent.WeatherWarningOn, "開啟天氣特報"},
+		{intent.WeatherWarningOff, "關閉天氣特報"},
+		{intent.QuakeOn, "開啟地震海嘯警告"},
+		{intent.QuakeOff, "關閉地震海嘯警告"},
 	}
 	if len(intentClarifyLabels) != len(wantLabels) {
 		t.Errorf("labels = %d, want %d", len(intentClarifyLabels), len(wantLabels))
 	}
-	for name, want := range wantLabels {
-		if got := intentClarifyLabels[name]; got != want {
-			t.Errorf("label of %q = %q, want %q", name, got, want)
+	seenIntent := map[string]bool{}
+	for _, w := range wantLabels {
+		if seenIntent[w.name] {
+			t.Errorf("duplicate intent %q in wantLabels", w.name)
+		}
+		seenIntent[w.name] = true
+		if got := intentClarifyLabels[w.name]; got != w.label {
+			t.Errorf("label of %q = %q, want %q", w.name, got, w.label)
 		}
 	}
 	// 反向：標籤表裡沒有 registry 不認識的意圖.
