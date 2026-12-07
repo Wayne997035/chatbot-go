@@ -112,7 +112,7 @@ var registry = []Spec{
 			{Name: "weight_kg", Validate: profileNumber("weight_kg")},
 			{Name: "height_cm", Validate: profileNumber("height_cm")},
 			{Name: "age", Validate: profileNumber("age")},
-			{Name: "sex", Validate: oneOf(sexKinds)},
+			{Name: "sex", Validate: validSex},
 		},
 	},
 	{Name: EditRecord, Class: ClassWrite, Describe: "想修改或刪除自己已經記錄的餐點或運動（熱量不對、補充漏掉的食材或份量、改數字、刪掉某筆、改運動時間或距離）"},
@@ -161,6 +161,17 @@ func oneOf(allowed []string) func(val, text string) bool {
 func validPlace(val, text string) bool {
 	n := utf8.RuneCountInString(val)
 	return n >= minPlaceRune && n <= maxArgRunes && strings.Contains(text, val)
+}
+
+// validSex update_profile.sex [F1207-02]：必須是封閉列舉之一，且等於規則（fitness.ParseProfile）從原文抽到的性別，
+// 「體重 70 我男友 30歲」配模型回 female 不能寫進傳訊者的身體資料.
+// 已知代價：規則抽不到性別的寫法（例「男 175 70公斤 30歲」）AI 給的 sex 也不收 —— 往不寫的方向錯.
+func validSex(val, text string) bool {
+	if !oneOf(sexKinds)(val, text) {
+		return false
+	}
+	p, _ := fitness.ParseProfile(text)
+	return p.Sex == val
 }
 
 // validFood add_to_meal.food：1–50 字且必須是原文子字串.
