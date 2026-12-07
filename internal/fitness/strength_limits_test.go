@@ -190,3 +190,91 @@ func TestExceedsStrengthLimitsGaps(t *testing.T) {
 		})
 	}
 }
+
+// [F1204-33] 緊接在生活動詞後面的時段不算重訓總時間 / 單一計時（決策 fb64133e、13cf6886）；運動時間照擋.
+func TestExceedsStrengthLimitsLifeTime(t *testing.T) {
+	cases := []struct {
+		text string
+		want bool
+	}{
+		// 生活時段不算（D 條與 T 條）.
+		{"深蹲 3組 睡了8小時", false},
+		{"臥推 3組 上班9小時", false},
+		{"深蹲 3組 睡覺8小時", false},
+		{"深蹲 3組 睡了八小時", false},   // 中文數字
+		{"深蹲 3組 睡了８小時", false},   // 全形數字
+		{"深蹲 3組 睡了七個半小時", false}, // 半小時樣式，450 分鐘
+		{"深蹲 3組 開車6小時", false},
+		{"深蹲 3組 通勤400分鐘", false}, // 分鐘樣式
+		{"深蹲 3組 工作10小時", false},
+		{"深蹲 3組 坐了7小時", false},
+		{"深蹲 3組 讀書6小時", false},
+		{"深蹲 3組 每組2分鐘 睡了8小時", false}, // 與每組時間並存
+		{"深蹲 睡了8小時", false},          // T 條
+		{"啞鈴 上班9小時", false},          // T 條器材詞
+		{"深蹲 60公斤 睡了8小時", false},     // T 條
+		{"深蹲 20次 睡了8小時", false},      // T 條，紀錄訊號仍為真
+		// 正對照：運動時間照擋.
+		{"深蹲 3組 共400分鐘", true},
+		{"深蹲 3組 400分鐘", true},
+		{"深蹲 3組 總共400分鐘", true},
+		{"深蹲 3組 花了400分鐘", true},
+		{"深蹲 3組 共四百分鐘", true},
+		{"深蹲 3組 共400分鐘 睡了8小時", true}, // 運動總時間照擋
+		{"睡了1小時 深蹲 3組 共400分鐘", true}, // 副作用：拿掉生活時段後改讀 400 分鐘（裁決 h#1）
+		{"上班前 深蹲 3組 共400分鐘", true},   // 動詞後不是時段
+		{"深蹲 仰臥起坐 400分鐘", true},      // 運動詞的「坐」前面緊接仰臥起
+		{"深蹲 3組 坐7小時", true},         // 單字坐不收：沒有了 / 著的「坐」照舊當運動時間
+		{"深蹲 3組 仰臥起坐了400分鐘", true},   // 運動詞加「了」，守衛不讓「坐了」吃掉運動時間
+		{"棒式 2組 每組2小時", true},        // P 條
+		{"單槓懸吊 2小時", true},           // T 條
+		{"練啞鈴 2小時", true},            // T 條（g#1）
+	}
+	for _, tc := range cases {
+		t.Run(tc.text, func(t *testing.T) {
+			if got := ExceedsStrengthLimits(tc.text); got != tc.want {
+				t.Errorf("ExceedsStrengthLimits(%q) = %v, want %v", tc.text, got, tc.want)
+			}
+		})
+	}
+}
+
+// [F1204-33] Lead 走查 23 句：除「深蹲 3組 睡了8小時」外與 Lead 探針（3f0e280 實跑）相同；internal/fitness 在 3f0e280 到 e0f82d0 之間沒有改動.
+func TestExceedsStrengthLimitsWalkthrough(t *testing.T) {
+	cases := []struct {
+		text string
+		want bool
+		why  string
+	}{
+		{"棒式 2組 每組2小時", true, "P1，決策 542908f9 ①"},
+		{"深蹲 3組 共400分鐘", true, "D，決策 542908f9 ②"},
+		{"單槓懸吊 2小時", true, "T 放寬，決策 542908f9 ④、g#1"},
+		{"練啞鈴 2小時", true, "g#1 已接受的行為改變"},
+		{"深蹲 600公斤", true, "重量 > 500，決策 506208d7"},
+		{"棒式 1小時", false, "T 邊界 3600 秒"},
+		{"深蹲 硬舉 臥推 共2小時", false, "120 分鐘；多動作不是單一計時組"},
+		{"深蹲 60公斤", false, "重量合格"},
+		{"散步 2小時", false, "有活動名"},
+		{"跑步 400分鐘 深蹲 3組", false, "g#2：D 條遇非重訓活動名不套"},
+		{"重訓 1小時", false, "活動為重訓，總時間 <= 300"},
+		{"重訓 2小時", false, "活動為重訓，總時間 <= 300"},
+		{"健身 3小時", false, "活動為重訓，總時間 <= 300"},
+		{"去健身房 2小時", false, "活動為重訓，總時間 <= 300"},
+		{"練胸 2小時", false, "活動為重訓，總時間 <= 300"},
+		{"練背 1個半小時", false, "活動為重訓，總時間 <= 300"},
+		{"深蹲 3組 睡了8小時", false, "本單，決策 fb64133e"},
+		{"今天練腿 深蹲 5組 花了一個半小時", false, "90 分鐘"},
+		{"臥推 50公斤 5下", false, "合格"},
+		{"硬舉 140kg 1下", false, "合格"},
+		{"啞鈴 每邊20公斤 10下 3組", false, "合格"},
+		{"棒式 3組 每組1分鐘", false, "合格"},
+		{"跑步30分鐘", false, "合格"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.text, func(t *testing.T) {
+			if got := ExceedsStrengthLimits(tc.text); got != tc.want {
+				t.Errorf("ExceedsStrengthLimits(%q) = %v, want %v (%s)", tc.text, got, tc.want, tc.why)
+			}
+		})
+	}
+}

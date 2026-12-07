@@ -247,3 +247,60 @@ func TestRepsOnlyNeedsSets(t *testing.T) {
 		})
 	}
 }
+
+// [F1204-33] 紀錄訊號、回問組數、只有次數：生活時段不算時間（決策 13cf6886、裁決 h#5）；真的運動時間照舊算.
+func TestHasRecordSignalLifeTime(t *testing.T) {
+	signal := []struct {
+		text string
+		want bool
+	}{
+		{"深蹲 睡了8小時", false},
+		{"啞鈴 上班9小時", false},
+		{"深蹲 60公斤 睡了8小時", false},
+		{"深蹲 睡了七個半小時", false},   // 半小時樣式
+		{"深蹲 2小時", true},        // 真的運動時間
+		{"睡了8小時 深蹲 30分鐘", true}, // 拿掉生活時段後仍有時間
+		{"上班前 深蹲 30分鐘", true},   // 動詞後不是時段
+		{"深蹲 3組 睡了8小時", true},   // 組
+		{"深蹲 20次 睡了8小時", true},  // 次
+	}
+	for _, tc := range signal {
+		t.Run(tc.text, func(t *testing.T) {
+			if got := HasRecordSignal(tc.text); got != tc.want {
+				t.Errorf("HasRecordSignal(%q) = %v, want %v", tc.text, got, tc.want)
+			}
+		})
+	}
+
+	needsSets := []struct {
+		text string
+		want bool
+	}{
+		{"深蹲 60公斤 睡了8小時", true},
+		{"深蹲 60公斤 30分鐘", false}, // 真的時間照舊是紀錄訊號
+		{"深蹲 60公斤", true},       // 現況
+	}
+	for _, tc := range needsSets {
+		t.Run("needs_sets/"+tc.text, func(t *testing.T) {
+			if got := NeedsSetsAnswer(tc.text); got != tc.want {
+				t.Errorf("NeedsSetsAnswer(%q) = %v, want %v", tc.text, got, tc.want)
+			}
+		})
+	}
+
+	repsOnly := []struct {
+		text string
+		want bool
+	}{
+		{"槓鈴 20公斤 10下 睡了8小時", true},
+		{"槓鈴 20公斤 10下", true},       // 現況
+		{"槓鈴 20公斤 10下 30分鐘", false}, // 真的時間照舊讓它不算只有次數
+	}
+	for _, tc := range repsOnly {
+		t.Run("reps_only/"+tc.text, func(t *testing.T) {
+			if got := RepsOnlyNeedsSets(tc.text); got != tc.want {
+				t.Errorf("RepsOnlyNeedsSets(%q) = %v, want %v", tc.text, got, tc.want)
+			}
+		})
+	}
+}
