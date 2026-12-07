@@ -386,6 +386,14 @@ func TestIntentRejectsInvalidOutput(t *testing.T) {
 			f := newIntentFixture(t, answer)
 			f.subs.put("U1", alertsub.TypeEarthquakeTsunami)
 			reply := f.say(t, "地震通知關掉")
+			if name == "low confidence" {
+				// [F1204-19] 低信心且候選是寫入類 → 反問卡，不問答、不動訂閱（規格 §2 規則 2）.
+				mustContain(t, reply, "我不太確定你的意思，要我做哪一個？")
+				if len(f.qa.asked) != 0 || len(f.api.replies) != 1 || len(f.subs.users) != 0 || len(f.subs.writes) != 0 {
+					t.Errorf("clarify card expected: qa=%d replies=%d users=%v writes=%v", len(f.qa.asked), len(f.api.replies), f.subs.users, f.subs.writes)
+				}
+				return
+			}
 			f.assertFellThroughToAssistant(t, reply, 1)
 			if strings.Contains(reply, "確認關閉") || len(f.subs.users) != 0 {
 				t.Errorf("no card and no subscription access expected: users=%v", f.subs.users)
@@ -488,7 +496,11 @@ func TestIntentQuakeOnExecutesForSender(t *testing.T) {
 		t.Errorf("writes = %v", f.subs.writes)
 	}
 	low := newIntentFixture(t, answerJSON("quake_on", "", "low"))
-	low.assertFellThroughToAssistant(t, low.say(t, "地震通知是什麼"), 1)
+	// [F1204-19] 低信心且候選是寫入類 → 反問卡，不問答、不動訂閱（規格 §2 規則 2）.
+	mustContain(t, low.say(t, "地震通知是什麼"), "我不太確定你的意思，要我做哪一個？")
+	if len(low.qa.asked) != 0 || len(low.api.replies) != 1 || len(low.subs.writes) != 0 {
+		t.Errorf("clarify card expected: qa=%d replies=%d writes=%v", len(low.qa.asked), len(low.api.replies), low.subs.writes)
+	}
 }
 
 // [F30-62] 開啟天氣特報：出縣市卡、進選地區狀態，按完成之前什麼都不存.
@@ -896,9 +908,11 @@ func TestLogMealIntentDispatch(t *testing.T) {
 	t.Run("medium confidence falls to the assistant", func(t *testing.T) {
 		f, ic := newMealIntentFixture(t, answerJSON("log_meal", "", "low"), ans)
 		f.say(t, lunchDinnerText)
-		if len(f.meals.Items) != 0 || ic.count() != 1 || len(f.ai.reqs) != 0 || len(f.qa.asked) != 1 {
-			t.Errorf("meals=%d intent=%d estimate=%d qa=%d, want 0/1/0/1", len(f.meals.Items), ic.count(), len(f.ai.reqs), len(f.qa.asked))
+		// [F1204-19] 低信心且候選是寫入類 → 反問卡，不問答、不估算、不記餐（規格 §2 規則 2）.
+		if len(f.meals.Items) != 0 || ic.count() != 1 || len(f.ai.reqs) != 0 || len(f.qa.asked) != 0 {
+			t.Errorf("meals=%d intent=%d estimate=%d qa=%d, want 0/1/0/0", len(f.meals.Items), ic.count(), len(f.ai.reqs), len(f.qa.asked))
 		}
+		mustContain(t, f.api.lastReply(t), "我不太確定你的意思，要我做哪一個？")
 	})
 	t.Run("log_meal with a place is rejected by the parser", func(t *testing.T) {
 		f, _ := newMealIntentFixture(t, answerJSON("log_meal", "信義區", "high"), ans)

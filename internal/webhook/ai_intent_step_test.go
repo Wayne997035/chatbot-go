@@ -277,8 +277,20 @@ func TestNotMigratedIntentUsesOldDispatch(t *testing.T) {
 					t.Errorf("no write or call allowed: meals=%d (was %d) workouts=%d geocoder=%v planner=%d",
 						len(fx.f.meals.Items), mealsBefore, len(fx.f.workouts.Items), fx.geo.queries(), fx.f.planner.calls.Load())
 				}
-				if got := len(fx.f.qa.asked) - qaBefore; got != 1 {
-					t.Errorf("assistant calls = %d, want exactly 1", got)
+				// [F1204-19] 寫入類低信心出反問卡（規格 §2 規則 2），讀類（weather_query）以原文問答（規則 3）.
+				wantQA, wantCard := 1, false
+				if tc.intent != intent.WeatherQuery {
+					wantQA, wantCard = 0, true
+				}
+				if got := len(fx.f.qa.asked) - qaBefore; got != wantQA {
+					t.Errorf("assistant calls = %d, want exactly %d", got, wantQA)
+				}
+				st, _ := fx.f.h.convManager.Get(context.Background(), "U1")
+				if gotCard := st != nil && st.Type == conversation.TypeIntentClarify; gotCard != wantCard {
+					t.Errorf("clarify card state = %v, want %v (state %+v)", gotCard, wantCard, st)
+				}
+				if wantCard && !strings.Contains(fx.f.api.lastReply(t), "我不太確定你的意思，要我做哪一個？") {
+					t.Errorf("reply = %s, want the clarify card", fx.f.api.lastReply(t))
 				}
 			})
 		}

@@ -44,7 +44,7 @@ const (
 	// TypeStrengthSets [F1203-53] 重訓句有動作與重量但沒有可數的東西，已回問組數，等使用者回答；只存待記的原句.
 	TypeStrengthSets StateType = "strength_sets"
 
-	// TypeIntentClarify [F1204-20] AI 沒把握時出的反問卡，等使用者按按鈕；狀態欄位歸 T3e.
+	// TypeIntentClarify [F1204-20] AI 沒把握時出的反問卡，等使用者按按鈕；狀態欄位 IntentClarify [F1204-19].
 	TypeIntentClarify StateType = "intent_clarify"
 
 	stateTTL  = 5 * time.Minute
@@ -87,6 +87,14 @@ type PendingStrength struct {
 	Text string `json:"text"`
 }
 
+// PendingIntentClarify [F1204-19] 反問卡待回時的原句與候選意圖（只存在狀態後端，不進 log）.
+// Args 只在原決策的意圖本身是寫入候選（Candidates[0]）時存，點到另一個候選時不帶.
+type PendingIntentClarify struct {
+	Text       string            `json:"text"`
+	Candidates []string          `json:"candidates"`
+	Args       map[string]string `json:"args,omitempty"`
+}
+
 // State 對話狀態.
 type State struct {
 	Type       StateType           `json:"type"`
@@ -95,6 +103,8 @@ type State struct {
 	Workout    *PendingWorkout     `json:"workout,omitempty"`
 	Meal       *PendingMeal        `json:"meal,omitempty"`
 	Strength   *PendingStrength    `json:"strength,omitempty"`
+
+	IntentClarify *PendingIntentClarify `json:"intentClarify,omitempty"`
 }
 
 // store 狀態儲存後端（Redis）.
