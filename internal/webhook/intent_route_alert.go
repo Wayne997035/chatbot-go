@@ -44,7 +44,10 @@ func (h *WebhookHandler) routeWeatherWarningOn(ctx context.Context, m *textMessa
 }
 
 // alertRouteSubscribe 兩個「開啟」路由共用：信心不足 Declined；否則呼叫傳入的既有訂閱流程並回 Handled.
-func alertRouteSubscribe(ctx context.Context, m *textMessage, d *intent.Decision, subscribe func(ctx context.Context, userID, replyToken string)) routeOutcome {
+func alertRouteSubscribe(
+	ctx context.Context, m *textMessage, d *intent.Decision,
+	subscribe func(ctx context.Context, userID, replyToken string),
+) routeOutcome {
 	if !alertRouteConfident(d) {
 		return routeDeclined
 	}
