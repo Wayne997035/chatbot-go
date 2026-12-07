@@ -104,10 +104,21 @@ func (f *intentFixture) clarifyState(t *testing.T) *conversation.State {
 // [F44-09][F1204-09] user:不要在回覆秀出 OpenStreetMap 來源標示 —— AI 抽出地名後地名服務直接回天氣，回覆不帶它.
 // 舊斷言另含單打「天母」「北投」候選卡路徑，隨決策 ca1567e6 移除.
 func TestGeocodeForecastOmitsOSMAttribution(t *testing.T) {
-	f := newBareFixture(t, bareGeo(), answerJSON("weather_query", "日月潭", "high"), true)
-	if reply := f.say(t, "日月潭天氣"); !strings.Contains(reply, "降雨機率") || strings.Contains(reply, "OpenStreetMap") {
-		t.Errorf("direct geocode forecast must not carry the OSM line: %s", reply)
-	}
+	t.Run("direct single result", func(t *testing.T) {
+		f := newBareFixture(t, bareGeo(), answerJSON("weather_query", "日月潭", "high"), true)
+		if reply := f.say(t, "日月潭天氣"); !strings.Contains(reply, "降雨機率") || strings.Contains(reply, "OpenStreetMap") {
+			t.Errorf("direct geocode forecast must not carry the OSM line: %s", reply)
+		}
+	})
+	// [F1207-05] 多筆候選出卡、使用者點選後回的天氣也不帶署名（卡片按鈕是 message 型動作，點選 = 送出按鈕文字）.
+	t.Run("candidate card click", func(t *testing.T) {
+		geo := &bareGeocoder{byQuery: map[string][]geocoding.GeocodeResult{"中山": {yangmingArea, tianmuArea}}}
+		f := newBareFixture(t, geo, answerJSON("weather_query", "中山", "high"), true)
+		mustContain(t, f.say(t, "中山天氣"), "台北市北投區", "台北市士林區")
+		if reply := f.say(t, "台北市北投區"); !strings.Contains(reply, "降雨機率") || strings.Contains(reply, "OpenStreetMap") {
+			t.Errorf("forecast after a candidate card click must not carry the OSM line: %s", reply)
+		}
+	})
 }
 
 // failingCityRepo 依城市與行政區查天氣時回錯誤(err 非 nil)或查無資料(err 為 nil),其餘照 namedWeatherRepo.
