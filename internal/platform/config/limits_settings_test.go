@@ -34,11 +34,11 @@ func TestLimitsSettingsValid(t *testing.T) {
 		{"daily upper bound", LimitsConfig{PhotoDaily: "10000"}, LimitsSettings{PhotoDaily: 10000}},
 		{"timeout lower bound", LimitsConfig{StrengthAITimeoutSeconds: "5"}, LimitsSettings{StrengthAITimeout: 5 * time.Second}},
 		{"timeout upper bound", LimitsConfig{StrengthAITimeoutSeconds: "40"}, LimitsSettings{StrengthAITimeout: 40 * time.Second}},
-		{"surrounding spaces", LimitsConfig{GeocodeDaily: " 7 "}, LimitsSettings{GeocodeDaily: 7}},
+		{"surrounding spaces", LimitsConfig{RecordEditDaily: " 7 "}, LimitsSettings{RecordEditDaily: 7}},
 		{"all fields distinct", LimitsConfig{
 			QADaily: "11", PhotoDaily: "12", IntentDaily: "13", MealTextDaily: "14",
-			RecordEditDaily: "15", GeocodeDaily: "16", StrengthDaily: "17", StrengthAITimeoutSeconds: "18", IntentTimeoutSeconds: "9",
-		}, LimitsSettings{QADaily: 11, PhotoDaily: 12, IntentDaily: 13, MealTextDaily: 14, RecordEditDaily: 15, GeocodeDaily: 16, StrengthDaily: 17, StrengthAITimeout: 18 * time.Second, IntentTimeout: 9 * time.Second}},
+			RecordEditDaily: "15", StrengthDaily: "17", StrengthAITimeoutSeconds: "18", IntentTimeoutSeconds: "9",
+		}, LimitsSettings{QADaily: 11, PhotoDaily: 12, IntentDaily: 13, MealTextDaily: 14, RecordEditDaily: 15, StrengthDaily: 17, StrengthAITimeout: 18 * time.Second, IntentTimeout: 9 * time.Second}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -110,7 +110,7 @@ func TestProductionYAMLMapsLimitsEnv(t *testing.T) {
 	}
 	vars := []string{
 		"LIMIT_QA_DAILY", "LIMIT_PHOTO_DAILY", "LIMIT_INTENT_DAILY", "LIMIT_MEAL_TEXT_DAILY",
-		"LIMIT_RECORD_EDIT_DAILY", "LIMIT_GEOCODE_DAILY", "LIMIT_STRENGTH_DAILY", "LIMIT_STRENGTH_AI_TIMEOUT_SECONDS",
+		"LIMIT_RECORD_EDIT_DAILY", "LIMIT_STRENGTH_DAILY", "LIMIT_STRENGTH_AI_TIMEOUT_SECONDS",
 		"LIMIT_INTENT_TIMEOUT_SECONDS",
 	}
 	parse := func() LimitsConfig {
@@ -122,7 +122,7 @@ func TestProductionYAMLMapsLimitsEnv(t *testing.T) {
 		return c.Limits
 	}
 	asSlice := func(l LimitsConfig) []string {
-		return []string{l.QADaily, l.PhotoDaily, l.IntentDaily, l.MealTextDaily, l.RecordEditDaily, l.GeocodeDaily, l.StrengthDaily, l.StrengthAITimeoutSeconds, l.IntentTimeoutSeconds}
+		return []string{l.QADaily, l.PhotoDaily, l.IntentDaily, l.MealTextDaily, l.RecordEditDaily, l.StrengthDaily, l.StrengthAITimeoutSeconds, l.IntentTimeoutSeconds}
 	}
 	want := make([]string, len(vars))
 	for i, k := range vars {

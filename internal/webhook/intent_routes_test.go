@@ -80,8 +80,8 @@ func TestRegistryAndRoutesInSync(t *testing.T) {
 	}
 }
 
-// [F1204-03] 本單的 stub 一律回 routeDeclined（規格：Declined → 問答），且不碰 handler 狀態、不回覆任何文字.
-func TestAiT1RouteStubsDecline(t *testing.T) {
+// [F1204-03][F1204-29] 每條 route 收到非 high 信心（含空字串）一律回 routeDeclined，且回之前不碰 handler 欄位、不回覆任何文字.
+func TestRoutesDeclineNonHighConfidence(t *testing.T) {
 	if routeHandled == routeDeclined {
 		t.Fatal("routeHandled and routeDeclined must be distinct outcomes")
 	}
@@ -91,8 +91,8 @@ func TestAiT1RouteStubsDecline(t *testing.T) {
 	for name, route := range intentRoutes {
 		t.Run(name, func(t *testing.T) {
 			got := route.Handle(&WebhookHandler{}, context.Background(), &textMessage{text: "x"}, &intent.Decision{Intent: name})
-			if got != routeNotMigrated && got != routeDeclined {
-				t.Fatalf("route %q returned %v, want routeNotMigrated or routeDeclined", name, got)
+			if got != routeDeclined {
+				t.Fatalf("route %q returned %v, want routeDeclined for a non-high decision", name, got)
 			}
 		})
 	}

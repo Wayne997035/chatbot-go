@@ -17,7 +17,7 @@ type limitCase struct {
 	want int64
 }
 
-// limitCases 七個上限方法與它們的預設（舊常數）.
+// limitCases 六個上限方法與它們的預設（舊常數）.
 func limitCases() []limitCase {
 	return []limitCase{
 		{"question", DailyLimits.question, func(l *DailyLimits, v int64) { l.Question = v }, 50},
@@ -25,12 +25,11 @@ func limitCases() []limitCase {
 		{"intent", DailyLimits.intent, func(l *DailyLimits, v int64) { l.Intent = v }, 300},
 		{"mealText", DailyLimits.mealText, func(l *DailyLimits, v int64) { l.MealText = v }, 60},
 		{"recordEdit", DailyLimits.recordEdit, func(l *DailyLimits, v int64) { l.RecordEdit = v }, 40},
-		{"geocode", DailyLimits.geocode, func(l *DailyLimits, v int64) { l.Geocode = v }, 60},
 		{"strength", DailyLimits.strength, func(l *DailyLimits, v int64) { l.Strength = v }, 20},
 	}
 }
 
-// [F1203-24] 零值（與負值）= 預設，逐項等於 50/30/300/60/40/60/20（意圖判斷 [F1204-08] 由 60 改 300，決策 2c44f4c4）.
+// [F1203-24] 零值（與負值）= 預設，逐項等於 50/30/300/60/40/20（意圖判斷 [F1204-08] 由 60 改 300，決策 2c44f4c4）.
 func TestDailyLimitsDefaults(t *testing.T) {
 	for _, g := range limitCases() {
 		t.Run(g.name, func(t *testing.T) {
@@ -45,8 +44,8 @@ func TestDailyLimitsDefaults(t *testing.T) {
 		})
 	}
 	if questionDailyLimit != 50 || photoDailyLimit != 30 || intentDailyLimit != 300 || textMealDailyLimit != 60 ||
-		editDailyLimit != 40 || barePlaceDailyLimit != 60 || strengthDailyLimit != 20 {
-		t.Error("default constants drifted from 50/30/300/60/40/60/20")
+		editDailyLimit != 40 || strengthDailyLimit != 20 {
+		t.Error("default constants drifted from 50/30/300/60/40/20")
 	}
 	// [F1204-08] 分類逾時預設 5 秒（字面值；0 與負值都回預設），設了就用設的.
 	for _, in := range []time.Duration{0, -time.Second} {
@@ -132,8 +131,8 @@ func TestLimitsOverridePhotoAndEditMessage(t *testing.T) {
 	})
 }
 
-// [F1203-24] 意圖、打字記餐、單打地名各設 2：各只被叫 2 次.
-func TestLimitsOverrideIntentMealGeocode(t *testing.T) {
+// [F1203-24] 意圖、打字記餐各設 2：各只被叫 2 次.
+func TestLimitsOverrideIntentAndMeal(t *testing.T) {
 	t.Run("intent", func(t *testing.T) {
 		f := newIntentFixture(t, answerJSON("none", "", "high"))
 		f.h.assistant = nil
@@ -153,22 +152,6 @@ func TestLimitsOverrideIntentMealGeocode(t *testing.T) {
 		}
 		if len(f.ai.reqs) != 2 {
 			t.Errorf("estimate calls = %d, want 2", len(f.ai.reqs))
-		}
-	})
-	t.Run("geocode", func(t *testing.T) {
-		// [F1204-09] 單打短句不再送地名服務（決策 ca1567e6），聊天路徑沒有地名服務次數可數；設定值仍映射到 geocode()，
-		// 舊的「好喔好喔送 2 次」斷言改成：設了 2 就是 2、沒設是預設；同一句送 3 次地名服務 0 次.
-		if got := (DailyLimits{Geocode: 2}).geocode(); got != 2 {
-			t.Errorf("geocode limit = %d, want 2", got)
-		}
-		geo := bareGeo()
-		f := newBareFixture(t, geo, answerJSON("none", "", "high"), true)
-		f.h.WithLimits(DailyLimits{Geocode: 2})
-		for range 3 {
-			f.say(t, "好喔好喔")
-		}
-		if len(geo.calls) != 0 {
-			t.Errorf("geocoder calls = %d, want 0 (bare short text never leaves the process)", len(geo.calls))
 		}
 	})
 }

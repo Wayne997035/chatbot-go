@@ -34,13 +34,11 @@ type nominatimAddress struct {
 
 // nominatimResult Nominatim API 單筆回應結構（format=jsonv2）.
 type nominatimResult struct {
-	Name        string `json:"name"`
-	DisplayName string `json:"display_name"`
-	Category    string `json:"category"`
-	Type        string `json:"type"`
-	// Importance [F40-05] Nominatim 的重要度；舊快取沒有這個欄位時解出 0.
-	Importance float64          `json:"importance"`
-	Address    nominatimAddress `json:"address"`
+	Name        string           `json:"name"`
+	DisplayName string           `json:"display_name"`
+	Category    string           `json:"category"`
+	Type        string           `json:"type"`
+	Address     nominatimAddress `json:"address"`
 }
 
 // foodAmenities 餐飲與娛樂類 amenity；店名常含菜名（例如「林東芳牛肉麵」），不能當成查天氣的地點.
@@ -216,12 +214,11 @@ func parseResults(raw []nominatimResult, query string) []GeocodeResult {
 			district = districtByPostcode(&raw[i].Address, city)
 		}
 
-		// [F40-06] 地址解不出縣市（西門町商圈只有 village）時查靜態表補上；命中的一律當區域（舊快取沒有 importance）.
+		// [F40-06] 地址解不出縣市（西門町商圈只有 village）時查靜態表補上.
 		// 地址已解出縣市就用地址，表不覆蓋（即使 district 為空）；不在表內照舊丟棄.
-		forceArea := false
 		if city == "" {
 			if loc, ok := staticAreaLocations[normalizeName(raw[i].Name)]; ok {
-				city, district, forceArea = loc.city, loc.district, true
+				city, district = loc.city, loc.district
 			}
 		}
 
@@ -234,10 +231,6 @@ func parseResults(raw []nominatimResult, query string) []GeocodeResult {
 		busStop := isBusStop(&raw[i])
 		key := city + "|" + district
 		if idx, ok := seen[key]; ok {
-			// [F38-01] 同一個鄉鎮只要有一筆區域或景點類結果就算（不論先後）.
-			if forceArea || isAreaResult(&raw[i]) {
-				results[idx].Area = true
-			}
 			// [F242-03] 目前這個鄉鎮只來自公車站（NeedsConfirm 仍為 true）時，第一個一般地點換掉公車站：
 			// 不用再確認，卡片標籤也改顯示一般地點的名稱（按鈕送出的縣市+鄉鎮不變）.
 			if !busStop && results[idx].NeedsConfirm {
@@ -253,44 +246,10 @@ func parseResults(raw []nominatimResult, query string) []GeocodeResult {
 			District:     district,
 			DisplayName:  raw[i].DisplayName,
 			NeedsConfirm: busStop,
-			Area:         forceArea || isAreaResult(&raw[i]),
 		})
 	}
 
 	return results
-}
-
-// areaCategories [F38-01][F38-05] 代表一個區域或景點的 OSM category（允許清單）：聚落、行政區、山、水、古蹟.
-// 用允許清單而不是排除清單：品牌與一般詞常以 landuse（麥當勞、鴻海）、building（辦公室、健身房）、office（遠傳）出現，
-// 排除清單遇到沒列到的類別就會讓它們單打跳出天氣卡；允許清單漏掉的只是「少出卡」，使用者照舊可打「X天氣」.
-var areaCategories = map[string]bool{
-	"place": true, "boundary": true, "natural": true, "water": true, "waterway": true, "historic": true,
-}
-
-// areaTourismTypes [F38-05] tourism 只認景點類型；hotel、apartment、artwork（「家」「老街」）等不算.
-var areaTourismTypes = map[string]bool{
-	"attraction": true, "museum": true, "viewpoint": true, "theme_park": true, "zoo": true, "aquarium": true,
-}
-
-// isAreaResult [F38-01][F38-05] 這筆結果是區域或景點類（天母 place、日月潭 water、士林夜市 tourism/attraction），
-// 不是車站、站牌、商家、建築或用地.
-func isAreaResult(r *nominatimResult) bool {
-	return areaCategories[r.Category] ||
-		(r.Category == "tourism" && areaTourismTypes[r.Type]) ||
-		isLanduseDistrict(r)
-}
-
-// landuseAreaMinImportance [F40-05] landuse 商圈/夜市算區域的 importance 下限.
-// 來源：SA 實測 n=6（正例 西門町商圈 .451、士林夜市 .411；連鎖 麥當勞/全聯/IKEA/台北101 皆 .08），0.2 落在間隔內.
-// 樣本小，未驗證為通則；importance 由 Nominatim 依外部資料計算、會漂移，門檻失準時連鎖店可能悄悄變區域（已知殘餘，
-// TestParseResultsRealSamples 只釘住當下資料）.
-const landuseAreaMinImportance = 0.2
-
-// isLanduseDistrict [F40-05] landuse 的 commercial/retail 且 importance 夠高（商圈、夜市）才算區域；
-// building/shop/amenity 不受影響（微風廣場 building/commercial .415 不得誤判）.
-func isLanduseDistrict(r *nominatimResult) bool {
-	return r.Category == "landuse" && (r.Type == "commercial" || r.Type == "retail") &&
-		r.Importance >= landuseAreaMinImportance
 }
 
 // staticAreaLocation [F40-06] 地址解不出縣市的商圈對應的縣市與鄉鎮.

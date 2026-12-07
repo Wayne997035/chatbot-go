@@ -2,10 +2,8 @@ package webhook
 
 import (
 	"chatbot-go/internal/ai"
-	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/intent"
 	"chatbot-go/internal/models"
-	"chatbot-go/internal/nutrition"
 	"chatbot-go/internal/redact"
 	"chatbot-go/internal/storage/database/alertsub"
 	"chatbot-go/internal/subscription"
@@ -118,8 +116,7 @@ func (h *WebhookHandler) intentHints(ctx context.Context, m *textMessage) intent
 	}
 }
 
-// routeIntent [F1204-04] 分類成功後的唯一分派：查分派表；handler 回 Declined（前置條件不成立）→ false 交給問答，絕不回 legacy；
-// 回 routeNotMigrated（T3 還沒接手）→ 舊意圖分派.
+// routeIntent [F1204-04] 分類成功後的唯一分派：查分派表；handler 回 Declined（前置條件不成立）→ false 交給問答，絕不回 legacy.
 func (h *WebhookHandler) routeIntent(ctx context.Context, m *textMessage, res *intent.Decision) bool {
 	route, ok := intentRoutes[res.Intent]
 	if !ok || route.Handle == nil {
@@ -128,62 +125,9 @@ func (h *WebhookHandler) routeIntent(ctx context.Context, m *textMessage, res *i
 	switch route.Handle(h, ctx, m, res) {
 	case routeHandled:
 		return true
-	case routeNotMigrated:
-		return h.dispatchLegacyIntent(ctx, m, res)
 	default: // routeDeclined
 		return false
 	}
-}
-
-// dispatchLegacyIntent [F30-63][F1204-04] 舊意圖分派：T3 還沒接手的意圖（routeNotMigrated）照 b083edf 的意圖路徑處理，T3 全部完成後由收尾單刪除.
-// 只有封閉列舉內的意圖；所有動作只用 m.userID，AI 輸出的字串不當回覆、userID、地區或文件 ID.
-// 不認識的意圖（ask_question、chitchat、show_help…）回 false，由 assistant 步驟問答.
-func (h *WebhookHandler) dispatchLegacyIntent(ctx context.Context, m *textMessage, res *intent.Decision) bool {
-	// 承接 b083edf stepIntent 的守門：信心非 high 一律不分派、不寫入，交給問答.
-	if res.Confidence != intent.ConfidenceHigh {
-		return false
-	}
-	switch res.Intent {
-	case intent.ListSubscriptions:
-		return h.intentList(ctx, m)
-	case intent.WeatherWarningOn:
-		h.handleWeatherWarningSubscribe(ctx, m.userID, m.replyToken)
-		return true
-	case intent.QuakeOn:
-		h.handleEarthquakeTsunamiSubscribe(ctx, m.userID, m.replyToken)
-		return true
-	case intent.QuakeOff:
-		return h.intentConfirmClose(ctx, m, alertsub.TypeEarthquakeTsunami)
-	case intent.WeatherWarningOff:
-		return h.intentConfirmClose(ctx, m, alertsub.TypeWeatherWarning)
-	case intent.WeatherQuery:
-		return h.intentWeatherQuery(ctx, m, res.Args["place"])
-	case intent.EditRecord:
-		// [F33-22] 分類器沒有寫入權限，只決定要不要叫修改規劃器；規劃器回 None 或這則訊息已叫過時回 false，交給問答.
-		return h.runRecordEdit(ctx, m)
-	case intent.LogMeal:
-		// [F34-25] 長句記餐（「今天中午吃…晚餐則吃…」）規則沒接住、分類器判 log_meal：問句守門後走同一條記餐路徑
-		// （願望防護、重送偵測、估算都在 handleTextMeal 內）. log_workout 見下方 [F1203-57].
-		if h.nutrition == nil || h.mealRepo == nil || nutrition.LooksLikeQuestion(m.text) {
-			return false
-		}
-		return h.handleTextMeal(ctx, m.userID, m.text, m.replyToken, true)
-	case intent.LogWorkout:
-		return h.intentLogWorkout(ctx, m)
-	default:
-		return false
-	}
-}
-
-// intentLogWorkout [F1203-57] 含時段字的重訓句（「今天下午臥推 50公斤 5下」）擋在 stepWorkout 的閘門外，分類器判成記運動時改走重訓路徑；
-// 非問句、非餐點、非修改句（沿用 EditGate）、像重訓才處理，其餘（教學、非重訓運動句）照舊落問答.
-// strengthStep 自己會套日期（未來日拒記）、計畫句、回問組數與 AI. 通知句沒有可重用的判斷，分類器誤判時會被記成重訓（已接受）.
-func (h *WebhookHandler) intentLogWorkout(ctx context.Context, m *textMessage) bool {
-	if h.workoutRepo == nil || nutrition.LooksLikeQuestion(m.text) || nutrition.LooksLikeMealLog(m.text) ||
-		EditGate(m.text) || !fitness.LooksLikeStrength(m.text) {
-		return false
-	}
-	return h.strengthStep(ctx, m)
 }
 
 // subscriptionItem 傳訊者的某一種訂閱；沒有這筆或 Enabled=false 都算沒開. 讀取失敗回 err（呼叫端不得當成沒開）.

@@ -19,7 +19,7 @@ import (
 const (
 	// [F24-88] 快取存的是 Nominatim 原始結果（[]nominatimResult），讀出時用現行規則與鄉鎮清單解析；
 	// 改解析規則或鄉鎮清單不必換鍵，只有 nominatimResult 欄位結構改變時才升版.
-	// [F242-04] 例外：前綴尚未上線前新增欄位不升版（geocode3: 在 PR24 引入，新增 Postcode 時尚未上線，沒有缺欄位的舊資料）；上線後欄位結構一改就升版.
+	// [F242-04] 例外：前綴尚未上線前新增欄位不升版（geocode3: 在 PR24 引入，新增 Postcode 時尚未上線，沒有缺欄位的舊資料）；上線後新增欄位就升版；只刪欄位不升版（舊資料多出的鍵由 encoding/json 略過，見 F1204-29）.
 	// [F26-03] 前綴與兩個舊前綴都不重疊：geocode: 存的是未經名稱篩選的結果（例如「安安」→ 三峽區），
 	// geocode2: 存的是解析後的 []GeocodeResult（讀成原始結果會靜默變 0 筆）。新前綴不以任一舊前綴開頭，
 	// 舊版不論收到什麼輸入都寫不進新版會讀的 key；舊 key 留到 TTL 到期自然消失.
@@ -37,8 +37,8 @@ const (
 // fixedPlaces [F45-01] 使用者講的就是某一個地點、地名服務卻回成別處或多個同名地點的查詢字（key 為 Geocode 正規化後的字）.
 // 「西門」地名服務只回八里區、桃園區的西門；「西門町」另帶台南白河區的同名聚落，單打都會出卡。命中就直接回，不查快取也不查地名服務.
 var fixedPlaces = map[string]GeocodeResult{
-	"西門":  {City: "台北市", District: "萬華區", DisplayName: "西門町, 萬華區, 台北市", Area: true},
-	"西門町": {City: "台北市", District: "萬華區", DisplayName: "西門町, 萬華區, 台北市", Area: true},
+	"西門":  {City: "台北市", District: "萬華區", DisplayName: "西門町, 萬華區, 台北市"},
+	"西門町": {City: "台北市", District: "萬華區", DisplayName: "西門町, 萬華區, 台北市"},
 }
 
 // CachedGeocoder 帶有 Redis cache 的 Geocoder 包裝器.

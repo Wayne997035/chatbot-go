@@ -103,11 +103,11 @@ func (g *delayGeocoder) recorded() []time.Duration {
 	return append([]time.Duration(nil), g.budgets...)
 }
 
-// 兩筆結果：意圖路徑與單打路徑都出選項卡（不再查天氣）.
+// 兩筆結果：意圖路徑出選項卡（不再查天氣）.
 func twoCandidates() []geocoding.GeocodeResult {
 	return []geocoding.GeocodeResult{
-		{City: "台北市", District: "信義區", DisplayName: "辦公室, 信義區, 台北市", Area: true},
-		{City: "台北市", District: "北投區", DisplayName: "辦公室, 北投區, 台北市", Area: true},
+		{City: "台北市", District: "信義區", DisplayName: "辦公室, 信義區, 台北市"},
+		{City: "台北市", District: "北投區", DisplayName: "辦公室, 北投區, 台北市"},
 	}
 }
 
@@ -118,14 +118,11 @@ func newLoadingHandler(t *testing.T, api *orderedLineAPI, geo geocoding.Geocoder
 		&fakeAlertSubs{subs: map[string][]string{}}, conversation.NewMemoryManager(), geo, repo)
 }
 
-// geocodePaths 單打與意圖兩條路徑；回傳 true 表示該路徑已出卡.
+// geocodePaths 意圖路徑；回傳 true 表示該路徑已出卡.
 var geocodePaths = []struct {
 	name string
 	run  func(h *WebhookHandler) bool
 }{
-	{"bare", func(h *WebhookHandler) bool {
-		return h.handleBarePlaceGeocode(context.Background(), "U1", "天母", "tok")
-	}},
 	{"intent", func(h *WebhookHandler) bool {
 		return h.handleGeocodingFallback(context.Background(), "U1", "天母", "tok")
 	}},
@@ -139,8 +136,8 @@ func TestIntentGeocodeHasTenSecondBudget(t *testing.T) {
 		t.Fatal("intent path should have replied with candidates")
 	}
 	b := geo.recorded()
-	if len(b) != 1 || b[0] <= barePlaceGeocodeTimeout || b[0] > 10*time.Second {
-		t.Errorf("geocode budgets = %v, want one remaining time in (%v, 10s]", b, barePlaceGeocodeTimeout)
+	if len(b) != 1 || b[0] <= 2*time.Second || b[0] > 10*time.Second {
+		t.Errorf("geocode budgets = %v, want one remaining time in (%v, 10s]", b, 2*time.Second)
 	}
 }
 
@@ -201,7 +198,7 @@ func TestSlowLoadingCallDoesNotDelayReply(t *testing.T) {
 	}
 }
 
-// [F39-02] 地名服務 panic：兩條路徑都回 false、程序不崩，且立刻返回（不等到預算結束）.
+// [F39-02] 地名服務 panic：意圖路徑回 false、程序不崩，且立刻返回（不等到預算結束）.
 func TestGeocoderPanicDoesNotCrashHandler(t *testing.T) {
 	for _, p := range geocodePaths {
 		t.Run(p.name, func(t *testing.T) {
@@ -237,7 +234,7 @@ func (g *loadingAwareGeocoder) Geocode(ctx context.Context, _ string) ([]geocodi
 	return g.results, nil
 }
 
-// [F40-03] loadingDelay=1ns 時兩條路徑各送 1 次 loading：守住 geocodeWithLoading 真的用注入值.
+// [F40-03] loadingDelay=1ns 時意圖路徑送 1 次 loading：守住 geocodeWithLoading 真的用注入值.
 // geocoder 看到 loading 才放行、最多等 200ms；200ms 小於常數 300ms，若計時器改回常數，loading 不會出現、此測試失敗.
 func TestLoadingDelayInjectionIsUsed(t *testing.T) {
 	for _, p := range geocodePaths {
@@ -271,7 +268,7 @@ func (g *keyRecordingGeocoder) Geocode(ctx context.Context, _ string) ([]geocodi
 	return twoCandidates(), nil
 }
 
-// [F40-02] 單打與意圖兩條路徑呼叫地名服務時，ctx 都帶著該 LINE 帳號當閘門鑰匙.
+// [F40-02] 意圖路徑呼叫地名服務時，ctx 帶著該 LINE 帳號當閘門鑰匙.
 func TestGeocodeWithLoadingPassesUserKey(t *testing.T) {
 	for _, p := range geocodePaths {
 		t.Run(p.name, func(t *testing.T) {

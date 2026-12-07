@@ -160,7 +160,7 @@ func clarifyCandidateFor(p *conversation.PendingIntentClarify, text string) stri
 }
 
 // dispatchClarified [F1204-19] 按鈕確認後以狀態裡的原句分派到候選 route（重用 routeIntent，不經閘門、不叫 AI）.
-// 決策 = 該候選、high、AlsoAsk false；Args 只在點到第一個候選時帶. route 拒絕（Declined / 查不到 / 舊分派沒處理）→ 以原句問答，
+// 決策 = 該候選、high、AlsoAsk false；Args 只在點到第一個候選時帶. route 拒絕（Declined / 查不到）→ 以原句問答，
 // editTried 取分派用複本的值（規劃器叫過卻沒出卡時問答才會附系統備註）；NEVER 回 false，否則按鈕字會被當新訊息送去分類.
 func (h *WebhookHandler) dispatchClarified(ctx context.Context, m *textMessage, p *conversation.PendingIntentClarify, cand string) bool {
 	clarified := *m

@@ -14,7 +14,7 @@ import (
 // 否決（餐點句、願望句）只降級成問答、不改道；未來日與日期衝突回既有固定句；前置不成立回 routeDeclined（問答），絕不回 legacy.
 // 低信心與規則 7 窄字集在分派前的 intentClarifyGate，這裡只留「非 high 不寫」的防呆.
 func (h *WebhookHandler) routeLogWorkout(ctx context.Context, m *textMessage, d *intent.Decision) routeOutcome {
-	// 順序固定（裁決 X1）：先判信心，再碰 handler 欄位；TestAiT1RouteStubsDecline 用空的 WebhookHandler 呼叫.
+	// 順序固定（裁決 X1）：先判信心，再碰 handler 欄位；TestRoutesDeclineNonHighConfidence 用空的 WebhookHandler 呼叫.
 	if d.Confidence != intent.ConfidenceHigh {
 		return routeDeclined
 	}

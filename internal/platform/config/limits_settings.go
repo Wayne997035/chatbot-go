@@ -20,7 +20,7 @@ const (
 	defaultIntentTimeoutSeconds = 5
 )
 
-// LimitsConfig [F1203-24] 營運旋鈕：七個每日上限加重訓 AI 逾時；一律字串（環境變數只展開字串欄位），空 = 未設，用消費端預設.
+// LimitsConfig [F1203-24] 營運旋鈕：六個每日上限加重訓 AI 逾時；一律字串（環境變數只展開字串欄位），空 = 未設，用消費端預設.
 // 驗證見 sanitizeLimits.
 type LimitsConfig struct {
 	QADaily                  string `yaml:"qa_daily"`
@@ -28,7 +28,6 @@ type LimitsConfig struct {
 	IntentDaily              string `yaml:"intent_daily"`
 	MealTextDaily            string `yaml:"meal_text_daily"`
 	RecordEditDaily          string `yaml:"record_edit_daily"`
-	GeocodeDaily             string `yaml:"geocode_daily"`
 	StrengthDaily            string `yaml:"strength_daily"`
 	StrengthAITimeoutSeconds string `yaml:"strength_ai_timeout_seconds"`
 	IntentTimeoutSeconds     string `yaml:"intent_timeout_seconds"`
@@ -36,9 +35,9 @@ type LimitsConfig struct {
 
 // LimitsSettings [F1203-24] 有型別的上限設定；零值 = 未設或無效，由消費端補預設.
 type LimitsSettings struct {
-	QADaily, PhotoDaily, IntentDaily, MealTextDaily, RecordEditDaily, GeocodeDaily, StrengthDaily int64
-	StrengthAITimeout                                                                             time.Duration
-	IntentTimeout                                                                                 time.Duration
+	QADaily, PhotoDaily, IntentDaily, MealTextDaily, RecordEditDaily, StrengthDaily int64
+	StrengthAITimeout                                                               time.Duration
+	IntentTimeout                                                                   time.Duration
 }
 
 // limitsField [F1203-24] 一個欄位：yaml key、欄位指標、合法範圍.
@@ -58,7 +57,6 @@ func limitsFields() []limitsField {
 		daily("intent_daily", func(l *LimitsConfig) *string { return &l.IntentDaily }),
 		daily("meal_text_daily", func(l *LimitsConfig) *string { return &l.MealTextDaily }),
 		daily("record_edit_daily", func(l *LimitsConfig) *string { return &l.RecordEditDaily }),
-		daily("geocode_daily", func(l *LimitsConfig) *string { return &l.GeocodeDaily }),
 		daily("strength_daily", func(l *LimitsConfig) *string { return &l.StrengthDaily }),
 		{
 			"strength_ai_timeout_seconds", func(l *LimitsConfig) *string { return &l.StrengthAITimeoutSeconds },
@@ -113,7 +111,6 @@ func (c *LimitsConfig) Settings() LimitsSettings {
 		IntentDaily:       n(c.IntentDaily, minDailyLimit, maxDailyLimit),
 		MealTextDaily:     n(c.MealTextDaily, minDailyLimit, maxDailyLimit),
 		RecordEditDaily:   n(c.RecordEditDaily, minDailyLimit, maxDailyLimit),
-		GeocodeDaily:      n(c.GeocodeDaily, minDailyLimit, maxDailyLimit),
 		StrengthDaily:     n(c.StrengthDaily, minDailyLimit, maxDailyLimit),
 		StrengthAITimeout: time.Duration(n(c.StrengthAITimeoutSeconds, minStrengthAITimeoutSeconds, maxStrengthAITimeoutSeconds)) * time.Second,
 		IntentTimeout:     time.Duration(intentTimeout) * time.Second,

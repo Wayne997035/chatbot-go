@@ -211,7 +211,7 @@ func TestDeclinedGoesToAssistantNotLegacy(t *testing.T) {
 	}
 }
 
-// aiT2Edit 高信心與低信心的四種意圖（舊分派認識的）.
+// aiT2Decision 高信心與低信心的四種意圖.
 func aiT2Decision(name, confidence string) *intent.Decision {
 	d := &intent.Decision{Intent: name, Confidence: confidence, Args: map[string]string{}}
 	if name == intent.WeatherQuery {
@@ -220,9 +220,9 @@ func aiT2Decision(name, confidence string) *intent.Decision {
 	return d
 }
 
-// [F1204-04] 各意圖 stub 回 routeNotMigrated 時，天氣、訂閱、記餐、記運動、改紀錄照 b083edf 的意圖分派處理；
-// 信心非 high 一律不分派、不寫入，問答恰 1 次；不認識的新意圖走問答.
-func TestNotMigratedIntentUsesOldDispatch(t *testing.T) {
+// [F1204-04][F1204-29] 分派表接手全部意圖後，高信心的記餐、記運動、查天氣、改紀錄經各自的 route 留下痕跡；
+// 非 high 一律不分派不寫入；問答類意圖走問答.
+func TestIntentRoutesDispatchByConfidence(t *testing.T) {
 	type fixture struct {
 		f   *editFixture
 		geo *legacyGoldenGeocoder
@@ -295,7 +295,7 @@ func TestNotMigratedIntentUsesOldDispatch(t *testing.T) {
 			})
 		}
 	})
-	t.Run("new intents the old dispatch does not know go to the assistant", func(t *testing.T) {
+	t.Run("read_intents_go_to_assistant", func(t *testing.T) {
 		for _, name := range []string{intent.AskQuestion, intent.Chitchat, intent.None} {
 			fx := setup(t, aiT2Decision(name, intent.ConfidenceHigh))
 			qaBefore := len(fx.f.qa.asked)

@@ -10,7 +10,7 @@ import (
 
 // 身體資料、報表、說明類意圖的 route（T3c 擁有）[F1204-14][F1204-15]：
 // 三條路由的第一步都是 profileRouteConfident（非 high → routeDeclined，且在那之前不讀任何 handler 欄位）；
-// 前置不成立一律 routeDeclined（交問答），NEVER routeNotMigrated；AI 輸出的字串不進回覆文字.
+// 前置不成立一律 routeDeclined（交問答）；AI 輸出的字串不進回覆文字.
 
 // profileRouteConfident 防呆：只有 high 才處理（窄字集否決與低信心反問在分派前的閘門，裁決 c-L1、c-L2）.
 func profileRouteConfident(d *intent.Decision) bool {

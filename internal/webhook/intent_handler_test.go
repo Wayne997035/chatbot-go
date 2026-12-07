@@ -852,7 +852,7 @@ func TestBareShortWordsNeverGeocoded(t *testing.T) {
 // [F30-66][F38-02][F39-18][F1204-04] 單打地標：AI 判 weather_query 並抽出 place（原文子字串）→ 地名服務只收這個 place，只回 1 個區域類結果 → 直接回該區天氣；
 // 意圖 AI 先判斷 1 次（舊：單打地標不叫 AI、原文直送地名服務）、不叫問答、不出卡.
 func TestShortLandmarkSingleAreaRepliesForecast(t *testing.T) {
-	area := []geocoding.GeocodeResult{{City: "南投縣", District: "魚池鄉", Area: true}}
+	area := []geocoding.GeocodeResult{{City: "南投縣", District: "魚池鄉"}}
 	f, geo := newGeoFixture(t, answerJSON("weather_query", "日月潭", "high"), area)
 	reply := f.say(t, "日月潭")
 	mustContain(t, reply, "南投縣 魚池鄉", "降雨機率")

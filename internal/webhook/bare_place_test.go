@@ -39,16 +39,16 @@ func (g *bareGeocoder) Geocode(ctx context.Context, text string) ([]geocoding.Ge
 
 // 夾具照 Nominatim 真實回傳的 category：天母 place/suburb、陽明山 place/village + highway/bus_stop、日月潭 water/reservoir、幸福只有車站與站牌.
 var (
-	tianmuArea    = geocoding.GeocodeResult{City: "台北市", District: "士林區", DisplayName: "天母, 士林區, 台北市", Area: true}
-	yangmingArea  = geocoding.GeocodeResult{City: "台北市", District: "北投區", DisplayName: "陽明山, 北投區, 台北市", Area: true}
+	tianmuArea    = geocoding.GeocodeResult{City: "台北市", District: "士林區", DisplayName: "天母, 士林區, 台北市"}
+	yangmingArea  = geocoding.GeocodeResult{City: "台北市", District: "北投區", DisplayName: "陽明山, 北投區, 台北市"}
 	kinmenStop    = geocoding.GeocodeResult{City: "金門縣", District: "金湖鎮", DisplayName: "陽明山公車站, 金湖鎮, 金門縣", NeedsConfirm: true}
-	riyuetanArea  = geocoding.GeocodeResult{City: "南投縣", District: "魚池鄉", DisplayName: "日月潭, 魚池鄉, 南投縣", Area: true}
+	riyuetanArea  = geocoding.GeocodeResult{City: "南投縣", District: "魚池鄉", DisplayName: "日月潭, 魚池鄉, 南投縣"}
 	xingfuStation = geocoding.GeocodeResult{City: "台東縣", District: "關山鎮", DisplayName: "幸福車站, 關山鎮, 台東縣"}
 	lukangPlace   = geocoding.GeocodeResult{City: "彰化縣", District: "鹿港鎮", DisplayName: "彰化縣鹿港鎮"}
 	shilinOffice  = geocoding.GeocodeResult{City: "台北市", District: "士林區", DisplayName: "台北市士林區"}
-	// [F39-18] 「北投」Lead 實測回 3 筆 Area(北投區、淡水區、草屯鎮),取 2 筆:2 個以上區域類選項才出卡.
-	beitouArea = geocoding.GeocodeResult{City: "台北市", District: "北投區", DisplayName: "北投, 北投區, 台北市", Area: true}
-	tamsuiArea = geocoding.GeocodeResult{City: "新北市", District: "淡水區", DisplayName: "北投, 淡水區, 新北市", Area: true}
+	// [F39-18] 「北投」Lead 實測回 3 筆區域類結果(北投區、淡水區、草屯鎮),取 2 筆:2 個以上區域類選項才出卡.
+	beitouArea = geocoding.GeocodeResult{City: "台北市", District: "北投區", DisplayName: "北投, 北投區, 台北市"}
+	tamsuiArea = geocoding.GeocodeResult{City: "新北市", District: "淡水區", DisplayName: "北投, 淡水區, 新北市"}
 )
 
 func bareGeo() *bareGeocoder {
@@ -59,9 +59,9 @@ func bareGeo() *bareGeocoder {
 		"北投":  {beitouArea, tamsuiArea},
 		"幸福":  {xingfuStation},
 		"鹿港":  {lukangPlace},
-		// [F38-09] 單一非 Area 結果，區名「士林區」就在使用者原文裡（驗證「問 士林區公所」不被當成選了士林區）.
+		// [F38-09] 單一非區域類結果，區名「士林區」就在使用者原文裡（驗證「問 士林區公所」不被當成選了士林區）.
 		"士林區公所": {shilinOffice},
-		// [F38-09] 多筆非 Area 結果（Lead 實測「辦公室」回 4 筆建築，取 2 筆）：沒有區域景點類時卡上要列全部.
+		// [F38-09] 多筆非區域類結果（Lead 實測「辦公室」回 4 筆建築，取 2 筆）：沒有區域景點類時卡上要列全部.
 		"辦公室": {
 			{City: "台北市", District: "信義區", DisplayName: "辦公室, 信義區, 台北市"},
 			{City: "台北市", District: "北投區", DisplayName: "辦公室, 北投區, 台北市"},
@@ -75,7 +75,7 @@ func TestBarePlaceNoNotWeatherButtonWithoutAI(t *testing.T) {
 	f := newBareFixture(t, geo, "", false)
 	reply := f.say(t, "鹿港")
 	mustContain(t, reply, "找不到「鹿港」的天氣資料")
-	if len(geo.calls) != 0 || strings.Contains(reply, notWeatherLabel) {
+	if len(geo.calls) != 0 || strings.Contains(reply, "不是要查天氣") {
 		t.Errorf("geocoder calls = %v reply = %s, want no call and no not-weather button", geo.calls, reply)
 	}
 }
@@ -254,7 +254,7 @@ func TestIntentExtractedPlaceStillRepliesForecastDirectly(t *testing.T) {
 	}
 }
 
-// [F38-11] 運動詞「健身房」不送地名服務（地名服務對它會回 1 筆非 Area 結果）：geocoder 0 次.
+// [F38-11] 運動詞「健身房」不送地名服務（地名服務對它會回 1 筆非區域類結果）：geocoder 0 次.
 // [F1203-38] 改寫：沒有紀錄訊號的運動詞不再回教學句，往下走問答（本 fixture 沒有問答，落到查無地點的回覆）；依據：決策 3dba7147 第 3 項.
 func TestBarePlaceWorkoutWordSkipsGeocoder(t *testing.T) {
 	geo := &bareGeocoder{byQuery: map[string][]geocoding.GeocodeResult{
@@ -332,7 +332,7 @@ func TestBareWordsNeverReachGeocoder(t *testing.T) {
 			}
 			for _, word := range words {
 				reply := f.say(t, word)
-				if strings.Contains(reply, candidateConfirmAltText) || strings.Contains(reply, notWeatherLabel) {
+				if strings.Contains(reply, candidateConfirmAltText) || strings.Contains(reply, "不是要查天氣") {
 					t.Errorf("%s: no candidate card expected: %s", word, reply)
 				}
 				if st := f.clarifyState(t); st != nil {

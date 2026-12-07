@@ -7,7 +7,7 @@ import (
 
 // 意圖分派表 [F1204-03]：AI 判出的意圖 → handler 的唯一來源。
 // 新增意圖 = intent.registry 加一列 + 這裡加一列 + 語料加一列，router 不動；TestRegistryAndRoutesInSync 鎖住三方同步.
-// 本單只建表與 stub、不接進分流：沒有任何既有路徑會呼叫這張表.
+// [F1204-29] 分類成功並過反問閘門後由 routeIntent 查這張表；route 只回 routeHandled / routeDeclined，各 route 住在 intent_route_*.go.
 
 // routeOutcome 一個意圖 handler 的結果.
 type routeOutcome int
@@ -16,8 +16,6 @@ type routeOutcome int
 const (
 	routeHandled routeOutcome = iota
 	routeDeclined
-	// routeNotMigrated [F1204-04] 這個意圖的處理還沒搬進分派表（T3 之前）：交給舊意圖分派 dispatchLegacyIntent；T3 全部完成後由收尾單刪除.
-	routeNotMigrated
 )
 
 // intentRoute 一個意圖的處理入口；Decision 的欄位都經過 intent.Parse 驗證，但仍不得當回覆文字、userID 或文件 ID 使用.
@@ -25,7 +23,7 @@ type intentRoute struct {
 	Handle func(*WebhookHandler, context.Context, *textMessage, *intent.Decision) routeOutcome
 }
 
-// intentRoutes 每個註冊意圖一列（不用 init() 自註冊）；各 stub 住在 intent_route_*.go，T3a–e 只改自己那檔.
+// intentRoutes 每個註冊意圖一列（不用 init() 自註冊）；各 route 住在 intent_route_*.go，分類成功並過閘門後由 routeIntent 查表.
 var intentRoutes = map[string]intentRoute{
 	intent.AskQuestion:       {(*WebhookHandler).routeAskQuestion},
 	intent.Chitchat:          {(*WebhookHandler).routeChitchat},
