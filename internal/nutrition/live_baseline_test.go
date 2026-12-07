@@ -25,6 +25,9 @@ func TestLiveNutritionBaseline(t *testing.T) {
 	planned := plannedCalls(items, baselineRuns)
 	gap := livePaceGap()
 	t.Logf("預計呼叫 %d 次（每句 %d 次）；以 %v 間隔節流約 %.1f 分鐘", planned, baselineRuns, gap, float64(planned)*gap.Minutes())
+	// 這行在讀金鑰之前執行，拿不到實際設定，所以傳 0 = 用 ai 預設的 MaxTotalAttempts.
+	t.Logf("跨供應商 failover 最壞約 %d 個請求（以 ai 預設 MaxTotalAttempts %d 計；有另外設定以設定為準）",
+		worstCaseRequests(planned, 0), aiDefaultMaxTotalAttempts)
 	if planned > liveNutriMaxCalls {
 		t.Fatalf("預計呼叫 %d 次，超過防呆上限 %d", planned, liveNutriMaxCalls)
 	}

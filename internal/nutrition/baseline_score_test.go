@@ -403,6 +403,17 @@ func TestAggregateRuns(t *testing.T) {
 			},
 		},
 		{
+			"negative_value_gives_nan_median",
+			[]runOutcome{runOK("m", 100, 10, 20, -1), runOK("m", 110, 11, 21, -1)},
+			4,
+			func(t *testing.T, a runAgg) {
+				// 記錄現況：成功次回負值 → 該位置中位數 NaN，整筆仍是有資料（NaN 由 summarize 計入無資料）.
+				if a.ValidRuns != 2 || a.NoData || !math.IsNaN(a.Medians[3]) {
+					t.Errorf("得到 %+v", a)
+				}
+			},
+		},
+		{
 			"models_counted_empty_not_counted",
 			[]runOutcome{runOK("m1", 1), runOK("m1", 2), runOK("m2", 3), runOK("", 4)},
 			1,
@@ -548,6 +559,16 @@ func TestSummarize(t *testing.T) {
 			r, _ := findRow(rows, modeA, groupIndependent, "kcal")
 			if r.N != 1 || r.NoDataCount != 1 || !approx(r.MAPE, 50) {
 				t.Errorf("NoData 項不得進分母（也不得當 0 或 100%%）：%+v", r)
+			}
+		}},
+		// [F1208-51] 模型值無效的項計入 NoDataCount、不進 N.
+		{"model_nan_counts_as_no_data", []itemResult{
+			{Item: scoredItem("E01"), A: aggOf(100, 10, 20, nan)},
+		}, func(t *testing.T, rows []summaryRow) {
+			carb, ok1 := findRow(rows, modeA, groupIndependent, "carb_g")
+			kcal, ok2 := findRow(rows, modeA, groupIndependent, "kcal")
+			if !ok1 || !ok2 || carb.N != 0 || carb.NoDataCount != 1 || kcal.N != 1 || kcal.NoDataCount != 0 {
+				t.Errorf("模型值無效的項要計入無資料、不進分母：carb=%+v kcal=%+v", carb, kcal)
 			}
 		}},
 		{"all_no_data_is_nan_not_zero", []itemResult{{Item: scoredItem("E01"), A: noDataAgg()}}, func(t *testing.T, rows []summaryRow) {
@@ -826,6 +847,28 @@ func TestPlannedCalls(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := plannedCalls(tc.items, tc.runs); got != tc.want {
 				t.Errorf("plannedCalls = %d，期望 %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// [F1208-52] TestWorstCaseRequests 守最壞請求數算式（估算次數 × MaxTotalAttempts，未設 = 3）.
+func TestWorstCaseRequests(t *testing.T) {
+	tests := []struct {
+		name              string
+		planned, attempts int
+		want              int
+	}{
+		{"default_attempts_when_unset", 430, 0, 1290},
+		{"explicit_attempts", 430, 2, 860},
+		{"zero_planned", 0, 0, 0},
+		{"single_attempt", 5, 1, 5},
+		{"negative_attempts_use_default", 10, -1, 30},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := worstCaseRequests(tc.planned, tc.attempts); got != tc.want {
+				t.Errorf("worstCaseRequests(%d, %d) = %d，期望 %d", tc.planned, tc.attempts, got, tc.want)
 			}
 		})
 	}
@@ -1199,8 +1242,12 @@ type summaryAcc struct {
 }
 
 func (a *summaryAcc) add(model, official float64) {
+	if !finiteNonNegative(official) {
+		return // 官方值缺失由 summarize 的 officialValues 先擋；這裡只是 NaN 防禦.
+	}
 	s := scoreValue(model, official)
 	if !s.Valid {
+		a.noData++ // [F1208-51] 模型值無效（全部成功次都是負值或 NaN）= 無資料，不從分母消失
 		return
 	}
 	a.n++
@@ -1420,6 +1467,17 @@ func plannedCalls(items []baselineItem, runs int) int {
 		}
 	}
 	return (scored + len(items)) * runs
+}
+
+// aiDefaultMaxTotalAttempts 對應 internal/ai/ai.go 的 defaultMaxTotalAttempts（未匯出）；那邊改了這裡要同步.
+const aiDefaultMaxTotalAttempts = 3
+
+// [F1208-52] worstCaseRequests 跨供應商 failover 的最壞請求數 = 估算次數 × MaxTotalAttempts；maxTotalAttempts <= 0 視為未設，用 ai 預設值.
+func worstCaseRequests(planned, maxTotalAttempts int) int {
+	if maxTotalAttempts <= 0 {
+		maxTotalAttempts = aiDefaultMaxTotalAttempts
+	}
+	return planned * maxTotalAttempts
 }
 
 // sumModels 把所有項、兩種模式的回答模型次數加總.
