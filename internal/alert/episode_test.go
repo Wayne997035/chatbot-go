@@ -146,6 +146,23 @@ func TestEpisodeKeyIsBounded(t *testing.T) {
 		t.Cleanup(func() { _ = client.Close() })
 		return mr, client
 	}
+	// [F1208-66] 只收集記憶體裡存的鍵（回 false 不刪、不呼叫 cache 方法、不印鍵）.
+	memKeys := func(ep *episodes) []string {
+		var keys []string
+		ep.local.DeleteMatching(func(k string) bool { keys = append(keys, k); return false })
+		return keys
+	}
+	// assertMemKeyBounded [F1208-66] 記憶體恰一把鍵、長度不超過收斂後的上界；訊息只印把數與長度.
+	assertMemKeyBounded := func(t *testing.T, ep *episodes) {
+		t.Helper()
+		keys := memKeys(ep)
+		if len(keys) != 1 {
+			t.Fatalf("memory holds %d keys, want 1", len(keys))
+		}
+		if maxLen := len(episodeKeyPrefix) + alertIDPrefix + 1 + 16; len(keys[0]) > maxLen {
+			t.Errorf("memory key is %d bytes, want <= %d", len(keys[0]), maxLen)
+		}
+	}
 
 	t.Run("long_key_bounded_in_redis", func(t *testing.T) {
 		mr, client := newRedis(t)
@@ -211,9 +228,24 @@ func TestEpisodeKeyIsBounded(t *testing.T) {
 		clk := newFakeClock()
 		ep := newEpisodesWithClock(nil, clk.now)
 		first := ep.start(ctx, longKey, clk.now())
+		assertMemKeyBounded(t, ep) // [F1208-66]
 		clk.advance(time.Hour)
 		if got := ep.start(ctx, longKey, clk.now()); got != first {
 			t.Errorf("memory path returned %q, want the same wave %q", got, first)
+		}
+	})
+
+	// [F1208-66] Redis 出錯退回記憶體是第三條進記憶體的路：鍵一樣要有上界.
+	t.Run("long_key_bounded_on_redis_error", func(t *testing.T) {
+		mr, client := newRedis(t)
+		mr.Close()
+		clk := newFakeClock()
+		ep := newEpisodesWithClock(client, clk.now)
+		first := ep.start(ctx, longKey, clk.now())
+		assertMemKeyBounded(t, ep)
+		clk.advance(time.Hour)
+		if got := ep.start(ctx, longKey, clk.now()); got != first {
+			t.Errorf("redis-error fallback returned %q, want the same wave %q", got, first)
 		}
 	})
 }
