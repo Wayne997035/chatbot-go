@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"chatbot-go/internal/conversation"
+	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/geocoding"
 	"chatbot-go/internal/models"
 	"chatbot-go/internal/redact"
@@ -164,6 +165,11 @@ func (h *WebhookHandler) replyWeatherQuery(ctx context.Context, userID, text, re
 	if h.geocoder != nil {
 		switch mode {
 		case geocodeExtracted:
+			// [F1207-01] 地名帶身體數值（「體重70公斤」「65公斤」）不外送第三方地名服務、也不寫地名快取；
+			// 回 false = 交回呼叫端既有出口（intentWeatherQuery 回 false → 問答）.
+			if fitness.HasBodyData(text) {
+				return false
+			}
 			return h.handleGeocodingFallback(ctx, userID, text, replyToken)
 		case geocodeOff:
 		}

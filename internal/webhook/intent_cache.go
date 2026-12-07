@@ -11,11 +11,12 @@ import (
 	"time"
 )
 
-// 同句分類快取 [F1204-07]：同一句話（正規化後）24 小時內只問一次分類 AI；命中不叫 AI、不扣每日額度.
+// 同句分類快取 [F1204-07]：同一句話（去頭尾空白後逐字相同）24 小時內只問一次分類 AI；命中不叫 AI、不扣每日額度.
 //
 // 隱私與正確性規則（TestClassifyCache 逐條鎖住）：
-//   - 鍵 = SHA-256(正規化原文)，不含 userID（同一句話對任何人分類結果相同，也不會洩漏誰說了什麼）.
-//   - 值 = 驗證過的分類契約 JSON（意圖、信心、alt、also_ask、args），不含使用者原文；命中時重新過 intent.Parse，壞值當沒命中.
+//   - 鍵 = SHA-256(去頭尾空白的原文)，不含 userID（同一句話對任何人分類結果相同，也不會洩漏誰說了什麼）.
+//   - 值 = 驗證過的分類契約 JSON（意圖、信心、alt、also_ask、args）[F1207-04]；args 可能含原文子字串
+//     （weather_query.place、add_to_meal.food，經 Parse 驗證只要求是原文子字串、各 ≤50 字，短句時可能等於整句原文），不含 userID；命中時重新過 intent.Parse，壞值當沒命中.
 //   - update_profile 的結果不入快取（args 帶身體數字）；失敗不快取；上一輪助理提議改紀錄的肯定短句（旗標為真）不查也不存（分類取決於對話）.
 //   - Redis nil 或出錯 = 不快取，直接問 AI（沿用 nutrition/estcache.go 的降級做法）.
 const (
@@ -25,9 +26,11 @@ const (
 	intentCacheTimeout = 300 * time.Millisecond
 )
 
-// intentCacheKey 正規化（去頭尾空白、連續空白壓成一個、英文小寫）後取 SHA-256；不含 userID.
+// intentCacheKey 只去頭尾空白後取 SHA-256（不轉小寫、不壓空白）；不含 userID.
+// [F1207-03] 鍵與命中時的 intent.Parse 重驗用同一份原文：args 必須是原文的精確子字串，
+// 鍵若比重驗寬（大小寫、連續空白），不同寫法會共用一格、命中卻驗不過、互相覆寫.
 func intentCacheKey(text string) string {
-	norm := strings.ToLower(strings.Join(strings.Fields(text), " "))
+	norm := strings.TrimSpace(text)
 	sum := sha256.Sum256([]byte(norm))
 	return intentCachePrefix + hex.EncodeToString(sum[:])
 }
