@@ -1344,6 +1344,9 @@ func TestLiveLookup(t *testing.T) {
 		slog.SetDefault(prev)
 		if err != nil {
 			t.Errorf("[%s] 問答沒有回覆: %v", tc.id, err)
+			for _, w := range formatWarnLines(logs) { // [F1209-24] 只多印供應商的 WARN 原因，不改判定
+				t.Logf("[%s] WARN %s", tc.id, w)
+			}
 			continue
 		}
 		lines := lookupLogLines(logs)

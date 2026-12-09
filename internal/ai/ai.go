@@ -51,6 +51,10 @@ type Request struct {
 	Order []string
 	// Final 這是一則訊息的最後一步（只有問答設 true）；額度保證留 1 次給它. [F36-01]
 	Final bool
+	// MinParamsB 模型參數量下限（單位 B）；名字判得出參數量且小於它的模型整個跳過；0 = 不過濾. [F1209-21]
+	MinParamsB float64
+	// MinAttempt 單次與每家時限的下限（呼叫端期限仍優先）；0 = 不放寬. [F1209-22]
+	MinAttempt time.Duration
 }
 
 // Capability 依內容判斷需要的模型能力.

@@ -31,6 +31,13 @@ const (
 	lookupItemRunes     = 30               // 紀錄文字單項的字數上限
 )
 
+// [F1209-23] 名單內查紀錄這條路的模型下限與答題時限下限（規劃 + 答題 + 答題重試都帶 lookupMinParamsB；
+// 只有答題另帶 lookupAnswerAttempt，仍在 answerTimeout 40 秒之內）.
+const (
+	lookupMinParamsB    = 20               // 不使用名字判得出 <20B 的模型
+	lookupAnswerAttempt = 20 * time.Second // 答題單次與每家時限的下限
+)
+
 // 渲染層級.
 const (
 	lookupL1 = "l1" // 逐筆
@@ -237,6 +244,8 @@ func (a *Assistant) planLookup(ctx context.Context, question string, turns []Tur
 		Prompt: lookupPlannerPrompt(now, question, turns),
 		JSON:   true,
 		Final:  false,
+		// [F1209-23] 規劃也不用小模型（allam-2-7b 會把「上週運動」判成不用查）；規劃時限維持 lookupTimeout，不設 MinAttempt.
+		MinParamsB: lookupMinParamsB,
 		Accept: func(text string) bool {
 			_, ok := parseLookupPlan(text)
 			return ok

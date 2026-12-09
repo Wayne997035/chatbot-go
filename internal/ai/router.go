@@ -187,6 +187,8 @@ func (r *Router) walk(ctx context.Context, p Provider, req *Request, res *Result
 		// 每家預算也跟著放寬，否則 10 秒預算會先截斷 15 秒的單次.
 		attemptTimeout, budget = max(attemptTimeout, visionAttemptTimeout), max(budget, visionAttemptTimeout)
 	}
+	// [F1209-22] 呼叫端要求的時限下限：單次與每家預算取較大者（呼叫端期限仍在下面優先）.
+	attemptTimeout, budget = max(attemptTimeout, req.MinAttempt), max(budget, req.MinAttempt)
 	deadline := r.now().Add(budget)
 	if d, ok := ctx.Deadline(); ok {
 		if callerDeadline := r.now().Add(time.Until(d)); callerDeadline.Before(deadline) {
@@ -196,9 +198,16 @@ func (r *Router) walk(ctx context.Context, p Provider, req *Request, res *Result
 	tried := make(map[string]bool)
 	waited := make(map[string]bool)
 	limit := min(ceiling, r.settings.MaxTotalAttempts)
+	anyFloored := false
 	for len(tried) < r.settings.MaxAttempts && res.Attempts < limit {
-		model = r.nextModel(ctx, p, capability, tried, res, attemptTimeout, deadline)
+		var floored bool
+		model, floored = r.nextModel(ctx, p, capability, tried, res, attemptTimeout, deadline, req.MinParamsB)
+		anyFloored = anyFloored || floored
 		if model == "" {
+			if anyFloored { // [F1209-21] 不能沉默：留下原因讓 log 看得到為什麼這家沒被打
+				res.Errors = append(res.Errors, fmt.Sprintf("%s: 沒有達 %gB 以上的可用模型，換下一家", p.Name(), req.MinParamsB))
+				slog.Warn("AI candidates all below size floor", "provider", p.Name(), "floor", req.MinParamsB)
+			}
 			return "", ""
 		}
 		if !r.now().Before(deadline) {
@@ -274,16 +283,31 @@ func (r *Router) handleFailure(
 	return r.sleep(ctx, wait) == nil
 }
 
-// nextModel 回傳下一個尚未嘗試且未冷卻的候選模型.
+// belowFloor [F1209-21] 模型名判得出參數量且小於下限；floor 為 0 或判不出（0）都不算.
+func belowFloor(model string, floor float64) bool {
+	if floor <= 0 {
+		return false
+	}
+	p := modelParamsB(model)
+	return p > 0 && p < floor
+}
+
+// nextModel 回傳下一個尚未嘗試且未冷卻的候選模型；floored 表示這次挑選有候選因低於 floor 被跳過.
+// [F1209-21] 跳過只發生在挑選當下：不進 tried、不算 Attempts、不改 r.lists 與 Settings.Models.
 func (r *Router) nextModel(
-	ctx context.Context, p Provider, c Capability, tried map[string]bool, res *Result, attemptTimeout time.Duration, deadline time.Time,
-) string {
+	ctx context.Context, p Provider, c Capability, tried map[string]bool, res *Result,
+	attemptTimeout time.Duration, deadline time.Time, floor float64,
+) (model string, floored bool) {
 	for _, m := range r.candidates(ctx, p, c, res, attemptTimeout, deadline) {
+		if belowFloor(m, floor) {
+			floored = true
+			continue
+		}
 		if !tried[m] {
-			return m
+			return m, floored
 		}
 	}
-	return ""
+	return "", floored
 }
 
 func (r *Router) candidates(

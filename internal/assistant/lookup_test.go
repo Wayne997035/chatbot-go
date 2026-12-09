@@ -9,7 +9,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -645,4 +647,121 @@ func TestLookupCalendar(t *testing.T) {
 	lkHas(t, p, `"昨天\"紀錄\""`, true)
 	lkHas(t, p, `["上一題"]`, true)
 	lkHas(t, p, "助理的長回答", false)
+}
+
+// [F1209-23] AC-11：名單內查紀錄的規劃請求只帶 MinParamsB（規劃時限維持 10 秒、不設 MinAttempt），答題請求兩欄都帶.
+func TestLookupRequestsCarryFloors(t *testing.T) {
+	c := &lkAI{plan: planY, answers: []string{"昨天重訓 10 分鐘。"}}
+	e := lkSetup(t, []string{lkUser}, c, nil, nil)
+	e.ask(t, context.Background(), lkUser, "昨天運動紀錄")
+
+	plans, finals := c.split()
+	if len(plans) != 1 || len(finals) != 1 {
+		t.Fatalf("plans = %d, finals = %d, want 1 and 1", len(plans), len(finals))
+	}
+	if plans[0].MinParamsB != 20 || plans[0].MinAttempt != 0 {
+		t.Errorf("planner floors = (%v, %v), want (20, 0)", plans[0].MinParamsB, plans[0].MinAttempt)
+	}
+	if finals[0].MinParamsB != 20 || finals[0].MinAttempt != 20*time.Second {
+		t.Errorf("answer floors = (%v, %v), want (20, 20s)", finals[0].MinParamsB, finals[0].MinAttempt)
+	}
+}
+
+// [F1209-23] AC-12：答題第一次整家失敗、重試時兩個下限仍在（retry 是整份複製）.
+func TestLookupAnswerRetryKeepsFloors(t *testing.T) {
+	c := &lkAI{plan: planY, answers: []string{"", "昨天沒有重訓。"}}
+	e := lkSetup(t, []string{lkUser}, c, nil, nil)
+	e.ask(t, ai.EnsureBudget(context.Background()), lkUser, "昨天運動紀錄")
+
+	_, finals := c.split()
+	if len(finals) != 2 {
+		t.Fatalf("answer requests = %d, want 2 (first + retry)", len(finals))
+	}
+	for i, f := range finals {
+		if f.MinParamsB != 20 || f.MinAttempt != 20*time.Second {
+			t.Errorf("answer request %d floors = (%v, %v), want (20, 20s)", i, f.MinParamsB, f.MinAttempt)
+		}
+	}
+}
+
+// [F1209-23] AC-13：名單外與名單內的裸分析追問，所有請求兩欄都是 0；名單內查紀錄是對照（必須非 0，否則這支測不到東西）.
+func TestNonLookupRequestsHaveNoFloors(t *testing.T) {
+	meals := []meal.Meal{{UserID: lkUser, EatenAt: lkNow.Add(-2 * time.Minute), MealType: "lunch", Items: []meal.FoodItem{{Name: "牛肉麵"}}}}
+	tests := []struct {
+		name      string
+		uid, say  string
+		wantFloor bool
+	}{
+		{"outside the list", "Uother", "昨天運動紀錄", false},
+		{"whitelisted bare analysis", lkUser, "分析一下", false},
+		{"control: whitelisted lookup", lkUser, "昨天運動紀錄", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &lkAI{plan: planY, answers: []string{"好的，我來說明。"}}
+			e := lkSetup(t, []string{lkUser}, c, meals, nil)
+			e.ask(t, context.Background(), tt.uid, tt.say)
+			if len(c.reqs) == 0 {
+				t.Fatal("no request captured")
+			}
+			for i, r := range c.reqs {
+				if got := r.MinParamsB != 0 || r.MinAttempt != 0; got != tt.wantFloor {
+					t.Errorf("request %d floors = (%v, %v), floor set = %v, want %v", i, r.MinParamsB, r.MinAttempt, got, tt.wantFloor)
+				}
+			}
+		})
+	}
+}
+
+// formatWarnLines [F1209-24] 把 JSON log buffer 裡每一行 level 為 WARN 的 msg 與 detail / errors / provider 排成一行一筆（沒有 WARN 回空）.
+// 真模型重播失敗時（liveeval）用來印出供應商的錯誤原因；不影響任何判定.
+func formatWarnLines(logs *bytes.Buffer) []string {
+	var out []string
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var m map[string]any
+		if json.Unmarshal([]byte(line), &m) != nil || m["level"] != "WARN" {
+			continue
+		}
+		s := fmt.Sprint(m["msg"])
+		for _, k := range []string{"provider", "detail", "errors"} {
+			if v, ok := m[k]; ok {
+				s += fmt.Sprintf(" %s=%v", k, v)
+			}
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// [F1209-24] AC-15：WARN 行輸出 msg 與 detail / errors；只有 INFO、空 buffer、壞掉的行都回空.
+func TestFormatWarnLines(t *testing.T) {
+	tests := []struct {
+		name string
+		logs string
+		want []string
+	}{
+		{
+			"warn with detail", `{"level":"WARN","msg":"AI attempt failed","detail":"groq/allam: 400"}` + "\n",
+			[]string{"AI attempt failed detail=groq/allam: 400"},
+		},
+		{
+			"warn with errors and info mixed", `{"level":"INFO","msg":"AI candidates"}` + "\n" +
+				`{"level":"WARN","msg":"assistant AI unavailable","errors":"groq: x；gemini: 429"}` + "\n",
+			[]string{"assistant AI unavailable errors=groq: x；gemini: 429"},
+		},
+		{
+			"floor warning keeps provider", `{"level":"WARN","msg":"AI candidates all below size floor","provider":"groq","floor":20}` + "\n",
+			[]string{"AI candidates all below size floor provider=groq"},
+		},
+		{"only info", `{"level":"INFO","msg":"AI candidates","models":"a"}` + "\n", nil},
+		{"empty", "", nil},
+		{"not json", "plain text\n", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := formatWarnLines(bytes.NewBufferString(tt.logs)); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("formatWarnLines = %q, want %q", got, tt.want)
+			}
+		})
+	}
 }
