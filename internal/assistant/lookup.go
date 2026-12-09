@@ -246,6 +246,8 @@ func (a *Assistant) planLookup(ctx context.Context, question string, turns []Tur
 		Final:  false,
 		// [F1209-23] 規劃也不用小模型（allam-2-7b 會把「上週運動」判成不用查）；規劃時限維持 lookupTimeout，不設 MinAttempt.
 		MinParamsB: lookupMinParamsB,
+		// [F1209-26] 替後面每一家已設定的供應商各留 1 次，前兩家 429 不會把 3 次用光.
+		ReserveLater: true,
 		Accept: func(text string) bool {
 			_, ok := parseLookupPlan(text)
 			return ok

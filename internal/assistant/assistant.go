@@ -650,6 +650,7 @@ func (a *Assistant) AnswerWith(ctx context.Context, userID, question string, hin
 	}
 	if lookupOn { // [F1209-23] 只有名單內查紀錄：不用 <20B 的模型、單次與每家時限至少 20 秒；重試的 retry := *req 會帶到
 		req.MinParamsB, req.MinAttempt = lookupMinParamsB, lookupAnswerAttempt
+		req.ReserveLater = true // [F1209-26] 答題與重試（retry := *req）都替後面的供應商留次數
 	}
 	res := a.completer.Complete(ctx, req)
 	// [F36-01] 重試也要看額度：這則訊息的 MessageCalls（4）次用完就不發第二次 [F1209-18]（Router 本來也會擋，這裡先不白做）.

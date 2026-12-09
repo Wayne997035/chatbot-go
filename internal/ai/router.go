@@ -160,9 +160,10 @@ const visionAttemptTimeout = 15 * time.Second
 // attemptCeiling 這一家最多可以把 res.Attempts 用到多少.
 // 看圖：替後面每一家已設定的供應商各留 1 次（至少給這家 1 次），所以 3 次上限不會全花在前兩家；
 // 正式環境 groq 429 後 nvidia 兩個看圖模型逾時，3 次用完、40 秒只用了 12.6 秒、第三家一次都沒試.
-// 文字：維持同一家連試多個模型（groq 429 換同家第二個模型是常見的成功路徑），上限照舊.
+// 名單內查紀錄（Request.ReserveLater）：同一算式；正式環境 groq、gemini 連續 429 把 3 次用完，nvidia 一次都沒試. [F1209-25]
+// 其餘文字：維持同一家連試多個模型（groq 429 換同家第二個模型是常見的成功路徑），上限照舊.
 func (r *Router) attemptCeiling(req *Request, later []string, used int) int {
-	if req.Capability() != Vision { // [F40-91] 只有看圖替後面的供應商留次數
+	if req.Capability() != Vision && !req.ReserveLater { // [F40-91][F1209-25] 只有看圖與帶 ReserveLater 的請求替後面的供應商留次數
 		return r.settings.MaxTotalAttempts
 	}
 	reserve := 0

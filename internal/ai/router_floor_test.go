@@ -284,3 +284,129 @@ func TestModelParamsBMatchesRankNormalisation(t *testing.T) {
 		t.Errorf("rankModels ordering changed")
 	}
 }
+
+// reserveFail 建一個每個模型都回同一個錯誤的文字供應商.
+func reserveFail(name string, err error, models ...string) *fakeProvider {
+	return &fakeProvider{name: name, models: textModels(models...), script: []fakeReply{{err: err}}}
+}
+
+// [F1209-25] 重播情境：groq 429（<20B 被濾）、gemini 兩個模型都 429、nvidia 可用.
+// 帶 ReserveLater 時每家各 1 次，nvidia 被試到；不帶（正對照）時 3 次用在前兩家、nvidia 沒被呼叫.
+func TestRouterReserveLaterReachesLastProvider(t *testing.T) {
+	tests := []struct {
+		name         string
+		reserve      bool
+		wantGemini   []string
+		wantNvidia   []string
+		wantOK       bool
+		wantProvider string
+	}{
+		{"reserve on", true, []string{"g1"}, []string{"n1"}, true, "nvidia"},
+		{"reserve off", false, []string{"g1", "g2"}, nil, false, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			groq := reserveFail("groq", groqTPM429, "qwen/qwen3.8-27b", "allam-2-7b", "llama-3.1-8b-instant")
+			gemini := reserveFail("gemini", groqTPM429, "g1", "g2")
+			nvidia := &fakeProvider{name: "nvidia", models: textModels("n1"), script: floorOK}
+			r, _ := newTestRouter(&Settings{TextOrder: []string{"groq", "gemini", "nvidia"}}, groq, gemini, nvidia)
+
+			res := r.Complete(context.Background(), &Request{Prompt: "p", MinParamsB: 20, ReserveLater: tt.reserve})
+
+			if res.OK() != tt.wantOK || res.Provider != tt.wantProvider || res.Attempts != 3 {
+				t.Errorf("res = %+v, want ok=%v provider=%q attempts=3", res, tt.wantOK, tt.wantProvider)
+			}
+			if !reflect.DeepEqual(groq.calls, []string{"qwen/qwen3.8-27b"}) {
+				t.Errorf("groq.calls = %v", groq.calls)
+			}
+			if !reflect.DeepEqual(gemini.calls, tt.wantGemini) {
+				t.Errorf("gemini.calls = %v, want %v", gemini.calls, tt.wantGemini)
+			}
+			if !reflect.DeepEqual(nvidia.calls, tt.wantNvidia) {
+				t.Errorf("nvidia.calls = %v, want %v", nvidia.calls, tt.wantNvidia)
+			}
+		})
+	}
+}
+
+// [F1209-25] 四家都失敗：預留不會超過總上限 3，第四家不被呼叫.
+func TestRouterReserveLaterKeepsTotalCap(t *testing.T) {
+	plain := errors.New("boom")
+	groq := reserveFail("groq", plain, "a1", "a2", "a3")
+	gemini := reserveFail("gemini", plain, "b1", "b2", "b3")
+	nvidia := reserveFail("nvidia", plain, "c1", "c2", "c3")
+	extra := reserveFail("extra", plain, "d1", "d2", "d3")
+	r, _ := newTestRouter(&Settings{TextOrder: []string{"groq", "gemini", "nvidia", "extra"}}, groq, gemini, nvidia, extra)
+
+	res := r.Complete(context.Background(), &Request{Prompt: "p", ReserveLater: true})
+
+	if res.OK() || res.Attempts != 3 || len(groq.calls) != 1 || len(gemini.calls) != 1 || len(nvidia.calls) != 1 || len(extra.calls) != 0 {
+		t.Errorf("res=%+v groq=%v gemini=%v nvidia=%v extra=%v", res, groq.calls, gemini.calls, nvidia.calls, extra.calls)
+	}
+}
+
+// [F1209-25] 只設定 groq 一家（TextOrder 還列著沒設定的 gemini、nvidia）：沒設定的不預留，groq 用滿 3 次.
+func TestRouterReserveLaterSoleProviderUsesAllAttempts(t *testing.T) {
+	groq := reserveFail("groq", errors.New("boom"), "m1", "m2", "m3", "m4")
+	r, _ := newTestRouter(&Settings{TextOrder: []string{"groq", "gemini", "nvidia"}}, groq)
+
+	res := r.Complete(context.Background(), &Request{Prompt: "p", ReserveLater: true})
+
+	if res.OK() || len(groq.calls) != 3 {
+		t.Errorf("groq.calls = %v (want 3 entries), res = %+v", groq.calls, res)
+	}
+}
+
+// [F1209-25] 第一家只分到 1 次：429 不原地等（等完也不會再試同一家）；不帶欄位（正對照）時有次數就會等.
+func TestRouterReserveLaterDoesNotWaitOutRateLimitWithNoAttemptLeft(t *testing.T) {
+	tests := []struct {
+		name         string
+		reserve      bool
+		wantSleeps   int
+		wantProvider string
+	}{
+		{"reserve on", true, 0, "nvidia"},
+		{"reserve off", false, 1, "groq"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			groq := &fakeProvider{name: "groq", models: textModels("qwen", "llama"), script: []fakeReply{{err: groqTPM429}, {text: "ok"}}}
+			nvidia := &fakeProvider{name: "nvidia", models: textModels("n1"), script: floorOK}
+			gemini := &fakeProvider{name: "gemini", models: textModels("g1"), script: floorOK}
+			r, clock := newTestRouter(&Settings{TextOrder: []string{"groq", "nvidia", "gemini"}, RateLimitWait: 8 * time.Second}, groq, nvidia, gemini)
+
+			res := r.Complete(context.Background(), &Request{Prompt: "p", ReserveLater: tt.reserve})
+
+			if len(clock.sleeps) != tt.wantSleeps || !res.OK() || res.Provider != tt.wantProvider {
+				t.Errorf("res=%+v sleeps=%v groq=%v", res, clock.sleeps, groq.calls)
+			}
+			if tt.reserve && !reflect.DeepEqual(groq.calls, []string{"qwen"}) {
+				t.Errorf("groq.calls = %v, want [qwen]", groq.calls)
+			}
+			if !tt.reserve && len(groq.calls) < 2 {
+				t.Errorf("groq.calls = %v, want a retry", groq.calls)
+			}
+		})
+	}
+}
+
+// [F1209-25] 看圖請求有沒有帶 ReserveLater 結果一樣（看圖本來就留）.
+func TestRouterReserveLaterVisionUnchanged(t *testing.T) {
+	run := func(reserve bool) (Result, []string, []string, []string) {
+		timeout := &APIError{Status: 504, Message: "逾時無回應"}
+		groq := &fakeProvider{name: "groq", models: map[Capability][]string{Vision: {"qwen"}}, script: []fakeReply{{err: groqTPM429}}}
+		nvidia := &fakeProvider{name: "nvidia", models: map[Capability][]string{Vision: {"vl", "nano"}}, script: []fakeReply{{err: timeout}}}
+		gemini := &fakeProvider{name: "gemini", models: map[Capability][]string{Vision: {"flash"}}, script: []fakeReply{{text: validJSON}}}
+		r, _ := newTestRouter(&Settings{VisionOrder: []string{"groq", "nvidia", "gemini"}}, groq, nvidia, gemini)
+		res := r.Complete(context.Background(), &Request{Prompt: "p", ReserveLater: reserve, Images: []Image{{MIME: "image/jpeg", Data: []byte{1}}}})
+		return res, groq.calls, nvidia.calls, gemini.calls
+	}
+	resOff, gOff, nOff, mOff := run(false)
+	resOn, gOn, nOn, mOn := run(true)
+	if resOff.Provider != "gemini" || resOff.Attempts != 3 {
+		t.Fatalf("control (reserve off) = %+v, want gemini after 3 attempts", resOff)
+	}
+	if !reflect.DeepEqual(resOff, resOn) || !reflect.DeepEqual(gOff, gOn) || !reflect.DeepEqual(nOff, nOn) || !reflect.DeepEqual(mOff, mOn) {
+		t.Errorf("vision must not change: off=%+v/%v/%v/%v on=%+v/%v/%v/%v", resOff, gOff, nOff, mOff, resOn, gOn, nOn, mOn)
+	}
+}

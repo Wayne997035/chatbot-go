@@ -765,3 +765,67 @@ func TestFormatWarnLines(t *testing.T) {
 		})
 	}
 }
+
+// [F1209-26] 名單內查紀錄的規劃與答題請求都替後面的供應商預留次數（只改其中一個會有一條紅）.
+func TestLookupRequestsReserveLater(t *testing.T) {
+	c := &lkAI{plan: planY, answers: []string{"昨天重訓 10 分鐘。"}}
+	e := lkSetup(t, []string{lkUser}, c, nil, nil)
+	e.ask(t, context.Background(), lkUser, "昨天運動紀錄")
+
+	plans, finals := c.split()
+	if len(plans) != 1 || len(finals) != 1 {
+		t.Fatalf("plans = %d, finals = %d, want 1 and 1", len(plans), len(finals))
+	}
+	if !plans[0].ReserveLater {
+		t.Error("planner request ReserveLater = false, want true")
+	}
+	if !finals[0].ReserveLater {
+		t.Error("answer request ReserveLater = false, want true")
+	}
+}
+
+// [F1209-26] 答題第一次整家失敗、重試仍帶 ReserveLater（retry 是整份複製）.
+func TestLookupAnswerRetryKeepsReserveLater(t *testing.T) {
+	c := &lkAI{plan: planY, answers: []string{"", "昨天沒有重訓。"}}
+	e := lkSetup(t, []string{lkUser}, c, nil, nil)
+	e.ask(t, ai.EnsureBudget(context.Background()), lkUser, "昨天運動紀錄")
+
+	_, finals := c.split()
+	if len(finals) != 2 {
+		t.Fatalf("answer requests = %d, want 2 (first + retry)", len(finals))
+	}
+	for i, f := range finals {
+		if !f.ReserveLater {
+			t.Errorf("answer request %d ReserveLater = false, want true", i)
+		}
+	}
+}
+
+// [F1209-26] 名單外與名單內的裸分析追問都不設 ReserveLater；名單內查紀錄是對照（必須為 true，否則這支測不到東西）.
+func TestNonLookupRequestsHaveNoReserveLater(t *testing.T) {
+	meals := []meal.Meal{{UserID: lkUser, EatenAt: lkNow.Add(-2 * time.Minute), MealType: "lunch", Items: []meal.FoodItem{{Name: "牛肉麵"}}}}
+	tests := []struct {
+		name     string
+		uid, say string
+		want     bool
+	}{
+		{"outside the list", "Uother", "昨天運動紀錄", false},
+		{"whitelisted bare analysis", lkUser, "分析一下", false},
+		{"control: whitelisted lookup", lkUser, "昨天運動紀錄", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &lkAI{plan: planY, answers: []string{"好的，我來說明。"}}
+			e := lkSetup(t, []string{lkUser}, c, meals, nil)
+			e.ask(t, context.Background(), tt.uid, tt.say)
+			if len(c.reqs) == 0 {
+				t.Fatal("no request captured")
+			}
+			for i, r := range c.reqs {
+				if r.ReserveLater != tt.want {
+					t.Errorf("request %d ReserveLater = %v, want %v", i, r.ReserveLater, tt.want)
+				}
+			}
+		})
+	}
+}

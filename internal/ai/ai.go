@@ -55,6 +55,8 @@ type Request struct {
 	MinParamsB float64
 	// MinAttempt 單次與每家時限的下限（呼叫端期限仍優先）；0 = 不放寬. [F1209-22]
 	MinAttempt time.Duration
+	// ReserveLater 替後面每一家已設定的供應商各留 1 次（總上限不變）；看圖不需設（本來就留）；false = 不留. [F1209-25]
+	ReserveLater bool
 }
 
 // Capability 依內容判斷需要的模型能力.
