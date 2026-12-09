@@ -1325,7 +1325,7 @@ func TestLiveLookup(t *testing.T) {
 		{"21.3", uid, "今天紀錄", "true", false, []func(string) string{has("吐司"), lacks(banned...)}},
 		{"21.4", uid, "12/8 做了什麼運動", "true", true, []func(string) string{has("重訓"), lacks(banned...)}},
 		{"21.5", uid, "我想知道今天昨天甚至某一天的運動情況", "true", false, []func(string) string{has("重訓"), lacks("LIFF", "liff")}},
-		{"21.6", uid, "前天吃了什麼", "true", false, []func(string) string{has("沒有"), lacks("蛋餅", "雞腿便當", "牛肉麵", "吐司", "沒能查到")}},
+		{"21.6", uid, "前天吃了什麼", "true", false, []func(string) string{check216}}, // [F1209-30] 要說前天沒有紀錄；別天的餐要標明日期（判準在 lookup_test.go check216）
 		{"21.7", uid, "秀出昨天的飲食", "true", false, []func(string) string{has(all...)}},
 		{"21.8", uid, "上週運動", "true", false, []func(string) string{has("跑步", "游泳", "瑜珈"), lacks("重訓")}},
 		{"21.9", uid, "今天天氣好嗎", "false", false, []func(string) string{lacks("蛋餅", "吐司", "重訓")}},
@@ -1352,6 +1352,11 @@ func TestLiveLookup(t *testing.T) {
 		lines := lookupLogLines(logs)
 		for _, l := range lines {
 			fallbacks[fmt.Sprint(l["fallback"])]++
+		}
+		if shouldPrintPlanWarns(lines) { // [F1209-29] 規劃沒成功時印各家 WARN 原因，不改任何判定與計數
+			for _, w := range formatWarnLines(logs) {
+				t.Logf("[%s] WARN %s", tc.id, w)
+			}
 		}
 		t.Logf("[%s] %s\n    回覆：%s", tc.id, tc.say, reply.Text)
 		switch {

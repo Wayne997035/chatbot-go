@@ -410,3 +410,212 @@ func TestRouterReserveLaterVisionUnchanged(t *testing.T) {
 		t.Errorf("vision must not change: off=%+v/%v/%v/%v on=%+v/%v/%v/%v", resOff, gOff, nOff, mOff, resOn, gOn, nOn, mOn)
 	}
 }
+
+// reserveProbe [F1209-27] 真時鐘測試用的假供應商：stall 時卡到 ctx 結束，並記錄每次呼叫當下離 ctx 期限還剩多久.
+type reserveProbe struct {
+	name      string
+	models    map[Capability][]string
+	stall     bool
+	err       error
+	text      string
+	calls     []string
+	remaining []time.Duration
+}
+
+func (p *reserveProbe) Name() string { return p.name }
+
+func (p *reserveProbe) Candidates(_ context.Context, c Capability) ([]string, error) {
+	return p.models[c], nil
+}
+
+func (p *reserveProbe) Call(ctx context.Context, model string, _ *Request) (string, error) {
+	p.calls = append(p.calls, model)
+	if d, ok := ctx.Deadline(); ok {
+		p.remaining = append(p.remaining, time.Until(d))
+	}
+	if p.stall {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	return p.text, p.err
+}
+
+// [F1209-27] 真時鐘：第一家卡住時，ReserveLater 替後面每家各留 ReserveSlice 的時間；控制組（不帶）後面兩家沒時間.
+func TestRouterReserveLaterKeepsTimeForLaterProviders(t *testing.T) {
+	const slow = "qwen/qwen3.8-27b"
+	newProviders := func() (*reserveProbe, *reserveProbe, *reserveProbe) {
+		return &reserveProbe{name: "groq", models: textModels(slow), stall: true},
+			&reserveProbe{name: "gemini", models: textModels("g1"), err: errors.New("boom")},
+			&reserveProbe{name: "nvidia", models: textModels("n1"), text: "{}"}
+	}
+	settings := func() *Settings {
+		return &Settings{
+			TextOrder: []string{"groq", "gemini", "nvidia"}, AttemptTimeout: time.Second, ProviderBudget: time.Second, ReserveSlice: 100 * time.Millisecond,
+		}
+	}
+	tests := []struct {
+		name       string
+		reserve    bool
+		window     time.Duration // 0 = 沒有呼叫端期限
+		wantOK     bool
+		wantGemini []string
+		wantNvidia []string
+		minRemain  time.Duration // groq 呼叫當下剩餘時間下界（開區間）
+		maxRemain  time.Duration // 上界（含）
+		groqOnly   bool          // true = 只斷言 groq（後面兩家拿到多少時間取決於剩下的窗口，不在這一列的判定範圍）
+	}{
+		{"reserve on", true, 600 * time.Millisecond, true, []string{"g1"}, []string{"n1"}, 0, 450 * time.Millisecond, false},
+		{"control (reserve off)", false, 600 * time.Millisecond, false, nil, nil, 499 * time.Millisecond, time.Second, false},
+		{"window shorter than reservations", true, 150 * time.Millisecond, false, nil, nil, 0, 110 * time.Millisecond, true},
+		{"no caller deadline", true, 0, true, []string{"g1"}, []string{"n1"}, 450 * time.Millisecond, time.Second, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			groq, gemini, nvidia := newProviders() // 每個子測試全新 Router 與全新假 provider
+			r := NewRouter(settings(), groq, gemini, nvidia)
+			ctx := context.Background()
+			if tt.window > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tt.window)
+				defer cancel()
+			}
+
+			res := r.Complete(ctx, &Request{Prompt: "p", MinParamsB: 20, ReserveLater: tt.reserve})
+
+			if !tt.groqOnly && res.OK() != tt.wantOK {
+				t.Errorf("res = %+v, want ok=%v", res, tt.wantOK)
+			}
+			if !tt.groqOnly && tt.wantOK && (res.Provider != "nvidia" || res.Attempts != 3) {
+				t.Errorf("res = %+v, want nvidia after 3 attempts", res)
+			}
+			if !reflect.DeepEqual(groq.calls, []string{slow}) || len(groq.remaining) != 1 {
+				t.Fatalf("groq.calls = %v remaining = %v", groq.calls, groq.remaining)
+			}
+			if got := groq.remaining[0]; got <= tt.minRemain || got > tt.maxRemain {
+				t.Errorf("groq remaining = %v, want in (%v, %v]", got, tt.minRemain, tt.maxRemain)
+			}
+			if tt.groqOnly {
+				return
+			}
+			if !reflect.DeepEqual(gemini.calls, tt.wantGemini) {
+				t.Errorf("gemini.calls = %v, want %v", gemini.calls, tt.wantGemini)
+			}
+			if !reflect.DeepEqual(nvidia.calls, tt.wantNvidia) {
+				t.Errorf("nvidia.calls = %v, want %v", nvidia.calls, tt.wantNvidia)
+			}
+		})
+	}
+
+	// [F1209-27] 看圖不吃時間保留（本來就留次數）：帶保留時第一家會被壓到約 400ms，這裡必須仍有 >= 500ms.
+	t.Run("vision keeps full window", func(t *testing.T) {
+		vm := map[Capability][]string{Vision: {"v1"}}
+		groq := &reserveProbe{name: "groq", models: vm, stall: true}
+		gemini := &reserveProbe{name: "gemini", models: vm, err: errors.New("boom")}
+		nvidia := &reserveProbe{name: "nvidia", models: vm, text: "{}"}
+		r := NewRouter(&Settings{
+			VisionOrder: []string{"groq", "gemini", "nvidia"}, AttemptTimeout: time.Second, ProviderBudget: time.Second, ReserveSlice: 100 * time.Millisecond,
+		}, groq, gemini, nvidia)
+		ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+		defer cancel()
+
+		r.Complete(ctx, &Request{Prompt: "p", ReserveLater: true, Images: []Image{{MIME: "image/jpeg", Data: []byte{1}}}})
+
+		if len(groq.remaining) != 1 || groq.remaining[0] < 500*time.Millisecond {
+			t.Errorf("groq remaining = %v, want >= 500ms (vision gets no time reservation)", groq.remaining)
+		}
+	})
+}
+
+// [F1209-27] ReserveSlice 預設 4 秒；零與負值套預設，正值保留.
+func TestRouterReserveLaterSliceDefault(t *testing.T) {
+	tests := []struct {
+		name string
+		in   time.Duration
+		want time.Duration
+	}{
+		{"zero gets default", 0, 4 * time.Second},
+		{"negative gets default", -time.Second, 4 * time.Second},
+		{"positive kept", 250 * time.Millisecond, 250 * time.Millisecond},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := NewRouter(&Settings{ReserveSlice: tt.in})
+			if r.settings.ReserveSlice != tt.want {
+				t.Errorf("ReserveSlice = %v, want %v", r.settings.ReserveSlice, tt.want)
+			}
+		})
+	}
+}
+
+// listFailProvider [F1209-32] 列模型就失敗的假供應商.
+type listFailProvider struct{ name string }
+
+func (p *listFailProvider) Name() string { return p.name }
+
+func (p *listFailProvider) Candidates(context.Context, Capability) ([]string, error) {
+	return nil, errors.New("boom")
+}
+
+func (p *listFailProvider) Call(context.Context, string, *Request) (string, error) {
+	return "", errors.New("must not be called")
+}
+
+// [F1209-32] 某家全部模型冷卻中時不能沉默：留一筆原因；下限與列模型錯誤已有原因的不重複記.
+func TestRouterNamesProviderWithNoUsableModel(t *testing.T) {
+	const silent = "沒有可用模型"
+	countSilent := func(errs []string) int {
+		n := 0
+		for _, e := range errs {
+			if strings.Contains(e, silent) {
+				n++
+			}
+		}
+		return n
+	}
+
+	t.Run("cooled provider named", func(t *testing.T) {
+		// handleFailure → unusableFor：404 讓這個模型冷卻 24 小時（只冷卻模型，整家不冷卻），第二次 Complete 時 gemini 沒有可用模型.
+		gemini := &fakeProvider{name: "gemini", models: textModels("g1"), script: []fakeReply{{err: nvidia404}}}
+		nvidia := &fakeProvider{name: "nvidia", models: textModels("n1"), script: floorOK}
+		r, _ := newTestRouter(&Settings{TextOrder: []string{"gemini", "nvidia"}}, gemini, nvidia)
+
+		if first := r.Complete(context.Background(), &Request{Prompt: "p"}); !first.OK() || len(gemini.calls) != 1 {
+			t.Fatalf("setup: first = %+v gemini.calls = %v", first, gemini.calls)
+		}
+		res := r.Complete(context.Background(), &Request{Prompt: "p"})
+
+		if !res.OK() || res.Provider != "nvidia" {
+			t.Fatalf("res = %+v, want nvidia answer", res)
+		}
+		if len(res.Errors) != 1 || !strings.HasPrefix(res.Errors[0], "gemini: "+silent) {
+			t.Errorf("errors = %q, want exactly one entry starting with %q", res.Errors, "gemini: "+silent)
+		}
+		if len(gemini.calls) != 1 {
+			t.Errorf("gemini.calls = %v, want still 1 (cooled model not retried)", gemini.calls)
+		}
+	})
+
+	t.Run("floored keeps one reason", func(t *testing.T) {
+		groq := &fakeProvider{name: "groq", models: textModels("allam-2-7b"), script: floorOK}
+		gemini := &fakeProvider{name: "gemini", models: textModels("g"), script: floorOK}
+		r, _ := newTestRouter(&Settings{TextOrder: []string{"groq", "gemini"}}, groq, gemini)
+
+		res := r.Complete(context.Background(), &Request{Prompt: "p", MinParamsB: 20})
+
+		if !res.OK() || len(res.Errors) != 1 || !strings.Contains(res.Errors[0], "沒有達 20B") || countSilent(res.Errors) != 0 {
+			t.Errorf("res = %+v, want only the floor reason", res)
+		}
+	})
+
+	t.Run("list error keeps one reason", func(t *testing.T) {
+		gemini := &listFailProvider{name: "gemini"}
+		nvidia := &fakeProvider{name: "nvidia", models: textModels("n1"), script: floorOK}
+		r, _ := newTestRouter(&Settings{TextOrder: []string{"gemini", "nvidia"}}, gemini, nvidia)
+
+		res := r.Complete(context.Background(), &Request{Prompt: "p"})
+
+		if !res.OK() || len(res.Errors) != 1 || !strings.Contains(res.Errors[0], "gemini(list)") || countSilent(res.Errors) != 0 {
+			t.Errorf("res = %+v, want only the list error", res)
+		}
+	})
+}

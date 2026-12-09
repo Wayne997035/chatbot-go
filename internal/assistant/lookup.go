@@ -24,11 +24,13 @@ import (
 // [F1209-13] 名單內使用者的「兩段式查紀錄」：模型先以 JSON 規劃要查的日期範圍與種類，程式驗證後只讀發問者本人的紀錄，再交給答題.
 // 下列常數都是資源上限，不是問法限制：沒有最大天數、沒有最早日期、沒有問法詞表.
 const (
-	lookupTimeout       = 10 * time.Second // 規劃呼叫的時限（同 defaultProviderBudget）
-	lookupDBTimeout     = 5 * time.Second  // 範圍讀取的時限
-	lookupBlockMaxRunes = 3000             // 整個【查詢結果】區塊的字數上限
-	maxListAnswerRunes  = 2000             // 區塊含 ≥1 筆紀錄時，答案的字數上限
-	lookupItemRunes     = 30               // 紀錄文字單項的字數上限
+	// [F1209-28] 規劃呼叫的時限：15 + lookupDBTimeout 5 + lookupAnswerAttempt 20 = 40 = answerTimeout，
+	// 最壞情況規劃吃滿後讀取與一次答題仍裝得進同一個 40 秒窗口；後面的供應商由 ai.Settings.ReserveSlice 保留時間.
+	lookupTimeout       = 15 * time.Second
+	lookupDBTimeout     = 5 * time.Second // 範圍讀取的時限
+	lookupBlockMaxRunes = 3000            // 整個【查詢結果】區塊的字數上限
+	maxListAnswerRunes  = 2000            // 區塊含 ≥1 筆紀錄時，答案的字數上限
+	lookupItemRunes     = 30              // 紀錄文字單項的字數上限
 )
 
 // [F1209-23] 名單內查紀錄這條路的模型下限與答題時限下限（規劃 + 答題 + 答題重試都帶 lookupMinParamsB；
@@ -254,6 +256,8 @@ func (a *Assistant) planLookup(ctx context.Context, question string, turns []Tur
 		},
 	})
 	if !res.OK() {
+		// [F1209-31] 只帶各家錯誤摘要（供應商名、模型名、狀態碼）；NEVER 帶 userID、問題原文、turns 或 prompt.
+		slog.Warn("lookup planning failed", "errors", strings.Join(res.Errors, "；"))
 		return lookupPlan{}, fallbackFailed
 	}
 	plan, ok := parseLookupPlan(res.Text)

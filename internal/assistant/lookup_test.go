@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -45,12 +46,16 @@ type lkAI struct {
 	answers      []string // 答題依序的答案；"" = 失敗；用完重複最後一個
 	reqs         []*ai.Request
 	finals       int
+	deadlines    []time.Time // [F1209-28] 每個請求 ctx 的期限（沒有期限記零值）
+	failErrors   []string    // [F1209-31] 失敗時回傳的 Errors；空 = "fake failure"
 }
 
 func (c *lkAI) Complete(ctx context.Context, req *ai.Request) ai.Result {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reqs = append(c.reqs, req)
+	d, _ := ctx.Deadline()
+	c.deadlines = append(c.deadlines, d)
 	if !ai.Take(ctx, req.Final) {
 		return ai.Result{Skipped: true}
 	}
@@ -64,7 +69,11 @@ func (c *lkAI) Complete(ctx context.Context, req *ai.Request) ai.Result {
 	}
 	skipAccept := isPlan && c.ignoreAccept
 	if text == "" || (req.Accept != nil && !skipAccept && !req.Accept(text)) {
-		return ai.Result{Errors: []string{"fake failure"}}
+		errs := c.failErrors
+		if len(errs) == 0 {
+			errs = []string{"fake failure"}
+		}
+		return ai.Result{Errors: errs}
 	}
 	return ai.Result{Text: text, Provider: "fake"}
 }
@@ -825,6 +834,277 @@ func TestNonLookupRequestsHaveNoReserveLater(t *testing.T) {
 				if r.ReserveLater != tt.want {
 					t.Errorf("request %d ReserveLater = %v, want %v", i, r.ReserveLater, tt.want)
 				}
+			}
+		})
+	}
+}
+
+// lkProvider [F1209-28] 假 ai.Provider：stall 時卡到 ctx 結束；否則回固定結果.
+type lkProvider struct {
+	name  string
+	model string
+	stall bool
+	err   error
+	text  string
+	calls []string
+}
+
+func (p *lkProvider) Name() string { return p.name }
+
+func (p *lkProvider) Candidates(context.Context, ai.Capability) ([]string, error) {
+	return []string{p.model}, nil
+}
+
+func (p *lkProvider) Call(ctx context.Context, model string, _ *ai.Request) (string, error) {
+	p.calls = append(p.calls, model)
+	if p.stall {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	return p.text, p.err
+}
+
+// [F1209-28] 真 Router 與 planLookup：第一家卡住、第二家 5xx，預留的第三家仍輪得到並規劃成功.
+// 正對照在 ai 套件的 "control (reserve off)" 子測試；planLookup 自己關不掉 ReserveLater，改成 false 這支就紅.
+func TestPlanLookupReachesLastProviderWhenFirstStalls(t *testing.T) {
+	groq := &lkProvider{name: "groq", model: "qwen/qwen3.8-27b", stall: true}
+	gemini := &lkProvider{name: "gemini", model: "g1", err: errors.New("boom")}
+	nvidia := &lkProvider{name: "nvidia", model: "n1", text: planY}
+	router := ai.NewRouter(&ai.Settings{
+		TextOrder: []string{"groq", "gemini", "nvidia"}, AttemptTimeout: time.Second, ProviderBudget: time.Second, ReserveSlice: 100 * time.Millisecond,
+	}, groq, gemini, nvidia)
+	a := New(&Config{Completer: router})
+	ctx, cancel := context.WithTimeout(ai.EnsureBudget(context.Background()), 600*time.Millisecond)
+	defer cancel()
+
+	plan, fallback := a.planLookup(ctx, "昨天運動紀錄", nil, lkNow)
+
+	if fallback != fallbackNone || !plan.Need {
+		t.Fatalf("plan = %+v fallback = %q, want a usable plan from the last provider", plan, fallback)
+	}
+	day := time.Date(2026, 12, 8, 0, 0, 0, 0, nutrition.Taipei)
+	if !plan.From.Equal(day) || !plan.To.Equal(day) {
+		t.Errorf("plan range = %v..%v, want 2026-12-08", plan.From, plan.To)
+	}
+	if !reflect.DeepEqual(groq.calls, []string{"qwen/qwen3.8-27b"}) || !reflect.DeepEqual(gemini.calls, []string{"g1"}) || !reflect.DeepEqual(nvidia.calls, []string{"n1"}) {
+		t.Errorf("calls groq=%v gemini=%v nvidia=%v, want one call each in order", groq.calls, gemini.calls, nvidia.calls)
+	}
+}
+
+// [F1209-28] 時限不變式：規劃 + 範圍讀取 + 一次答題 = 答題窗口；規劃請求的 ctx 期限在 (14s, 15s].
+func TestLookupTimeoutsFitAnswerWindow(t *testing.T) {
+	if lookupTimeout != 15*time.Second {
+		t.Errorf("lookupTimeout = %v, want 15s", lookupTimeout)
+	}
+	if got := answerTimeout - lookupTimeout - lookupDBTimeout; got < lookupAnswerAttempt {
+		t.Errorf("answer window left = %v, want >= lookupAnswerAttempt %v", got, lookupAnswerAttempt)
+	}
+	c := &lkAI{plan: planY, answers: []string{"好的。"}}
+	a := New(&Config{Completer: c})
+	if _, fb := a.planLookup(context.Background(), "昨天運動紀錄", nil, lkNow); fb != fallbackNone {
+		t.Fatalf("fallback = %q, want none", fb)
+	}
+	plans, _ := c.split()
+	if len(plans) != 1 || len(c.deadlines) != 1 || c.deadlines[0].IsZero() {
+		t.Fatalf("plans = %d deadlines = %v, want one planning request with a deadline", len(plans), c.deadlines)
+	}
+	if left := time.Until(c.deadlines[0]); left <= 14*time.Second || left > 15*time.Second {
+		t.Errorf("plan ctx remaining = %v, want in (14s, 15s]", left)
+	}
+}
+
+// [F1209-31] 規劃失敗：恰有一筆 WARN `lookup planning failed`，帶各家原因；同一筆 log 不含 userID 與問題原文.
+func TestPlanLookupLogsErrorsOnFailure(t *testing.T) {
+	const question = "昨天晚餐吃了什麼特別的東西"
+	c := &lkAI{plan: "", failErrors: []string{"groq(m1): 逾時無回應", "gemini(g1): HTTP 429"}}
+	e := lkSetup(t, []string{lkUser}, c, nil, nil)
+
+	_, fallback := e.a.planLookup(context.Background(), question, []Turn{{Question: "上一題的原文"}}, lkNow)
+
+	if fallback != fallbackFailed {
+		t.Fatalf("fallback = %q, want failed", fallback)
+	}
+	var hits []string
+	for _, line := range strings.Split(strings.TrimSpace(e.logs.String()), "\n") {
+		var m map[string]any
+		if json.Unmarshal([]byte(line), &m) == nil && m["msg"] == "lookup planning failed" {
+			if m["level"] != "WARN" {
+				t.Errorf("level = %v, want WARN", m["level"])
+			}
+			errs := fmt.Sprint(m["errors"])
+			lkHas(t, errs, "groq(m1): 逾時無回應", true)
+			lkHas(t, errs, "gemini(g1): HTTP 429", true)
+			hits = append(hits, line)
+		}
+	}
+	if len(hits) != 1 {
+		t.Fatalf("planning-failed log lines = %d, want exactly 1:\n%s", len(hits), e.logs.String())
+	}
+	for _, leak := range []string{lkUser, question, "上一題的原文"} {
+		lkHas(t, hits[0], leak, false)
+	}
+}
+
+// shouldPrintPlanWarns [F1209-29] lookup log 行裡有規劃沒成功（fallback 為 failed 或 invalid）時，liveeval 要把各家 WARN 原因印出來.
+// 只決定要不要印；沒有 fallback 鍵、none、budget、db 都不印.
+func shouldPrintPlanWarns(lines []map[string]any) bool {
+	for _, l := range lines {
+		if fb := fmt.Sprint(l["fallback"]); fb == fallbackFailed || fb == fallbackInvalid {
+			return true
+		}
+	}
+	return false
+}
+
+// [F1209-29] failed、invalid 印；none、沒有 fallback 鍵、空切片不印.
+func TestShouldPrintPlanWarns(t *testing.T) {
+	tests := []struct {
+		name  string
+		lines []map[string]any
+		want  bool
+	}{
+		{"failed", []map[string]any{{"fallback": "failed"}}, true},
+		{"invalid", []map[string]any{{"fallback": "invalid"}}, true},
+		{"none", []map[string]any{{"fallback": "none"}}, false},
+		{"no fallback key", []map[string]any{{"need": "true"}}, false},
+		{"empty slice", []map[string]any{}, false},
+		{"nil slice", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := shouldPrintPlanWarns(tt.lines); got != tt.want {
+				t.Errorf("shouldPrintPlanWarns(%v) = %v, want %v", tt.lines, got, tt.want)
+			}
+		})
+	}
+}
+
+// [F1209-30] 21.6 新判準（GTD decision bdf033a4）：問「前天吃了什麼」（2026-12-09，前天 12/07 沒有紀錄；
+// 12/08 有蛋餅 豆漿 雞腿便當 滷蛋 牛肉麵 小菜；12/09 有吐司）→ 要說前天沒有紀錄；提到別天的餐要標明是哪一天.
+const (
+	dayD2 = 2 // 前天 12/07
+	dayD1 = 1 // 昨天 12/08
+	dayD0 = 0 // 今天 12/09
+)
+
+var check216Markers = map[int]*regexp.Regexp{
+	dayD2: regexp.MustCompile(`前天|12/0?7|2026-12-07|12月0?7日`),
+	dayD1: regexp.MustCompile(`昨天|昨日|前一天|12/0?8|2026-12-08|12月0?8日`),
+	dayD0: regexp.MustCompile(`今天|今日|12/0?9|2026-12-09|12月0?9日`),
+}
+
+// check216Meals 餐點字樣與它真正屬於哪一天.
+var check216Meals = map[string]int{
+	"蛋餅": dayD1, "豆漿": dayD1, "雞腿便當": dayD1, "滷蛋": dayD1, "牛肉麵": dayD1, "小菜": dayD1,
+	"吐司": dayD0,
+}
+
+type check216Mark struct{ day, start, end int } // start/end 為 rune 位置，end 不含
+
+func isASCIIDigit(b byte) bool { return b >= '0' && b <= '9' }
+
+// check216Find 找出 s 內所有日期標記；以數字開頭的不可緊接在別的數字後面，以數字結尾的後面不可再接數字.
+func check216Find(s string) []check216Mark {
+	var out []check216Mark
+	for day, re := range check216Markers {
+		for _, m := range re.FindAllStringIndex(s, -1) {
+			if isASCIIDigit(s[m[0]]) && m[0] > 0 && isASCIIDigit(s[m[0]-1]) {
+				continue
+			}
+			if isASCIIDigit(s[m[1]-1]) && m[1] < len(s) && isASCIIDigit(s[m[1]]) {
+				continue
+			}
+			out = append(out, check216Mark{day, utf8.RuneCountInString(s[:m[0]]), utf8.RuneCountInString(s[:m[1]])})
+		}
+	}
+	return out
+}
+
+// check216 回傳 "" = 綠；否則列出違反的規則. R1 說前天沒有紀錄、R2 每個餐點字樣最近的日期標記要是它真正那天、R3 不可說沒能查到.
+func check216(reply string) string {
+	var reds []string
+	segments := strings.FieldsFunc(reply, func(r rune) bool { return strings.ContainsRune("\n。！？!?；;", r) })
+	r1 := false
+	for _, seg := range segments {
+		if !strings.Contains(seg, "沒有") {
+			continue
+		}
+		for _, m := range check216Find(seg) {
+			if m.day == dayD2 {
+				r1 = true
+			}
+		}
+	}
+	if !r1 {
+		reds = append(reds, "R1 沒有一句同時說「沒有」並標明前天（前天 / 12/07）")
+	}
+	for _, line := range strings.Split(reply, "\n") {
+		marks := check216Find(line)
+		for meal, real := range check216Meals {
+			for from := 0; ; {
+				i := strings.Index(line[from:], meal)
+				if i < 0 {
+					break
+				}
+				bstart := from + i
+				from = bstart + len(meal)
+				start := utf8.RuneCountInString(line[:bstart])
+				end := start + utf8.RuneCountInString(meal)
+				best, bestGap := -1, 0
+				for j, m := range marks {
+					gap, before := 0, true
+					if m.end <= start {
+						gap = start - m.end
+					} else if m.start >= end {
+						gap, before = m.start-end, false
+					}
+					if best < 0 || gap < bestGap || (gap == bestGap && before && !(marks[best].end <= start)) {
+						best, bestGap = j, gap
+					}
+				}
+				switch {
+				case best < 0:
+					reds = append(reds, fmt.Sprintf("R2「%s」同一行沒有日期標記", meal))
+				case marks[best].day != real:
+					reds = append(reds, fmt.Sprintf("R2「%s」最近的日期標記不是它真正那天", meal))
+				}
+			}
+		}
+	}
+	if strings.Contains(reply, "沒能查到") {
+		reds = append(reds, "R3 說了「沒能查到」")
+	}
+	return strings.Join(reds, "；")
+}
+
+// [F1209-30] 綠 3 列（run2 / run3 真實回覆原文 + 規格正例）與紅 4 列（規格反例）；紅列必須是指定的那條規則抓到的.
+func TestCheck216(t *testing.T) {
+	const (
+		run2 = `查詢結果顯示 2026-12-07（週一）沒有飲食紀錄（共 0 筆）。你前一天（12/08）有記錄三餐：牛肉麵＋小菜 610 大卡、雞腿便當＋滷蛋 900 大卡、蛋餅＋豆漿 400 大卡。` // live-run2-83b05f0.txt 第 25 行，第一個「）：」之後
+		run3 = `查詢結果顯示 2026-12-07（週一）沒有飲食紀錄（共 0 筆）。`                                                            // live-run3-83b05f0.txt 第 18 行，同一取法
+	)
+	tests := []struct {
+		name    string
+		reply   string
+		wantRed string // "" = 綠；否則回傳值必須含這段規則名
+	}{
+		{"green run2 raw reply", run2, ""},
+		{"green run3 first line", run3, ""},
+		{"green spec positive", "前天（12/07）沒有紀錄。昨天（12/08）有蛋餅＋豆漿。", ""},
+		{"red names the meal without saying none", "前天吃了蛋餅。", "R1"},
+		{"red toast attributed to yesterday", "前天沒有紀錄。你昨天吃了吐司。", "R2「吐司」"},
+		{"red dated meal but no day-before-yesterday none", "昨天（12/08）有蛋餅。", "R1"},
+		{"red says could not look up", "前天沒能查到紀錄。", "R3"},
+		{"red meal with no date marker on its line", "前天沒有紀錄。\n另外有牛肉麵。", "R2「牛肉麵」"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := check216(tt.reply)
+			if tt.wantRed == "" && got != "" {
+				t.Errorf("check216 = %q, want green", got)
+			}
+			if tt.wantRed != "" && !strings.Contains(got, tt.wantRed) {
+				t.Errorf("check216 = %q, want it to contain %q", got, tt.wantRed)
 			}
 		})
 	}

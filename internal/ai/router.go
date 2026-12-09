@@ -118,7 +118,7 @@ func (r *Router) Complete(ctx context.Context, req *Request) Result {
 		if res.Attempts >= r.settings.MaxTotalAttempts {
 			break
 		}
-		if text, model := r.walk(ctx, p, req, &res, r.attemptCeiling(req, ordered[i+1:], res.Attempts)); text != "" {
+		if text, model := r.walk(ctx, p, req, &res, r.attemptCeiling(req, ordered[i+1:], res.Attempts), r.configuredCount(ordered[i+1:])); text != "" {
 			res.Text, res.Provider, res.Model = text, name, model
 			return res
 		}
@@ -160,23 +160,28 @@ const visionAttemptTimeout = 15 * time.Second
 // attemptCeiling 這一家最多可以把 res.Attempts 用到多少.
 // 看圖：替後面每一家已設定的供應商各留 1 次（至少給這家 1 次），所以 3 次上限不會全花在前兩家；
 // 正式環境 groq 429 後 nvidia 兩個看圖模型逾時，3 次用完、40 秒只用了 12.6 秒、第三家一次都沒試.
-// 名單內查紀錄（Request.ReserveLater）：同一算式；正式環境 groq、gemini 連續 429 把 3 次用完，nvidia 一次都沒試. [F1209-25]
+// 名單內查紀錄（Request.ReserveLater）：同一算式；真模型重播（live-run1-c805b74）groq、gemini 連續 429 把 3 次用完，nvidia 一次都沒試. [F1209-25]
 // 其餘文字：維持同一家連試多個模型（groq 429 換同家第二個模型是常見的成功路徑），上限照舊.
 func (r *Router) attemptCeiling(req *Request, later []string, used int) int {
 	if req.Capability() != Vision && !req.ReserveLater { // [F40-91][F1209-25] 只有看圖與帶 ReserveLater 的請求替後面的供應商留次數
 		return r.settings.MaxTotalAttempts
 	}
-	reserve := 0
-	for _, name := range later {
+	return max(r.settings.MaxTotalAttempts-r.configuredCount(later), used+1)
+}
+
+// configuredCount 名單裡已設定的供應商數；attemptCeiling 與 walk 的時間保留共用. [F1209-27]
+func (r *Router) configuredCount(names []string) int {
+	n := 0
+	for _, name := range names {
 		if _, ok := r.providers[name]; ok {
-			reserve++
+			n++
 		}
 	}
-	return max(r.settings.MaxTotalAttempts-reserve, used+1)
+	return n
 }
 
 // walk 嘗試一家供應商的候選模型，最多把 res.Attempts 用到 ceiling；回傳空字串表示這家沒有可用回答.
-func (r *Router) walk(ctx context.Context, p Provider, req *Request, res *Result, ceiling int) (text, model string) {
+func (r *Router) walk(ctx context.Context, p Provider, req *Request, res *Result, ceiling, later int) (text, model string) {
 	capability := req.Capability()
 	// 所有時間比較都用 r.now 這個時鐘；呼叫端 ctx 的期限換算成「還剩多久」再放進來.
 	attemptTimeout, budget := r.settings.AttemptTimeout, r.settings.ProviderBudget
@@ -196,10 +201,22 @@ func (r *Router) walk(ctx context.Context, p Provider, req *Request, res *Result
 			deadline = callerDeadline
 		}
 	}
+	// [F1209-27] 帶 ReserveLater 的文字請求：替後面每一家各留 ReserveSlice 的時間，第一家不能吃光呼叫端的窗口；
+	// 窗口比保留總和還短時，這家至少拿到 min(ReserveSlice, 剩餘).
+	if req.ReserveLater && capability != Vision && later > 0 {
+		if d, ok := ctx.Deadline(); ok {
+			remain := time.Until(d)
+			hold := max(remain-time.Duration(later)*r.settings.ReserveSlice, min(r.settings.ReserveSlice, remain))
+			if held := r.now().Add(hold); held.Before(deadline) {
+				deadline = held
+			}
+		}
+	}
 	tried := make(map[string]bool)
 	waited := make(map[string]bool)
 	limit := min(ceiling, r.settings.MaxTotalAttempts)
 	anyFloored := false
+	errsBefore := len(res.Errors) // [F1209-32] 進 walk 時的原因數：這家這次一筆都沒留才補沉默原因
 	for len(tried) < r.settings.MaxAttempts && res.Attempts < limit {
 		var floored bool
 		model, floored = r.nextModel(ctx, p, capability, tried, res, attemptTimeout, deadline, req.MinParamsB)
@@ -208,6 +225,9 @@ func (r *Router) walk(ctx context.Context, p Provider, req *Request, res *Result
 			if anyFloored { // [F1209-21] 不能沉默：留下原因讓 log 看得到為什麼這家沒被打
 				res.Errors = append(res.Errors, fmt.Sprintf("%s: 沒有達 %gB 以上的可用模型，換下一家", p.Name(), req.MinParamsB))
 				slog.Warn("AI candidates all below size floor", "provider", p.Name(), "floor", req.MinParamsB)
+			} else if len(res.Errors) == errsBefore { // [F1209-32] 不是下限、列模型也沒報錯：全部冷卻中或清單為空，不能沉默
+				res.Errors = append(res.Errors, fmt.Sprintf("%s: 沒有可用模型（冷卻中或清單為空），換下一家", p.Name()))
+				slog.Warn("AI provider has no usable model", "provider", p.Name())
 			}
 			return "", ""
 		}
