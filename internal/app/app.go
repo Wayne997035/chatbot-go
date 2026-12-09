@@ -125,6 +125,8 @@ func build(cfg *config.Config, db *mongo.Database, redisClient *redis.Client) (*
 			Alerts:    repos.AlertSub,
 			History:   assistant.NewRedisHistory(redisClient),
 			Order:     cfg.AI.QAOrder(),
+			// [F1209-12a] 查紀錄白名單（env AI_LOOKUP_USER_IDS）；空 = 沒有人能用.
+			LookupUsers: config.SplitUserIDs(cfg.AI.LookupUserIDs),
 		})
 	}
 

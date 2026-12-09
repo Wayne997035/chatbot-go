@@ -11,7 +11,7 @@ func budgetRouter() (*Router, *fakeProvider) {
 	return r, p
 }
 
-// [F36-01] B1：同一則訊息連叫 4 次（N,N,F,F）：前三次放行，第四次跳過且不打供應商.
+// [F36-01][F1209-18] B1：同一則訊息連叫 5 次（N,N,F,F,F）：前四次放行（MessageCalls=4），第五次跳過且不打供應商.
 func TestBudgetCapsCompleteCallsPerMessage(t *testing.T) {
 	r, p := budgetRouter()
 	ctx := EnsureBudget(context.Background())
@@ -19,7 +19,7 @@ func TestBudgetCapsCompleteCallsPerMessage(t *testing.T) {
 	steps := []struct {
 		final       bool
 		wantSkipped bool
-	}{{false, false}, {false, false}, {true, false}, {true, true}}
+	}{{false, false}, {false, false}, {true, false}, {true, false}, {true, true}}
 	for i, s := range steps {
 		before := len(p.calls)
 		res := r.Complete(ctx, &Request{Prompt: "p", Final: s.final})
@@ -61,7 +61,7 @@ func TestBudgetAbsentIsUnlimited(t *testing.T) {
 	}
 }
 
-// [F36-01] B2：問答之前最多 2 次；問答保底 1 次；EnsureBudget 冪等.
+// [F36-01][F1209-18] B2：問答之前最多 2 次；問答保底 2 次（答題 + 重試）；EnsureBudget 冪等.
 func TestBudgetReservesOneCallForFinal(t *testing.T) {
 	r, p := budgetRouter()
 	ctx := EnsureBudget(context.Background())
@@ -70,20 +70,20 @@ func TestBudgetReservesOneCallForFinal(t *testing.T) {
 	}
 
 	got := []bool{}
-	for _, final := range []bool{false, false, false, true, true} {
+	for _, final := range []bool{false, false, false, true, true, true} {
 		got = append(got, r.Complete(ctx, &Request{Prompt: "p", Final: final}).Skipped)
 	}
-	want := []bool{false, false, true, false, true}
+	want := []bool{false, false, true, false, false, true}
 	for i := range want {
 		if got[i] != want[i] {
-			t.Fatalf("Skipped sequence = %v, want %v (N,N,N,F,F)", got, want)
+			t.Fatalf("Skipped sequence = %v, want %v (N,N,N,F,F,F)", got, want)
 		}
 	}
-	if len(p.calls) != 3 {
-		t.Errorf("provider calls = %d, want 3", len(p.calls))
+	if len(p.calls) != MessageCalls {
+		t.Errorf("provider calls = %d, want %d", len(p.calls), MessageCalls)
 	}
 	if CanSpend(ctx, true) {
-		t.Error("CanSpend(final) must be false once 3 calls are used")
+		t.Error("CanSpend(final) must be false once MessageCalls calls are used")
 	}
 }
 

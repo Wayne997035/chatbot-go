@@ -7,10 +7,11 @@ import (
 
 // [F36-01] 每則 user 訊息的 AI 額度：最多 MessageCalls 次 Router.Complete，
 // 問答（Final）之前的步驟合計最多 PreFinalCalls 次，保證問答至少有 1 次.
+// [F1209-18] MessageCalls 3→4、PreFinalCalls 不變：問答保底從 1 次變 2 次（答題 + 重試）.
 const (
 	// MessageCalls 一則訊息最多的 Router.Complete 次數.
-	MessageCalls = 3
-	// PreFinalCalls 問答之前的步驟（規劃器、記餐、運動、意圖）合計最多的次數.
+	MessageCalls = 4
+	// PreFinalCalls 問答之前的步驟（規劃器、記餐、運動、意圖、查紀錄規劃）合計最多的次數.
 	PreFinalCalls = 2
 )
 
