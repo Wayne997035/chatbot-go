@@ -228,7 +228,7 @@ func TestAiT1BuildPromptFromRegistry(t *testing.T) {
 	}
 }
 
-// TestPromptT5WriteGuards [F1209-01][F1209-02][F1209-03][F1209-05][F1209-06][F1209-07] 規則 5–7 在 prompt 裡（GTD:2be6d39c）.
+// TestPromptT5WriteGuards [F1209-01][F1209-02][F1209-03][F1209-05][F1209-06][F1209-07][F1209-19] 規則 5–7 在 prompt 裡（GTD:2be6d39c）.
 func TestPromptT5WriteGuards(t *testing.T) {
 	p := BuildPrompt()
 	for _, want := range []string{
@@ -238,6 +238,7 @@ func TestPromptT5WriteGuards(t *testing.T) {
 		"就是 update_profile，照常填 high",                                  // F1209-05
 		"單獨一個「男」「女」不算",                                                // F1209-05 W26「男」規格 0 寫入
 		"背包、啞鈴、食物的重量不算身體數值",                                           // F1209-07 W37 背包句
+		"有已經做了的運動（跑步、走路、游泳、騎車、重訓都算",                                   // F1209-19 W49 打算要做的不算
 		"intent 填 log_workout、confidence 填 high，也不要降成 low",            // F1209-07
 		"只有吃喝的東西 → intent 填 log_meal、confidence 填 high",               // F1209-06
 		"三種都有 → intent 填 log_meal、confidence 填 low、alt 填 log_workout", // F1209-07 W52
@@ -247,6 +248,9 @@ func TestPromptT5WriteGuards(t *testing.T) {
 		if !strings.Contains(p, want) {
 			t.Errorf("BuildPrompt lacks %q", want)
 		}
+	}
+	if strings.Contains(p, "有運動（跑步") { // F1209-19 第 3 版的運動子句不得回流
+		t.Error("BuildPrompt still has the version 3 workout clause without 已經做了的")
 	}
 	if strings.Contains(p, "confidence 填 low、alt 填 update_profile") { // F1209-07 第 2 版的低信心句不得回流
 		t.Error("BuildPrompt still asks for confidence low with alt update_profile")
@@ -258,7 +262,8 @@ func TestPromptT5RowsNotLeaked(t *testing.T) {
 	p := BuildPrompt()
 	ids := map[string]bool{"W39": true, "W44": true, "W51": true, "D11": true, // F1209-04
 		"W14": true, "W17": true, "W19": true, "W20": true, "W25": true, "W30": true, "M12": true, // F1209-05 / F1209-06 範例鄰近的列
-		"W37": true, "W52": true, "C36": true, "C56": true} // F1209-07 範例鄰近的列
+		"W37": true, "W52": true, "C36": true, "C56": true, // F1209-07 範例鄰近的列
+		"W49": true} // F1209-19 範例鄰近的列
 	seen := 0
 	for _, r := range loadCorpusRows(t) {
 		if !ids[r["id"]] {

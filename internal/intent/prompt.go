@@ -45,8 +45,9 @@ func BuildPrompt() string {
 	b.WriteString("5. 描述身材或體重的變化（瘦到、胖到、掉到、變成…）是在聊近況，不是更新身體資料，不要填 update_profile；" +
 		"沒有描述變化、只講自己目前的數值或性別（例如「我目前 58公斤」「身高 162」「27歲」「80kg」「性別是男」；單獨一個「男」「女」不算）又不是問句，就是 update_profile，照常填 high。\n")
 	// [F1209-07] 規則 6 收成單一分支：運動一律 log_workout high、吃喝帶體重 log_meal high；跑步類加身體數值的反問改由程式碼做（定案 463a596b、72e133d8）.
+	// [F1209-19] 運動子句只認已經做了的運動：W49「明天下午深蹲」被判 log_workout high（定案 f75c9f6f）.
 	b.WriteString("6. 句子裡有自己的體重、身高或年齡又有別的事時（背包、啞鈴、食物的重量不算身體數值）：" +
-		"有運動（跑步、走路、游泳、騎車、重訓都算，例如「騎車 40分鐘 體重 66」「硬舉 90公斤 3下 體重 62」）→ " +
+		"有已經做了的運動（跑步、走路、游泳、騎車、重訓都算，例如「騎車 40分鐘 體重 66」「硬舉 90公斤 3下 體重 62」）→ " +
 		"intent 填 log_workout、confidence 填 high，也不要降成 low；" +
 		"只有吃喝的東西 → intent 填 log_meal、confidence 填 high；" +
 		"吃喝、運動、身體數值三種都有 → intent 填 log_meal、confidence 填 low、alt 填 log_workout。\n")

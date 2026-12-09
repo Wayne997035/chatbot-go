@@ -141,6 +141,7 @@ func (h *WebhookHandler) stepAIIntent(ctx context.Context, m *textMessage) bool 
 		}
 		return h.runLegacy(ctx, m)
 	}
+	h.forceMealWithBody(ctx, m.text, &res) // [F1209-20] 帶身體資料的記餐句由程式保證記餐，在閘門之前改寫
 	// [F1204-20] 反問卡閘門：分類成功（含快取命中）後、分派前；退路已在上面返回，不經閘門.
 	if clarifyGate(h, ctx, m, &res) {
 		logIntentRouted(ctx, &res, routeLogGate) // [F1204-27] 出卡與直接問答都記 gate

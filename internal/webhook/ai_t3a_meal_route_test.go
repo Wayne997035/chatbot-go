@@ -6,7 +6,9 @@ import (
 	"chatbot-go/internal/nutrition"
 	"chatbot-go/internal/storage/storagetest"
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -409,6 +411,149 @@ func TestAddToMealRoute(t *testing.T) {
 		aiT3aWantMarginAtMost(t, est.lastDeadline(t), parent)
 		if got := itemCount(t, f); got != before+1 {
 			t.Errorf("items = %d, want %d", got, before+1)
+		}
+	})
+}
+
+// aiT3aRawLow 自備低信心分類 JSON：aiT3aClassify 只產 high，低信心與 alt 要自己組.
+func aiT3aRawLow(name, alt string, alsoAsk bool) string {
+	return fmt.Sprintf(`{"intent":%q,"confidence":"low","alt":%q,"also_ask":%t,"args":{}}`, name, alt, alsoAsk)
+}
+
+// TestMealWithBodyGuard [F1209-20] 帶身體資料關鍵字、沒有運動的記餐句由程式保證記餐並附提醒（定案 463a596b 第 1 點、f75c9f6f）.
+func TestMealWithBodyGuard(t *testing.T) {
+	const w30 = "我體重50公斤 午餐吃了牛肉麵"
+	wantMealWithNote := func(t *testing.T, f *aiT3aFixture) {
+		t.Helper()
+		if len(f.meals.Items) != 1 || len(f.profiles.Items) != 0 {
+			t.Fatalf("meals=%d profiles=%d, want 1/0", len(f.meals.Items), len(f.profiles.Items))
+		}
+		aiT3aWantOneReply(t, f)
+		got := fmt.Sprint(f.api.replies[0])
+		if !strings.Contains(got, profileNotUpdatedNote) || strings.Contains(got, intentClarifyPrompt) {
+			t.Errorf("reply must carry the note and no clarify card: %q", got)
+		}
+		if len(f.qa.asked) != 0 {
+			t.Errorf("qa = %d, want 0", len(f.qa.asked))
+		}
+		if st, err := f.h.convManager.Get(context.Background(), "U1"); err != nil || st != nil {
+			t.Errorf("conversation state = %v (err %v), want none", st, err)
+		}
+	}
+	wantCard := func(t *testing.T, f *aiT3aFixture) {
+		t.Helper()
+		if len(f.meals.Items) != 0 || len(f.profiles.Items) != 0 {
+			t.Errorf("meals=%d profiles=%d, want 0/0", len(f.meals.Items), len(f.profiles.Items))
+		}
+		aiT3aWantOneReply(t, f)
+		if got := fmt.Sprint(f.api.replies[0]); !strings.Contains(got, intentClarifyPrompt) {
+			t.Errorf("reply lacks the clarify card: %q", got)
+		}
+	}
+	wantAnswered := func(t *testing.T, f *aiT3aFixture) {
+		t.Helper()
+		if len(f.meals.Items) != 0 || len(f.profiles.Items) != 0 || len(f.qa.asked) != 1 {
+			t.Errorf("meals=%d profiles=%d qa=%d, want 0/0/1", len(f.meals.Items), len(f.profiles.Items), len(f.qa.asked))
+		}
+		for _, r := range f.api.replies {
+			if strings.Contains(fmt.Sprint(r), intentClarifyPrompt) {
+				t.Errorf("must not show a clarify card: %v", r)
+			}
+		}
+	}
+	run := func(t *testing.T, text, classify string) *aiT3aFixture {
+		t.Helper()
+		f := aiT3aNew(t, classify, noodleText)
+		f.sayPipeline(t, text, classify)
+		return f
+	}
+
+	t.Run("w30_low_alt_workout", func(t *testing.T) { // G1
+		wantMealWithNote(t, run(t, w30, aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)))
+	})
+	t.Run("w30_workout_high", func(t *testing.T) { // G2
+		wantMealWithNote(t, run(t, w30, aiT3aClassify(intent.LogWorkout, false, "")))
+	})
+	t.Run("w30_update_profile_high", func(t *testing.T) { // G3
+		wantMealWithNote(t, run(t, w30, aiT3aClassify(intent.UpdateProfile, false, `{"weight_kg":"50"}`)))
+	})
+	t.Run("w30_workout_low", func(t *testing.T) { // G4
+		wantMealWithNote(t, run(t, w30, aiT3aRawLow(intent.LogWorkout, intent.LogMeal, false)))
+	})
+	t.Run("w30_high", func(t *testing.T) { // G5
+		wantMealWithNote(t, run(t, w30, aiT3aClassify(intent.LogMeal, false, "")))
+	})
+	t.Run("w52_still_asks", func(t *testing.T) { // G6
+		wantCard(t, run(t, "體重 70 公斤 吃了牛肉麵 跑步 30分鐘", aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)))
+	})
+	t.Run("w52_workout_high_unchanged", func(t *testing.T) { // G6b
+		f := run(t, "體重 70 公斤 吃了牛肉麵 跑步 30分鐘", aiT3aClassify(intent.LogWorkout, false, ""))
+		wantAnswered(t, f)
+	})
+	t.Run("strength_variant_still_asks", func(t *testing.T) { // G7
+		wantCard(t, run(t, "我體重50公斤 晚上吃了雞胸肉 深蹲 3組", aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)))
+	})
+	t.Run("w46_no_keyword_untouched", func(t *testing.T) { // G8
+		wantCard(t, run(t, "晚上吃了雞胸肉 深蹲 3組", aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)))
+	})
+	t.Run("w29_food_weight_untouched", func(t *testing.T) { // G9
+		wantCard(t, run(t, "晚餐吃了50公斤的西瓜", aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)))
+	})
+	t.Run("question_untouched", func(t *testing.T) { // G10
+		f := run(t, "我體重50公斤 吃牛肉麵會胖嗎", aiT3aRawLow(intent.LogMeal, intent.AskQuestion, false))
+		wantCard(t, f)
+		if got := fmt.Sprint(f.api.replies[0]); !strings.Contains(got, clarifyJustAsking) {
+			t.Errorf("single-candidate card lacks %q: %q", clarifyJustAsking, got)
+		}
+	})
+	t.Run("plan_untouched", func(t *testing.T) { // G11
+		wantCard(t, run(t, "我體重50公斤 午餐打算吃牛肉麵", aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)))
+	})
+	t.Run("other_intent_untouched", func(t *testing.T) { // G12
+		wantAnswered(t, run(t, w30, aiT3aClassify(intent.Chitchat, false, "")))
+	})
+	t.Run("also_ask_kept", func(t *testing.T) { // G13
+		f := run(t, w30, aiT3aRawLow(intent.LogMeal, "", true))
+		if len(f.meals.Items) != 1 || len(f.qa.asked) != 1 || len(f.profiles.Items) != 0 {
+			t.Fatalf("meals=%d qa=%d profiles=%d, want 1/1/0", len(f.meals.Items), len(f.qa.asked), len(f.profiles.Items))
+		}
+		aiT3aWantOneReply(t, f)
+		if got := fmt.Sprint(f.api.replies[0]); !strings.Contains(got, profileNotUpdatedNote) {
+			t.Errorf("reply lacks the note: %q", got)
+		}
+	})
+	t.Run("no_meal_repo_declined", func(t *testing.T) { // G14
+		classify := aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)
+		f := aiT3aNew(t, classify, noodleText)
+		f.h.mealRepo = nil
+		f.sayPipeline(t, w30, classify)
+		wantAnswered(t, f)
+	})
+	t.Run("corpus_hits_only_w30", func(t *testing.T) { // G15
+		raw, err := os.ReadFile("../intent/testdata/corpus.json")
+		if err != nil {
+			t.Fatalf("read corpus: %v", err)
+		}
+		var rows []struct {
+			ID   string `json:"id"`
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(raw, &rows); err != nil {
+			t.Fatalf("parse corpus: %v", err)
+		}
+		if len(rows) != 171 {
+			t.Fatalf("corpus rows = %d, want 171", len(rows))
+		}
+		h := &WebhookHandler{}
+		var hits []string
+		for _, r := range rows {
+			d := &intent.Decision{Intent: intent.LogMeal, Confidence: intent.ConfidenceLow, Args: map[string]string{}}
+			if h.forceMealWithBody(context.Background(), r.Text, d) {
+				hits = append(hits, r.ID)
+			}
+		}
+		if len(hits) != 1 || hits[0] != "W30" {
+			t.Errorf("guard hits = %v, want [W30]", hits)
 		}
 	})
 }
