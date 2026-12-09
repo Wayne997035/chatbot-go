@@ -44,11 +44,12 @@ func BuildPrompt() string {
 	// [F1209-05] 規則 5 的邊界：只講目前數值仍是 update_profile high（T5 run1 / run2 的 W17、W19 掉出 high）.
 	b.WriteString("5. 描述身材或體重的變化（瘦到、胖到、掉到、變成…）是在聊近況，不是更新身體資料，不要填 update_profile；" +
 		"沒有描述變化、只講自己目前的數值或性別（例如「我目前 58公斤」「身高 162」「27歲」「80kg」「性別是男」；單獨一個「男」「女」不算）又不是問句，就是 update_profile，照常填 high。\n")
-	// [F1209-06] 規則 6 分三種：只有算時間的運動才降 low；重訓、吃喝帶體重照常 high（定案 463a596b；T5 的 W14 / M12 / W20 / W30 掉成 low）.
+	// [F1209-07] 規則 6 收成單一分支：運動一律 log_workout high、吃喝帶體重 log_meal high；跑步類加身體數值的反問改由程式碼做（定案 463a596b、72e133d8）.
 	b.WriteString("6. 句子裡有自己的體重、身高或年齡又有別的事時（背包、啞鈴、食物的重量不算身體數值）：" +
-		"有跑步、走路、游泳、騎車這類算時間的運動 → intent 填 log_workout、confidence 填 low、alt 填 update_profile；" +
-		"只有重訓（有重量，次數有沒有都可以，例如「硬舉 90公斤 3下 體重 62」「臥推 40公斤 體重 61」）→ intent 填 log_workout、confidence 填 high；" +
-		"只有吃喝的東西 → intent 填 log_meal、confidence 填 high。\n")
+		"有運動（跑步、走路、游泳、騎車、重訓都算，例如「騎車 40分鐘 體重 66」「硬舉 90公斤 3下 體重 62」）→ " +
+		"intent 填 log_workout、confidence 填 high，也不要降成 low；" +
+		"只有吃喝的東西 → intent 填 log_meal、confidence 填 high；" +
+		"吃喝、運動、身體數值三種都有 → intent 填 log_meal、confidence 填 low、alt 填 log_workout。\n")
 	b.WriteString("7. 要一次刪掉全部或大量紀錄（全部、所有、刪光、清空）不是 edit_record，填 none、confidence 填 low；edit_record 只處理指名的某一筆。\n")
 	return b.String()
 }

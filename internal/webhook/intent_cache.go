@@ -21,7 +21,8 @@ import (
 //   - update_profile 的結果不入快取（args 帶身體數字）；[F1207-07] args 任一值含身體數值也不入快取；失敗不快取；上一輪助理提議改紀錄的肯定短句（旗標為真）不查也不存（分類取決於對話）.
 //   - Redis nil 或出錯 = 不快取，直接問 AI（沿用 nutrition/estcache.go 的降級做法）.
 const (
-	intentCachePrefix = "intentcls:v1:"
+	// [F1209-11] v1→v2：舊 prompt 的分類結果（規則 6 低信心句）不得被新 prompt 的部署讀回；舊鍵自然過期.
+	intentCachePrefix = "intentcls:v2:"
 	intentCacheTTL    = 24 * time.Hour
 	// intentCacheTimeout 單次 Redis 往返上限：Redis 慢或黑洞時不拖住整則訊息（分類階段本身只有幾秒預算）.
 	intentCacheTimeout = 300 * time.Millisecond

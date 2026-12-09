@@ -61,6 +61,10 @@ func (h *WebhookHandler) routeUpdateProfile(ctx context.Context, m *textMessage,
 	if !profileRouteConfident(d) {
 		return routeDeclined
 	}
+	// [F1209-09] 模型把「跑步 30分鐘 體重 70」判成 update_profile high 也走同一道混合句反問：身體資料不寫、運動不丟（W51 第 1 版原錯）.
+	if !m.clarified && h.askMixedSport(ctx, m) {
+		return routeHandled
+	}
 	update, ok := profileRouteParseArgs(d.Args)
 	if !ok {
 		return routeDeclined

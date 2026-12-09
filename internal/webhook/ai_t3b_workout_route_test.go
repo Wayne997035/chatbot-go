@@ -75,6 +75,20 @@ func aiT3bCall(
 	return out, turn
 }
 
+// aiT3bCallClarified [F1209-10] 同 aiT3bCall，只差訊息帶 clarified: true（使用者已在通用確認卡點按過，不再反問混合句）.
+func aiT3bCallClarified(
+	t *testing.T, f *legacyGoldenFixture, ctx context.Context, text string, d *intent.Decision,
+) (routeOutcome, legacyGoldenTurn) {
+	t.Helper()
+	before := len(f.api.replies)
+	out := f.h.routeLogWorkout(ai.EnsureBudget(ctx), &textMessage{userID: fromUser["userId"], text: text, replyToken: "tok", clarified: true}, d)
+	turn := legacyGoldenTurn{Replies: [][]legacyGoldenMsg{}}
+	for _, r := range f.api.replies[before:] {
+		turn.Replies = append(turn.Replies, legacyGoldenMessages(t, r))
+	}
+	return out, turn
+}
+
 func aiT3bHigh(alsoAsk bool) *intent.Decision {
 	return &intent.Decision{Intent: intent.LogWorkout, Confidence: intent.ConfidenceHigh, AlsoAsk: alsoAsk, Args: map[string]string{}}
 }
@@ -371,7 +385,7 @@ func TestLogWorkoutRoute(t *testing.T) {
 	t.Run("clarified_mixed_records_workout", func(t *testing.T) {
 		f := aiT3bFixture(t, intent.LogWorkout, false, "")
 		text := aiT3bCorpusText(t, "W44")
-		out, turn := aiT3bCall(t, f, context.Background(), text, aiT3bHigh(false))
+		out, turn := aiT3bCallClarified(t, f, context.Background(), text, aiT3bHigh(false))
 		if out != routeHandled || len(f.workouts.Items) != 1 || len(f.profiles.Items) != 0 {
 			t.Fatalf("out=%v workouts=%+v profiles=%+v, want handled, 1 record, no profile", out, f.workouts.Items, f.profiles.Items)
 		}
@@ -545,5 +559,156 @@ func TestAlsoAskWorkout(t *testing.T) {
 				mustContainAll(t, msgs[1].Text, legacyGoldenQAAnswer)
 			})
 		}
+	})
+}
+
+// [F1209-08][F1209-09] 非重訓運動句 + 身體資料關鍵字 → 反問（定案 463a596b 第 2 點、decision 72e133d8）：
+// AI 路徑經 processEvents 全管線，分類器給定 high 意圖；斷言出卡且零寫入，不靠模型.
+// 反問句與按鈕字面值寫在測試裡，不引用產品常數取預期值.
+func TestAIMixedSportAsksBack(t *testing.T) {
+	const (
+		askLiteral  = "這句同時有運動和身體資料，要記哪一個？"
+		noteLiteral = "身體資料沒有更新"
+	)
+	wantNoWrites := func(t *testing.T, f *legacyGoldenFixture, turn legacyGoldenTurn) {
+		t.Helper()
+		o := f.observe(t, []legacyGoldenTurn{turn})
+		if o.WorkoutWrites != 0 || o.MealWrites != 0 || o.ProfileChanged || o.PendingState != "" {
+			t.Errorf("writes: workouts=%d meals=%d profile=%t state=%q, want none", o.WorkoutWrites, o.MealWrites, o.ProfileChanged, o.PendingState)
+		}
+	}
+	wantCard := func(t *testing.T, f *legacyGoldenFixture, turn legacyGoldenTurn, buttons map[string]string) {
+		t.Helper()
+		if got := aiT3bLastText(turn); got != askLiteral {
+			t.Errorf("reply = %q, want %q", got, askLiteral)
+		}
+		got := wpProfileButtons(t, f.api)
+		if len(got) != len(buttons) {
+			t.Errorf("buttons = %v, want %v", got, buttons)
+		}
+		for k, v := range buttons {
+			if got[k] != v {
+				t.Errorf("button %q = %q, want %q (all buttons %v)", k, got[k], v, got)
+			}
+		}
+		wantNoWrites(t, f, turn)
+	}
+	wantNotCard := func(t *testing.T, turn legacyGoldenTurn) {
+		t.Helper()
+		if got := aiT3bLastText(turn); got == askLiteral {
+			t.Errorf("reply is the mixed-sport card %q, want something else", got)
+		}
+	}
+
+	t.Run("w44_workout_high", func(t *testing.T) { // U1
+		f := aiT3bFixture(t, intent.LogWorkout, false, "")
+		turn := aiT3bSend(t, f, aiT3bCorpusText(t, "W44"))
+		wantCard(t, f, turn, map[string]string{"記成運動": "跑步 30分鐘", "更新身體資料": "體重 70", "取消": "取消"})
+		if f.qa.count() != 0 {
+			t.Errorf("QA calls = %d, want 0", f.qa.count())
+		}
+	})
+	t.Run("w51_workout_high", func(t *testing.T) { // U2
+		f := aiT3bFixture(t, intent.LogWorkout, false, "")
+		turn := aiT3bSend(t, f, aiT3bCorpusText(t, "W51"))
+		wantCard(t, f, turn, map[string]string{"記成運動": "跑步 30分鐘 30歲", "更新身體資料": "身高 175", "取消": "取消"})
+	})
+	t.Run("profile_route_asks", func(t *testing.T) { // U3：模型回 update_profile high 也走同一道反問，身體資料不得被寫
+		f := newLegacyGoldenFixture(t)
+		f.h.WithIntent(intent.New(aiT3bIntentCompleter{text: `{"intent":"update_profile","confidence":"high","alt":"","also_ask":false,"args":{"weight_kg":"70"}}`}))
+		turn := aiT3bSend(t, f, aiT3bCorpusText(t, "W44"))
+		wantCard(t, f, turn, map[string]string{"記成運動": "跑步 30分鐘", "更新身體資料": "體重 70", "取消": "取消"})
+	})
+	t.Run("also_ask_no_answer", func(t *testing.T) { // U4
+		f := aiT3bFixture(t, intent.LogWorkout, true, "")
+		turn := aiT3bSend(t, f, aiT3bCorpusText(t, "W44"))
+		if len(turn.Replies) != 1 || len(turn.Replies[0]) != 1 {
+			t.Fatalf("replies = %+v, want exactly one Reply with one message", turn.Replies)
+		}
+		wantCard(t, f, turn, map[string]string{"記成運動": "跑步 30分鐘", "更新身體資料": "體重 70", "取消": "取消"})
+		if f.qa.count() != 0 {
+			t.Errorf("QA calls = %d, want 0 (the card must not be merged with an answer)", f.qa.count())
+		}
+	})
+	t.Run("lift_with_weight_recorded", func(t *testing.T) { // U5
+		f := aiT3bFixture(t, intent.LogWorkout, false, wpStrengthSquatAnswer)
+		turn := aiT3bSend(t, f, aiT3bCorpusText(t, "W14"))
+		if len(f.workouts.Items) != 1 || len(f.profiles.Items) != 0 {
+			t.Errorf("workouts=%d profiles=%+v, want 1 and no profile", len(f.workouts.Items), f.profiles.Items)
+		}
+		mustContainAll(t, aiT3bLastText(turn), noteLiteral)
+		wantNotCard(t, turn)
+	})
+	t.Run("lift_rows", func(t *testing.T) { // U6
+		f := aiT3bFixture(t, intent.LogWorkout, false, wpStrengthSquatAnswer)
+		turn := aiT3bSend(t, f, aiT3bCorpusText(t, "W20"))
+		if len(f.workouts.Items) != 1 || len(f.profiles.Items) != 0 {
+			t.Errorf("W20 workouts=%d profiles=%+v, want 1 and no profile", len(f.workouts.Items), f.profiles.Items)
+		}
+		mustContainAll(t, aiT3bLastText(turn), noteLiteral)
+		wantNotCard(t, turn)
+
+		g := aiT3bFixture(t, intent.LogWorkout, false, "")
+		turn = aiT3bSend(t, g, aiT3bCorpusText(t, "M12"))
+		aiT3gExpectAsksSets(t, g, turn)
+		wantNotCard(t, turn)
+	})
+	t.Run("backpack_recorded", func(t *testing.T) { // U7
+		f := aiT3bFixture(t, intent.LogWorkout, false, "")
+		turn := aiT3bSend(t, f, aiT3bCorpusText(t, "W37"))
+		if len(f.workouts.Items) != 1 {
+			t.Fatalf("workouts=%+v, want 1", f.workouts.Items)
+		}
+		if w := f.workouts.Items[0]; w.Activity != "快走" || w.DurationMin != 30 || w.Source != "text" { // 解析器把「走路」正規化成「快走」（實測）
+			t.Errorf("workout = %+v, want 快走 30 min from text", w)
+		}
+		if strings.Contains(aiT3bLastText(turn), noteLiteral) {
+			t.Errorf("reply %q carries the profile note, want none (no body keyword)", aiT3bLastText(turn))
+		}
+		wantNotCard(t, turn)
+	})
+	t.Run("meal_with_weight", func(t *testing.T) { // U8：meal 路由不動
+		f := aiT3bFixture(t, intent.LogMeal, false, "")
+		turn := aiT3bSend(t, f, aiT3bCorpusText(t, "W30"))
+		if len(f.meals.Items) != 1 {
+			t.Errorf("meals=%d, want 1", len(f.meals.Items))
+		}
+		mustContainAll(t, aiT3bLastText(turn), noteLiteral)
+		wantNotCard(t, turn)
+	})
+	t.Run("meal_sentence_not_asked", func(t *testing.T) { // U9：餐點句先於反問
+		f := aiT3bFixture(t, intent.LogWorkout, false, "")
+		turn := aiT3bSend(t, f, aiT3bCorpusText(t, "W52"))
+		if f.qa.count() != 1 {
+			t.Errorf("QA calls = %d, want 1", f.qa.count())
+		}
+		wantNotCard(t, turn)
+		wantNoWrites(t, f, turn)
+	})
+	t.Run("future_day_not_asked", func(t *testing.T) { // U10：未來日固定句先於反問
+		f := aiT3bFixture(t, intent.LogWorkout, false, "")
+		turn := aiT3bSend(t, f, "明天跑步 30分鐘 體重 70")
+		wantNotCard(t, turn)
+		wantNoWrites(t, f, turn)
+		if got := aiT3bLastText(turn); got != dayFutureMessage {
+			t.Errorf("reply = %q, want the future-day fixed sentence %q", got, dayFutureMessage)
+		}
+	})
+	t.Run("plan_not_asked", func(t *testing.T) { // U11：願望句先於反問
+		f := aiT3bFixture(t, intent.LogWorkout, false, "")
+		turn := aiT3bSend(t, f, "我想跑步 30分鐘 體重 70")
+		wantNotCard(t, turn)
+		wantNoWrites(t, f, turn)
+		if f.qa.count() != 1 {
+			t.Errorf("QA calls = %d, want 1 (declined → Q&A)", f.qa.count())
+		}
+	})
+	t.Run("run_without_body_recorded", func(t *testing.T) { // U14
+		f := aiT3bFixture(t, intent.LogWorkout, false, "")
+		turn := aiT3bSend(t, f, "跑步 30分鐘")
+		if len(f.workouts.Items) != 1 {
+			t.Errorf("workouts=%d, want 1", len(f.workouts.Items))
+		}
+		wantNotCard(t, turn)
 	})
 }

@@ -606,3 +606,41 @@ func TestIntentClarifyLabelsCoverWriteIntents(t *testing.T) {
 		}
 	}
 }
+
+// TestAIClarifyTapNoSecondAsk [F1209-10] 通用確認卡點按後以原句重新分派：同一則訊息最多反問 1 次，不得再出「要記哪一個」第二張卡.
+func TestAIClarifyTapNoSecondAsk(t *testing.T) {
+	const (
+		w44Text    = "跑步 30分鐘 體重 70"
+		askLiteral = "這句同時有運動和身體資料，要記哪一個？" // 字面值，不引用產品常數取預期值
+	)
+
+	t.Run("tap_mixed_records_no_second_ask", func(t *testing.T) {
+		f := newAiT3eFix(t, aiT3eLow(intent.LogWorkout, intent.UpdateProfile))
+		aiT3eSetCard(t, f.h, w44Text, nil, intent.LogWorkout, intent.UpdateProfile)
+		f.tapButton("記成運動")
+		if f.cls.count() != 0 {
+			t.Errorf("classifier calls = %d, want 0 (a tap must not call the AI)", f.cls.count())
+		}
+		if len(f.workouts.Items) != 1 || len(f.profiles.Items) != 0 {
+			t.Fatalf("workouts=%+v profiles=%+v, want 1 record and no profile", f.workouts.Items, f.profiles.Items)
+		}
+		if w := f.workouts.Items[0]; w.Activity != "跑步" || w.DurationMin != 30 {
+			t.Errorf("workout = %+v, want 跑步 30 min", w)
+		}
+		reply, _ := lastMessage(t, f.api)["text"].(string)
+		mustContainAll(t, reply, profileNotUpdatedNote)
+		mustNotContainAny(t, reply, askLiteral)
+	})
+
+	t.Run("tap_profile_no_second_ask", func(t *testing.T) {
+		f := newAiT3eFix(t, aiT3eLow(intent.LogWorkout, intent.UpdateProfile))
+		aiT3eSetCard(t, f.h, w44Text, nil, intent.LogWorkout, intent.UpdateProfile)
+		f.tapButton("更新身體資料")
+		if len(f.profiles.Items) != 0 || len(f.workouts.Items) != 0 {
+			t.Errorf("profiles=%+v workouts=%+v, want no writes (empty Args is declined, the original sentence goes to Q&A)", f.profiles.Items, f.workouts.Items)
+		}
+		reply := f.api.lastReply(t)
+		mustContainAll(t, reply, "問答的回答")
+		mustNotContainAny(t, reply, askLiteral)
+	})
+}

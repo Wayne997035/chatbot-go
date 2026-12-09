@@ -166,6 +166,7 @@ func (h *WebhookHandler) dispatchClarified(ctx context.Context, m *textMessage, 
 	clarified := *m
 	clarified.text = p.Text
 	clarified.state = nil
+	clarified.clarified = true // [F1209-10] 已經反問過一次：記運動 / 更新身體資料路由不得再出混合句反問卡
 	args := map[string]string{}
 	if len(p.Candidates) > 0 && cand == p.Candidates[0] {
 		maps.Copy(args, p.Args)

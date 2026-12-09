@@ -13,6 +13,7 @@ import (
 // routeLogWorkout [F1204-12] log_workout：有氧句照規則記，重訓句交既有 strengthStep；AI 路徑不套 PassesGate 與寬問句表.
 // 否決（餐點句、願望句）只降級成問答、不改道；未來日與日期衝突回既有固定句；前置不成立回 routeDeclined（問答），絕不回 legacy.
 // 低信心與規則 7 窄字集在分派前的 intentClarifyGate，這裡只留「非 high 不寫」的防呆.
+// [F1209-08] 混合句反問在 recordWorkoutIntent（askMixedSport）.
 func (h *WebhookHandler) routeLogWorkout(ctx context.Context, m *textMessage, d *intent.Decision) routeOutcome {
 	// 順序固定（裁決 X1）：先判信心，再碰 handler 欄位；TestRoutesDeclineNonHighConfidence 用空的 WebhookHandler 呼叫.
 	if d.Confidence != intent.ConfidenceHigh {
@@ -33,6 +34,17 @@ func (h *WebhookHandler) routeLogWorkout(ctx context.Context, m *textMessage, d 
 	return h.composeAlsoAsk(ctx, m, func(rctx context.Context) bool { return h.recordWorkoutIntent(rctx, m) })
 }
 
+// askMixedSport [F1209-08] 非重訓運動句同時帶身體資料關鍵字（「跑步 30分鐘 體重 70」）→ 重用 askWorkoutOrProfile 出反問卡、什麼都不寫，回 true；
+// 不是混合句回 false（不碰回覆）. 記錄又問時卡片不接問答（否則卡片會和問答合併成同一次 Reply）.
+func (h *WebhookHandler) askMixedSport(ctx context.Context, m *textMessage) bool {
+	workoutText, profileText, mixed := fitness.SplitMixedSport(m.text)
+	if !mixed {
+		return false
+	}
+	markRecordSkipAnswer(ctx, skipFollowUp)
+	return h.askWorkoutOrProfile(ctx, m.replyToken, workoutText, profileText)
+}
+
 // recordWorkoutIntent [F1204-12] log_workout 的記錄函式：回 false = 沒處理也沒回覆（交問答）.
 // 否決與日期固定句都在這裡，所以記錄又問時它們一樣經 composeAlsoAsk 的擷取、接得到問答.
 func (h *WebhookHandler) recordWorkoutIntent(ctx context.Context, m *textMessage) bool {
@@ -48,7 +60,11 @@ func (h *WebhookHandler) recordWorkoutIntent(ctx context.Context, m *textMessage
 	if nutrition.LooksLikePlan(m.text) {
 		return false
 	}
-	// 有氧分支 = handleWorkoutText 的記錄分支，去掉問句閘、混合句反問、身體資料寫入.
+	// [F1209-08] 非重訓運動句 + 身體資料關鍵字 → 反問（餐點句、日期、願望句都已先處理）；已被通用卡反問過的訊息不再問.
+	if !m.clarified && h.askMixedSport(ctx, m) {
+		return true
+	}
+	// 有氧分支 = handleWorkoutText 的記錄分支，去掉問句閘與身體資料寫入；混合句反問已在上方 askMixedSport（非重訓運動句 + 身體資料關鍵字 → 反問，定案 463a596b 第 2 點）.
 	if parsed := fitness.Parse(m.text); parsed.Activity != nil && !fitness.NeedsStrengthAI(m.text) {
 		switch {
 		case parsed.HasAmount():

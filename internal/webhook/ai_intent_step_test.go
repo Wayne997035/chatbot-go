@@ -519,6 +519,19 @@ func TestClassifyCache(t *testing.T) {
 		}
 	})
 
+	// [F1209-11] 舊 v1 鍵（舊 prompt 的結果）不讀：預先寫入 v1 鍵的合法值，同句仍要叫分類器.
+	t.Run("old_v1_key_not_read", func(t *testing.T) {
+		f, c, mr := aiT2CacheFixture(t, chitchat)
+		oldKey := "intentcls:v1:" + strings.TrimPrefix(intentCacheKey(text), intentCachePrefix)
+		if err := mr.Set(oldKey, `{"intent":"chitchat","confidence":"high","alt":"","also_ask":false,"args":{}}`); err != nil {
+			t.Fatal(err)
+		}
+		f.send(t, text)
+		if c.count() != 1 {
+			t.Errorf("classifier calls = %d, want 1 (a v1 key written by the old prompt must not be read)", c.count())
+		}
+	})
+
 	t.Run("a corrupt cached value is a miss", func(t *testing.T) {
 		f, c, mr := aiT2CacheFixture(t, chitchat)
 		f.send(t, text)

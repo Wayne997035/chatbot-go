@@ -72,6 +72,8 @@ type textMessage struct {
 	fixedCommand bool
 	// legacyStep [F1204-04] 退路步驟表裡實際處理這則訊息的步驟名；有值時 log 記它而不是 aiIntent（維持原本每步一個名字的觀測性）.
 	legacyStep string
+	// clarified [F1209-10] 這則是使用者在通用確認卡點按後、以原句重新分派的複本（只由 dispatchClarified 設定）：同一則訊息最多反問 1 次，混合句不再反問.
+	clarified bool
 }
 
 // textStep 文字訊息的一個處理步驟；回傳 true 表示已處理，後面的步驟不再執行.
