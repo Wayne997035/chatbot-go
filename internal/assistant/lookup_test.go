@@ -1058,7 +1058,8 @@ func check216(reply string) string {
 					} else if m.start >= end {
 						gap, before = m.start-end, false
 					}
-					if best < 0 || gap < bestGap || (gap == bestGap && before && !(marks[best].end <= start)) {
+					// 距離相同時取前面那個標記.
+					if best < 0 || gap < bestGap || (gap == bestGap && before && marks[best].end > start) {
 						best, bestGap = j, gap
 					}
 				}

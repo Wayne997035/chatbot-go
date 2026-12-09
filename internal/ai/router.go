@@ -118,7 +118,8 @@ func (r *Router) Complete(ctx context.Context, req *Request) Result {
 		if res.Attempts >= r.settings.MaxTotalAttempts {
 			break
 		}
-		if text, model := r.walk(ctx, p, req, &res, r.attemptCeiling(req, ordered[i+1:], res.Attempts), r.configuredCount(ordered[i+1:])); text != "" {
+		later := ordered[i+1:]
+		if text, model := r.walk(ctx, p, req, &res, r.attemptCeiling(req, later, res.Attempts), r.configuredCount(later)); text != "" {
 			res.Text, res.Provider, res.Model = text, name, model
 			return res
 		}
@@ -169,7 +170,7 @@ func (r *Router) attemptCeiling(req *Request, later []string, used int) int {
 	return max(r.settings.MaxTotalAttempts-r.configuredCount(later), used+1)
 }
 
-// configuredCount 名單裡已設定的供應商數；attemptCeiling 與 walk 的時間保留共用. [F1209-27]
+// configuredCount 名單裡已設定的供應商數；attemptCeiling 與 walk 的時間保留共用 [F1209-27].
 func (r *Router) configuredCount(names []string) int {
 	n := 0
 	for _, name := range names {
@@ -201,17 +202,7 @@ func (r *Router) walk(ctx context.Context, p Provider, req *Request, res *Result
 			deadline = callerDeadline
 		}
 	}
-	// [F1209-27] 帶 ReserveLater 的文字請求：替後面每一家各留 ReserveSlice 的時間，第一家不能吃光呼叫端的窗口；
-	// 窗口比保留總和還短時，這家至少拿到 min(ReserveSlice, 剩餘).
-	if req.ReserveLater && capability != Vision && later > 0 {
-		if d, ok := ctx.Deadline(); ok {
-			remain := time.Until(d)
-			hold := max(remain-time.Duration(later)*r.settings.ReserveSlice, min(r.settings.ReserveSlice, remain))
-			if held := r.now().Add(hold); held.Before(deadline) {
-				deadline = held
-			}
-		}
-	}
+	deadline = r.reserveForLater(ctx, req, later, deadline)
 	tried := make(map[string]bool)
 	waited := make(map[string]bool)
 	limit := min(ceiling, r.settings.MaxTotalAttempts)
@@ -225,9 +216,8 @@ func (r *Router) walk(ctx context.Context, p Provider, req *Request, res *Result
 			if anyFloored { // [F1209-21] 不能沉默：留下原因讓 log 看得到為什麼這家沒被打
 				res.Errors = append(res.Errors, fmt.Sprintf("%s: 沒有達 %gB 以上的可用模型，換下一家", p.Name(), req.MinParamsB))
 				slog.Warn("AI candidates all below size floor", "provider", p.Name(), "floor", req.MinParamsB)
-			} else if len(res.Errors) == errsBefore { // [F1209-32] 不是下限、列模型也沒報錯：全部冷卻中或清單為空，不能沉默
-				res.Errors = append(res.Errors, fmt.Sprintf("%s: 沒有可用模型（冷卻中或清單為空），換下一家", p.Name()))
-				slog.Warn("AI provider has no usable model", "provider", p.Name())
+			} else if len(res.Errors) == errsBefore {
+				noteNoUsableModel(res, p.Name())
 			}
 			return "", ""
 		}
@@ -253,6 +243,30 @@ func (r *Router) walk(ctx context.Context, p Provider, req *Request, res *Result
 		}
 	}
 	return "", ""
+}
+
+// reserveForLater [F1209-27] 帶 ReserveLater 的文字請求：替後面每一家各留 ReserveSlice 的時間，第一家不能吃光呼叫端的窗口；
+// 窗口比保留總和還短時，這家至少拿到 min(ReserveSlice, 剩餘)；沒有呼叫端期限、看圖或後面沒有供應商時原樣回傳.
+func (r *Router) reserveForLater(ctx context.Context, req *Request, later int, deadline time.Time) time.Time {
+	if !req.ReserveLater || req.Capability() == Vision || later <= 0 {
+		return deadline
+	}
+	d, ok := ctx.Deadline()
+	if !ok {
+		return deadline
+	}
+	remain := time.Until(d)
+	hold := max(remain-time.Duration(later)*r.settings.ReserveSlice, min(r.settings.ReserveSlice, remain))
+	if held := r.now().Add(hold); held.Before(deadline) {
+		return held
+	}
+	return deadline
+}
+
+// noteNoUsableModel [F1209-32] 不是下限、列模型也沒報錯卻沒有候選：全部冷卻中或清單為空，不能沉默.
+func noteNoUsableModel(res *Result, provider string) {
+	res.Errors = append(res.Errors, fmt.Sprintf("%s: 沒有可用模型（冷卻中或清單為空），換下一家", provider))
+	slog.Warn("AI provider has no usable model", "provider", provider)
 }
 
 // callTimeout 單次呼叫的逾時：不超過 AttemptTimeout，也不超過這家剩下的預算（含呼叫端期限）.
