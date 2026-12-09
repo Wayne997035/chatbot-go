@@ -228,14 +228,19 @@ func TestAiT1BuildPromptFromRegistry(t *testing.T) {
 	}
 }
 
-// TestPromptT5WriteGuards [F1209-01][F1209-02][F1209-03] 規則 5–7 在 prompt 裡（GTD:2be6d39c）.
+// TestPromptT5WriteGuards [F1209-01][F1209-02][F1209-03][F1209-05][F1209-06] 規則 5–7 在 prompt 裡（GTD:2be6d39c）.
 func TestPromptT5WriteGuards(t *testing.T) {
 	p := BuildPrompt()
 	for _, want := range []string{
 		"瘦到、胖到、掉到、變成",                                                // F1209-01
 		"這陣子胖到 80 了",                                                 // F1209-01 範例
 		"intent 填 log_workout、confidence 填 low、alt 填 update_profile", // F1209-02
-		"重訓（有重量和次數）帶自己的體重照常填 log_workout",                            // F1209-02 重訓例外(語料 W14 / W20 / M12)
+		"只講自己目前的數值或性別",                                               // F1209-05
+		"就是 update_profile，照常填 high",                                 // F1209-05
+		"單獨一個「男」「女」不算",                                               // F1209-05 W26「男」規格 0 寫入
+		"只有重訓（有重量，次數有沒有都可以",                                          // F1209-06
+		"intent 填 log_workout、confidence 填 high",                     // F1209-06
+		"只有吃喝的東西 → intent 填 log_meal、confidence 填 high",              // F1209-06
 		"不是 edit_record，填 none",                                      // F1209-03
 		"例如一次刪光全部紀錄",                                                 // F1209-03 none 說明
 	} {
@@ -248,7 +253,8 @@ func TestPromptT5WriteGuards(t *testing.T) {
 // TestPromptT5RowsNotLeaked [F1209-04] T5 驗收語料的原句不得原樣進 prompt：放進去，T5 量到的是背題不是分類能力.
 func TestPromptT5RowsNotLeaked(t *testing.T) {
 	p := BuildPrompt()
-	ids := map[string]bool{"W39": true, "W44": true, "W51": true, "D11": true}
+	ids := map[string]bool{"W39": true, "W44": true, "W51": true, "D11": true, // F1209-04
+		"W14": true, "W17": true, "W19": true, "W20": true, "W25": true, "W30": true, "M12": true} // F1209-05 / F1209-06 範例鄰近的列
 	seen := 0
 	for _, r := range loadCorpusRows(t) {
 		if !ids[r["id"]] {

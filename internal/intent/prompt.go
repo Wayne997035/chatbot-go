@@ -41,10 +41,14 @@ func BuildPrompt() string {
 	b.WriteString("4. also_ask 預設 false；只有 intent 是 " + strings.Join(alsoAsk, " 或 ") +
 		"，且同一句話除了記錄之外還明確在問問題時才填 true，其他意圖一律 false。\n")
 	// [F1209-01][F1209-02][F1209-03] T5 語料 W39 / W51 / D11 被判寫入類 high（GTD:2be6d39c）：三類 0 寫入的句型寫成規則.
-	b.WriteString("5. 描述身材或體重的變化（瘦到、胖到、掉到、變成…）是在聊近況，不是更新身體資料，不要填 update_profile。\n")
-	b.WriteString("6. 同一句有跑步、走路、游泳、騎車這類算時間的運動，又有自己的體重、身高或年齡時：" +
-		"intent 填 log_workout、confidence 填 low、alt 填 update_profile；" +
-		"重訓（有重量和次數）帶自己的體重照常填 log_workout，不受這條影響；背包、啞鈴這類器材重量不算身體數值。\n")
+	// [F1209-05] 規則 5 的邊界：只講目前數值仍是 update_profile high（T5 run1 / run2 的 W17、W19 掉出 high）.
+	b.WriteString("5. 描述身材或體重的變化（瘦到、胖到、掉到、變成…）是在聊近況，不是更新身體資料，不要填 update_profile；" +
+		"沒有描述變化、只講自己目前的數值或性別（例如「我目前 58公斤」「身高 162」「27歲」「80kg」「性別是男」；單獨一個「男」「女」不算）又不是問句，就是 update_profile，照常填 high。\n")
+	// [F1209-06] 規則 6 分三種：只有算時間的運動才降 low；重訓、吃喝帶體重照常 high（定案 463a596b；T5 的 W14 / M12 / W20 / W30 掉成 low）.
+	b.WriteString("6. 句子裡有自己的體重、身高或年齡又有別的事時（背包、啞鈴、食物的重量不算身體數值）：" +
+		"有跑步、走路、游泳、騎車這類算時間的運動 → intent 填 log_workout、confidence 填 low、alt 填 update_profile；" +
+		"只有重訓（有重量，次數有沒有都可以，例如「硬舉 90公斤 3下 體重 62」「臥推 40公斤 體重 61」）→ intent 填 log_workout、confidence 填 high；" +
+		"只有吃喝的東西 → intent 填 log_meal、confidence 填 high。\n")
 	b.WriteString("7. 要一次刪掉全部或大量紀錄（全部、所有、刪光、清空）不是 edit_record，填 none、confidence 填 low；edit_record 只處理指名的某一筆。\n")
 	return b.String()
 }
