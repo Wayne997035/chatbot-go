@@ -227,3 +227,39 @@ func TestAiT1BuildPromptFromRegistry(t *testing.T) {
 		t.Error("BuildPrompt() is not deterministic")
 	}
 }
+
+// TestPromptT5WriteGuards [F1209-01][F1209-02][F1209-03] 規則 5–7 在 prompt 裡（GTD:2be6d39c）.
+func TestPromptT5WriteGuards(t *testing.T) {
+	p := BuildPrompt()
+	for _, want := range []string{
+		"瘦到、胖到、掉到、變成",                                                // F1209-01
+		"這陣子胖到 80 了",                                                 // F1209-01 範例
+		"intent 填 log_workout、confidence 填 low、alt 填 update_profile", // F1209-02
+		"重訓（有重量和次數）帶自己的體重照常填 log_workout",                            // F1209-02 重訓例外(語料 W14 / W20 / M12)
+		"不是 edit_record，填 none",                                      // F1209-03
+		"例如一次刪光全部紀錄",                                                 // F1209-03 none 說明
+	} {
+		if !strings.Contains(p, want) {
+			t.Errorf("BuildPrompt lacks %q", want)
+		}
+	}
+}
+
+// TestPromptT5RowsNotLeaked [F1209-04] T5 驗收語料的原句不得原樣進 prompt：放進去，T5 量到的是背題不是分類能力.
+func TestPromptT5RowsNotLeaked(t *testing.T) {
+	p := BuildPrompt()
+	ids := map[string]bool{"W39": true, "W44": true, "W51": true, "D11": true}
+	seen := 0
+	for _, r := range loadCorpusRows(t) {
+		if !ids[r["id"]] {
+			continue
+		}
+		seen++
+		if strings.Contains(p, r["text"]) {
+			t.Errorf("corpus row %s text %q appears verbatim in BuildPrompt", r["id"], r["text"])
+		}
+	}
+	if seen != len(ids) {
+		t.Fatalf("found %d of %d corpus rows; ids changed?", seen, len(ids))
+	}
+}

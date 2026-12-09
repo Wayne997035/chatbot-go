@@ -40,5 +40,11 @@ func BuildPrompt() string {
 	b.WriteString("3. 問句、想做或打算做（還沒做）的事、閒聊，不是記錄或修改，不要填寫入類意圖。\n")
 	b.WriteString("4. also_ask 預設 false；只有 intent 是 " + strings.Join(alsoAsk, " 或 ") +
 		"，且同一句話除了記錄之外還明確在問問題時才填 true，其他意圖一律 false。\n")
+	// [F1209-01][F1209-02][F1209-03] T5 語料 W39 / W51 / D11 被判寫入類 high（GTD:2be6d39c）：三類 0 寫入的句型寫成規則.
+	b.WriteString("5. 描述身材或體重的變化（瘦到、胖到、掉到、變成…）是在聊近況，不是更新身體資料，不要填 update_profile。\n")
+	b.WriteString("6. 同一句有跑步、走路、游泳、騎車這類算時間的運動，又有自己的體重、身高或年齡時：" +
+		"intent 填 log_workout、confidence 填 low、alt 填 update_profile；" +
+		"重訓（有重量和次數）帶自己的體重照常填 log_workout，不受這條影響；背包、啞鈴這類器材重量不算身體數值。\n")
+	b.WriteString("7. 要一次刪掉全部或大量紀錄（全部、所有、刪光、清空）不是 edit_record，填 none、confidence 填 low；edit_record 只處理指名的某一筆。\n")
 	return b.String()
 }

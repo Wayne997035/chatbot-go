@@ -87,9 +87,10 @@ var registry = []Spec{
 	},
 	{
 		Name: Chitchat, Class: ClassRead, Describe: "閒聊、感想、陳述事實或對機器人說話，沒有要記錄或操作的意思（打算要做、還沒做的事也算）",
-		Examples: []string{"跑步 會消耗比較多就對了", "我買了兩組沙發"},
+		Examples: []string{"跑步 會消耗比較多就對了", "我買了兩組沙發", "這陣子胖到 80 了"}, // [F1209-01] 變化敘述是閒聊（改寫句，不抄語料）
 	},
-	{Name: None, Class: ClassRead, Describe: "完全無法判斷想做什麼（單字、亂碼、意思不明）"},
+	// [F1209-03] 整批刪除不在註冊表（規格第 301 行：破壞性操作不進註冊表），判 none.
+	{Name: None, Class: ClassRead, Describe: "完全無法判斷想做什麼（單字、亂碼、意思不明），或要機器人做它沒有的功能（例如一次刪光全部紀錄）"},
 	{
 		Name: WeatherQuery, Class: ClassRead, Describe: "想查某個地方的天氣，args.place 填訊息中出現的地名原文（2 到 50 字，不要加字、不要改寫）",
 		Args: []ArgSpec{{Name: "place", Required: true, Validate: validPlace}},
