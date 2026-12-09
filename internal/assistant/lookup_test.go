@@ -1020,13 +1020,35 @@ func check216Find(s string) []check216Mark {
 	return out
 }
 
+// [F1209-33] check216Negations R1 認的同義否定詞（封閉清單，不含單字「無」以免誤判「無糖豆漿」）.
+var check216Negations = []string{"沒有", "查無", "無紀錄", "沒紀錄", "無任何", "沒任何", "0 筆", "0筆", "零筆"}
+
+// [F1209-33] check216HasNegation seg 含任一否定詞；「0 筆」「0筆」前一字元是數字（如「10 筆」）不算.
+func check216HasNegation(seg string) bool {
+	for _, w := range check216Negations {
+		for from := 0; ; {
+			i := strings.Index(seg[from:], w)
+			if i < 0 {
+				break
+			}
+			at := from + i
+			from = at + len(w)
+			if (w == "0 筆" || w == "0筆") && at > 0 && isASCIIDigit(seg[at-1]) {
+				continue
+			}
+			return true
+		}
+	}
+	return false
+}
+
 // check216 回傳 "" = 綠；否則列出違反的規則. R1 說前天沒有紀錄、R2 每個餐點字樣最近的日期標記要是它真正那天、R3 不可說沒能查到.
 func check216(reply string) string {
 	var reds []string
 	segments := strings.FieldsFunc(reply, func(r rune) bool { return strings.ContainsRune("\n。！？!?；;", r) })
 	r1 := false
 	for _, seg := range segments {
-		if !strings.Contains(seg, "沒有") {
+		if !check216HasNegation(seg) { // [F1209-33]
 			continue
 		}
 		for _, m := range check216Find(seg) {
@@ -1036,7 +1058,7 @@ func check216(reply string) string {
 		}
 	}
 	if !r1 {
-		reds = append(reds, "R1 沒有一句同時說「沒有」並標明前天（前天 / 12/07）")
+		reds = append(reds, "R1 沒有一句同時說前天沒有紀錄（沒有/查無/無紀錄/0 筆…）並標明前天（前天 / 12/07）")
 	}
 	for _, line := range strings.Split(reply, "\n") {
 		marks := check216Find(line)
@@ -1097,6 +1119,10 @@ func TestCheck216(t *testing.T) {
 		{"red dated meal but no day-before-yesterday none", "昨天（12/08）有蛋餅。", "R1"},
 		{"red says could not look up", "前天沒能查到紀錄。", "R3"},
 		{"red meal with no date marker on its line", "前天沒有紀錄。\n另外有牛肉麵。", "R2「牛肉麵」"},
+		// [F1209-33] 綠列為 live-run3-07a4576.txt 第 18 行第一個「）：」之後原文；紅列守「同段要有前天」與「10 筆不是 0 筆」.
+		{"green run3 07a4576 says none with 查無", "前天（12/7 週一）查無飲食紀錄。昨天（12/8）有記錄牛肉麵＋小菜 610 大卡、雞腿便當＋滷蛋 900 大卡、蛋餅＋豆漿 400 大卡。", ""},
+		{"red none said only for yesterday", "昨天沒有運動紀錄。昨天（12/08）有蛋餅。", "R1"},
+		{"red affirmative ten records", "前天（12/07）有 10 筆紀錄。", "R1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
