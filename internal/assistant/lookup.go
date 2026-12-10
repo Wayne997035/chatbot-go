@@ -508,19 +508,26 @@ func workoutLine(w *workout.Workout) string {
 	return dayTime(w.DoneAt) + " " + fitness.DescribeWithDetails(&c)
 }
 
-// cleanRecordText [F1209-14] 紀錄文字進 prompt 前：移除 [[MEAL]]、空白類（換行、tab）換成空格、去控制字元、單項截 30 字.
+// recordBrackets [F1209-36] 紀錄文字裡的【】與全形括號換掉：【區塊】與「共 0 筆…（已查）」聲明只能由程式產生，品名不能逐字長成它們.
+var recordBrackets = strings.NewReplacer("【", "「", "】", "」", "（", "(", "）", ")")
+
+// cleanRecordText [F1209-14] 紀錄文字進 prompt 前：空白類（換行、tab）換成空格、去控制字元、單項截 30 字.
 // 使用者自己打的品名可能夾「換行 + 【系統備註】」，不壓成同一行就是偽造的 prompt 區塊.
+// [F1209-35] 先去控制與格式字元（零寬、雙向覆寫）再反覆移除 [[MEAL]]：夾字元或巢狀的標記，單次移除會留下完整標記.
 func cleanRecordText(s string) string {
-	s = strings.ReplaceAll(s, mealMarker, "")
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) {
 			return ' '
 		}
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return -1
 		}
 		return r
 	}, s)
+	s = recordBrackets.Replace(s)
+	for strings.Contains(s, mealMarker) {
+		s = strings.ReplaceAll(s, mealMarker, "")
+	}
 	if utf8.RuneCountInString(s) > lookupItemRunes {
 		s = string([]rune(s)[:lookupItemRunes])
 	}
