@@ -29,6 +29,8 @@ var SecretFields = []SecretField{
 	{Env: "NVIDIA_API_KEY", Path: "ai.nvidia_api_key"},
 	{Env: "ANTHROPIC_API_KEY", Path: "ai.anthropic_api_key"},
 	{Env: "ADMIN_TOKEN", Path: "security.admin_token"},
+	// [F1210-01] 查紀錄白名單是使用者的 LINE userId：要能用 cmd/secrets 以這條路徑加密，正式環境填明文也要被點名.
+	{Env: "AI_LOOKUP_USER_IDS", Path: "ai.lookup_user_ids"},
 }
 
 // keysetPath 是唯一不做 ENC 解密的欄位（keyset 本身不能被自己加密）.

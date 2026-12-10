@@ -235,7 +235,7 @@ func allEnvLines(values map[string]string, skip ...string) string {
 	return b.String()
 }
 
-// encryptedSet 以 ks 為 11 個欄位各產一個 ENC 值（AI 金鑰四欄留空 = 未設）.
+// encryptedSet 以 ks 為 SecretFields 每個欄位各產一個 ENC 值（AI 金鑰四欄留空 = 未設）.
 func encryptedSet(t *testing.T, ks string) map[string]string {
 	t.Helper()
 	enc := map[string]string{}
@@ -574,7 +574,7 @@ func TestKeysetStatus(t *testing.T) {
 		used := 0
 		switch {
 		case info.Primary:
-			used = 11 - 4 - 3 // 11 欄減 4 個未設再減 3 個舊 key
+			used = len(config.SecretFields) - 4 - 3 // 全部欄位減 4 個 AI 金鑰未設再減 3 個舊 key
 		case info.ID == oldID[len(oldID)-1].ID:
 			used = 3
 		}

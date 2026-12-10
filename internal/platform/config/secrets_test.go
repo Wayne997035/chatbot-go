@@ -161,6 +161,47 @@ func TestLoad_DecryptsAdminToken(t *testing.T) {
 	}
 }
 
+// [F1210-01] 查紀錄白名單:以 ai.lookup_user_ids 加密的 ENC 解得開並成為名單;別的欄位的密文 → 啟動失敗只帶路徑;
+// 明文 → 明文警告點名 AI_LOOKUP_USER_IDS、不帶值. userId 一律假值.
+func TestLoad_LookupUserIDsEncryptable(t *testing.T) {
+	const fakeIDs = "U0123456789abcdef0123456789abcdef,Uabc1"
+	ks := newKeyset(t, 2)
+
+	useProductionYAML(t)
+	envs := buildEnv(t, ks, requiredPlain())
+	envs["AI_LOOKUP_USER_IDS"] = encryptAs(t, ks, "AI_LOOKUP_USER_IDS", fakeIDs)
+	setEnv(t, envs)
+	t.Setenv("CRYPTO_KEYSET", ks)
+	c, logs, err := loadCaptured(t)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if c.AI.LookupUserIDs != fakeIDs {
+		t.Fatalf("LookupUserIDs = %q, want the decrypted list", c.AI.LookupUserIDs)
+	}
+	if strings.Contains(logs, msgPlaintext) {
+		t.Errorf("encrypted lookup ids must not warn as plaintext; logs: %s", logs)
+	}
+
+	// 別的欄位的密文(PR #54 部署失敗的形狀)→ 啟動失敗,錯誤只帶路徑、不帶密文.
+	swapped := encryptAs(t, ks, "LINE_CHANNEL_TOKEN", fakeIDs)
+	t.Setenv("AI_LOOKUP_USER_IDS", swapped)
+	if _, _, err := loadCaptured(t); err == nil || !strings.Contains(err.Error(), "ai.lookup_user_ids") || strings.Contains(err.Error(), swapped) {
+		t.Fatalf("err = %v, want a failure naming ai.lookup_user_ids without the ciphertext", err)
+	}
+
+	// 明文 → 明文警告點名欄位名,值不進 log.
+	t.Setenv("AI_LOOKUP_USER_IDS", fakeIDs)
+	_, logs, err = loadCaptured(t)
+	if err != nil {
+		t.Fatalf("Load plaintext: %v", err)
+	}
+	if !strings.Contains(logs, msgPlaintext) || !strings.Contains(logs, "AI_LOOKUP_USER_IDS") {
+		t.Errorf("plaintext lookup ids must be named in the plaintext warning; logs: %s", logs)
+	}
+	assertNoSecrets(t, logs, map[string]string{"AI_LOOKUP_USER_IDS": fakeIDs})
+}
+
 // [F34-37] keyset 本身是 ENC → 啟動錯誤，且檢查在 ValidateKeySet 之前（訊息才會是這句）.
 func TestLoad_KeysetItselfENC_Rejected(t *testing.T) {
 	ks := newKeyset(t, 2)
@@ -500,8 +541,8 @@ func TestLoad_MalformedENCRejectedWithoutValue(t *testing.T) {
 	}
 }
 
-// [F34-38] 真實 production.yaml：11 個欄位的值都是 ${<Env>}、表內 Path 都解析得到可設定的 string 欄位；
-// 看起來像機密的 ${...} 欄位都要在表內（新增第 12 個機密沒進表 → 紅）.
+// [F34-38] 真實 production.yaml：12 個欄位的值都是 ${<Env>}、表內 Path 都解析得到可設定的 string 欄位；
+// 看起來像機密的 ${...} 欄位都要在表內（新增第 13 個機密沒進表 → 紅）.
 func TestSecretFields_MatchProductionYaml(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "configs", "production.yaml"))
 	if err != nil {
@@ -511,8 +552,8 @@ func TestSecretFields_MatchProductionYaml(t *testing.T) {
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		t.Fatalf("parse production.yaml: %v", err)
 	}
-	if len(SecretFields) != 11 {
-		t.Fatalf("len(SecretFields) = %d, want 11", len(SecretFields))
+	if len(SecretFields) != 12 {
+		t.Fatalf("len(SecretFields) = %d, want 12", len(SecretFields))
 	}
 
 	inTable := map[string]bool{}
@@ -526,7 +567,8 @@ func TestSecretFields_MatchProductionYaml(t *testing.T) {
 		}
 	}
 
-	secretish := regexp.MustCompile(`(?i)(secret|token|password|api_key|auth_key|uri|addr)`)
+	// [F1210-01] user_id 也算：使用者識別碼清單沒登記就加密不了，貼密文會讓部署起不來.
+	secretish := regexp.MustCompile(`(?i)(secret|token|password|api_key|auth_key|uri|addr|user_id)`)
 	for _, leaf := range yamlLeaves(doc, "") {
 		name := leaf.path[strings.LastIndex(leaf.path, ".")+1:]
 		if leaf.path == keysetPath || !strings.HasPrefix(leaf.value, "${") || !secretish.MatchString(name) {

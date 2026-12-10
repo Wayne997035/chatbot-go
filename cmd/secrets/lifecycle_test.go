@@ -14,7 +14,7 @@ import (
 
 const msgNotPrimary = `msg="config secrets not on primary key"`
 
-// lifecyclePlain 是 11 個欄位的測試明文（ADMIN_TOKEN 要 >= 32 字元才過 production 驗證）.
+// lifecyclePlain 是 SecretFields 每個欄位的測試明文（ADMIN_TOKEN 要 >= 32 字元才過 production 驗證）.
 func lifecyclePlain() map[string]string {
 	plain := map[string]string{}
 	for _, sf := range config.SecretFields {
@@ -24,7 +24,7 @@ func lifecyclePlain() map[string]string {
 	return plain
 }
 
-// useProductionConfigs 以符號連結指向真實 configs/，切過去並設 APP_ENV=production；11 個機敏 env 一律先 t.Setenv 清空.
+// useProductionConfigs 以符號連結指向真實 configs/，切過去並設 APP_ENV=production；機敏 env 一律先 t.Setenv 清空.
 func useProductionConfigs(t *testing.T) {
 	t.Helper()
 	realConfigs, err := filepath.Abs(filepath.Join("..", "..", "configs"))
@@ -73,6 +73,7 @@ func loadedValues(c *config.Config) map[string]string {
 		"NVIDIA_API_KEY":      c.AI.NVIDIAAPIKey,
 		"ANTHROPIC_API_KEY":   c.AI.AnthropicAPIKey,
 		"ADMIN_TOKEN":         c.Security.AdminToken,
+		"AI_LOOKUP_USER_IDS":  c.AI.LookupUserIDs,
 	}
 }
 
@@ -111,7 +112,7 @@ func TestRotationLifecycle_EndToEnd(t *testing.T) {
 	plain := lifecyclePlain()
 	k1 := mustKeyset(t, 2)
 
-	// 步驟 0：以工具本身把 11 個值加密成 K1 的 ENC 行.
+	// 步驟 0：以工具本身把每個欄位的值加密成 K1 的 ENC 行.
 	enc := newHarness(k1)
 	for env, value := range plain {
 		enc.prompt.answers[env] = []byte(value)
