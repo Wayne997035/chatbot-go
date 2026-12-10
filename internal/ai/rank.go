@@ -26,7 +26,7 @@ func rankModels(ids []string, rules *rankRules) []string {
 	}
 	var out []scored
 	for _, id := range ids {
-		name := strings.ToLower(id[strings.LastIndex(id, "/")+1:])
+		name := modelBaseName(id)
 		if containsAny(name, rules.skip) {
 			continue
 		}
@@ -56,6 +56,16 @@ func rankModels(ids []string, rules *rankRules) []string {
 		ranked[i] = s.id
 	}
 	return ranked
+}
+
+// modelBaseName 模型 id 去掉 "org/" 並轉小寫後的名字（rankModels 與 modelParamsB 共用同一套正規化）.
+func modelBaseName(id string) string {
+	return strings.ToLower(id[strings.LastIndex(id, "/")+1:])
+}
+
+// modelParamsB 由模型名判斷參數量（單位 B）；0 = 名字裡沒有 Nb，判不出. [F1209-21].
+func modelParamsB(id string) float64 {
+	return largestSize(modelBaseName(id))
 }
 
 func largestSize(name string) float64 {

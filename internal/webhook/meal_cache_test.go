@@ -92,11 +92,11 @@ func TestMealTextCacheHitDoesNotSpendBudget(t *testing.T) {
 	if len(f.meals.Items) != 4 {
 		t.Fatalf("meals = %d, want 4", len(f.meals.Items))
 	}
-	// 額度只被那 1 次未命中扣過：非 final 的上限是 2 次，所以還能再扣恰好 1 次.
+	// 額度只被那 1 次未命中扣過：非 final 的上限是 2 次，所以還能再扣恰好 1 次；問答保底 2 次（MessageCalls=4）[F1209-18].
 	steps := []struct {
 		final bool
 		want  bool
-	}{{false, true}, {false, false}, {true, true}, {true, false}}
+	}{{false, true}, {false, false}, {true, true}, {true, true}, {true, false}}
 	for i, s := range steps {
 		if got := ai.Take(ctx, s.final); got != s.want {
 			t.Fatalf("[F37-41] step %d Take(final=%v) = %v, want %v (hits must not spend the budget)", i, s.final, got, s.want)
