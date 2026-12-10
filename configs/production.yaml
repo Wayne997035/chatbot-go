@@ -67,6 +67,8 @@ ai:
   provider_budget_seconds: ${AI_PROVIDER_BUDGET_SECONDS}
   provider_cooldown_seconds: ${AI_PROVIDER_COOLDOWN_SECONDS}
   rate_limit_wait_seconds: ${AI_RATE_LIMIT_WAIT_SECONDS}
+  # [F1209-12] 可用「AI 自己查紀錄」的 LINE userId，逗號分隔、保留大小寫；留空 = 沒有人能用
+  lookup_user_ids: ${AI_LOOKUP_USER_IDS}
 
 limits:
   # [F1203-24] 每日上限（每人每台灣日，整數 1-10000）與重訓 AI 逾時（整數秒 5-40）；全部留空 = 程式預設

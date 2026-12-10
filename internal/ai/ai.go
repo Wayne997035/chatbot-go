@@ -54,6 +54,12 @@ type Request struct {
 	// AttemptTimeout 這次請求單次模型呼叫的上限（零值 = 不限制，沿用 Settings.AttemptTimeout 與供應商自帶上限）；
 	// 只會縮短、不會放寬：取它與路由器單次上限的較小者. 分類用 2.5 秒，卡死的第一家不吃光整個階段預算. [F1204-06]
 	AttemptTimeout time.Duration
+	// MinParamsB 模型參數量下限（單位 B）；名字判得出參數量且小於它的模型整個跳過；0 = 不過濾. [F1209-21]
+	MinParamsB float64
+	// MinAttempt 單次與每家時限的下限（呼叫端期限仍優先）；0 = 不放寬. [F1209-22]
+	MinAttempt time.Duration
+	// ReserveLater 替後面每一家已設定的供應商各留 1 次（總上限不變）；看圖不需設（本來就留）；false = 不留. [F1209-25]
+	ReserveLater bool
 }
 
 // Capability 依內容判斷需要的模型能力.
@@ -117,6 +123,9 @@ type Settings struct {
 	// Models 每家指定的候選模型清單（key 為 ProviderNVIDIA / ProviderGroq / ProviderGemini），依序嘗試；
 	// nil、缺 key 或空切片 = 該家用自動排名；Claude 的 key 不採用.
 	Models map[string][]string
+	// ReserveSlice 帶 ReserveLater 的文字請求在呼叫端有期限時，替後面每一家已設定的供應商各保留的時間；
+	// <=0 = 預設 4 秒（設計值，未實測）. [F1209-27]
+	ReserveSlice time.Duration
 }
 
 // 預設值：聊天機器人要在 LINE reply token 失效前回覆，所以比排程報告短很多.
@@ -127,6 +136,7 @@ const (
 	defaultMaxAttempts      = 4
 	defaultMaxTotalAttempts = 3
 	defaultCandidateTTL     = 6 * time.Hour
+	defaultReserveSlice     = 4 * time.Second // [F1209-27]
 )
 
 // 供應商代號；設定的順序（AI_*_PROVIDER_ORDER）用的就是這些名稱.
@@ -173,6 +183,9 @@ func (s *Settings) withDefaults() Settings {
 	}
 	// [F33-01] 深拷貝並丟掉 Claude 的 key：呼叫端事後改動不影響路由，Claude 只用建構子指定的模型.
 	out.Models = cloneModels(out.Models)
+	if out.ReserveSlice <= 0 { // [F1209-27]
+		out.ReserveSlice = defaultReserveSlice
+	}
 	if out.CandidateTTL <= 0 {
 		out.CandidateTTL = defaultCandidateTTL
 	}

@@ -222,21 +222,44 @@ func TestQARetryRunsWhenBudgetLeft(t *testing.T) {
 	}
 }
 
-// B6：前面用 2 次、問答首輪失敗 → 不重試（總 3），回固定句.
-func TestQANoRetryWhenPreStepsUsedTwo(t *testing.T) {
+// [F1209-18] B6（T7 更新）：前面用 2 次、問答首輪失敗 → 仍會重試（MessageCalls=4：qa=2、total=4），回重試答案.
+func TestQARetryWhenPreStepsUsedTwo(t *testing.T) {
 	p := newBudgetProvider()
 	p.plans = []string{planNoneWithCandidates, planNoneWithCandidates}
-	p.qa = []string{"", budgetQAAnswer} // 第二個答案存在，但不該被用到
+	p.qa = []string{"", budgetQAAnswer}
 	f, counter := newBudgetFixtureCounting(t, p)
 
 	f.sayAs(t, "U1", worstCaseText)
 
-	if p.count("qa") != 1 || p.totalCalls() != 3 {
-		t.Errorf("qa=%d total=%d, want 1/3 (no retry when the budget is spent)", p.count("qa"), p.totalCalls())
+	if p.count("qa") != 2 || p.totalCalls() != 4 {
+		t.Errorf("qa=%d total=%d, want 2/4 (the retry fits the 4th call)", p.count("qa"), p.totalCalls())
 	}
-	// 規劃器 2 + 問答 1 = 3 次進 Router.Complete；問答重試要先問 CanSpend，不能丟給 Router 去擋（Router 擋下的呼叫到不了供應商，上面的計數看不出）.
-	if counter.count() != 3 {
-		t.Errorf("assistant-side Complete calls = %d, want 3 (the QA retry must be skipped by CanSpend, not by Router)", counter.count())
+	if counter.count() != 4 {
+		t.Errorf("assistant-side Complete calls = %d, want 4", counter.count())
+	}
+	if got := strings.Join(lastReplyTexts(t, f), "\n"); !strings.Contains(got, "清淡一點的蛋白質") {
+		t.Errorf("reply should carry the retried answer, got %q", got)
+	}
+}
+
+// [F1209-18] B6（T7 新增）：前面用 2 次、問答 2 次都失敗 → 第 5 次不發（CanSpend 為 false，不進 Router），總呼叫不超過 4，回固定句.
+func TestQAStopsAtFourthCallWhenBothAttemptsFail(t *testing.T) {
+	p := newBudgetProvider()
+	p.plans = []string{planNoneWithCandidates, planNoneWithCandidates}
+	p.qa = []string{"", ""}
+	f, counter := newBudgetFixtureCounting(t, p)
+
+	f.sayAs(t, "U1", worstCaseText)
+
+	if p.count("qa") != 2 || p.totalCalls() != 4 {
+		t.Errorf("qa=%d total=%d, want 2/4 (no 5th call)", p.count("qa"), p.totalCalls())
+	}
+	if counter.count() != 4 {
+		t.Errorf("assistant-side Complete calls = %d, want 4 (a 5th attempt must not even reach the Router)", counter.count())
+	}
+	texts := lastReplyTexts(t, f)
+	if len(texts) != 1 || texts[0] != "這則我沒看懂，可以換個說法嗎？" {
+		t.Errorf("reply texts = %q, want exactly the fixed sentence", texts)
 	}
 }
 

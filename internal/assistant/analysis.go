@@ -79,14 +79,18 @@ func isBareAnalysis(q string) bool {
 }
 
 // scopeTopicBlock [F1203-43] 有明確範圍的分析（不裸）加一行主題：問本週 → 本週；只問運動 → 運動(今天)；其餘不加.
-func scopeTopicBlock(q string) string {
+func scopeTopicBlock(q string) string { return scopeTopic(q, false) }
+
+// scopeTopic [F1209-17] lookup = 名單內（有【查詢結果】）：不加「運動(今天)」——它會把「分析昨天的運動」硬標成今天，
+// 日期由模型依【查詢結果】判斷；名單外（lookup=false）與 scopeTopicBlock 逐字相同.
+func scopeTopic(q string, lookup bool) string {
 	if !isAnalysisQuestion(q) || isBareAnalysis(q) {
 		return ""
 	}
 	switch {
 	case containsAny(q, weekWords):
 		return "\n【分析主題】本週\n"
-	case containsAny(q, sportWords) && !containsAny(q, foodWords):
+	case containsAny(q, sportWords) && !containsAny(q, foodWords) && !lookup:
 		return "\n【分析主題】運動(今天)\n"
 	}
 	return ""

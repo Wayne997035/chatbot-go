@@ -115,6 +115,9 @@ type AIConfig struct {
 	ProviderBudgetSeconds   string `yaml:"provider_budget_seconds"`
 	ProviderCooldownSeconds string `yaml:"provider_cooldown_seconds"`
 	RateLimitWaitSeconds    string `yaml:"rate_limit_wait_seconds"`
+	// [F1209-12] LookupUserIDs 可用「AI 自己查紀錄」的 LINE userId 白名單，逗號分隔、保留大小寫；
+	// 空 = 沒有人能用（fail-closed）. 值只在 Render 環境變數，不進 repo / log；解析見 SplitUserIDs.
+	LookupUserIDs string `yaml:"lookup_user_ids"`
 }
 
 // defaultQAProviderOrder 自由問答預設先用 Claude，失敗再換免費供應商.
@@ -214,6 +217,8 @@ func Load() (*Config, error) {
 	applyCWASettings(c)
 	// [F33-08] AI 路由設定：非法值清空並 Warn（不含值），不讓 Load 失敗.
 	sanitizeAI(c)
+	// [F1209-12a] 查紀錄白名單：丟棄非法項目並只 warn 數量，不讓 Load 失敗.
+	sanitizeLookupUsers(c)
 	// [F1203-24] 每日上限與重訓 AI 逾時：非法值清空並 Warn（不含值），不讓 Load 失敗.
 	sanitizeLimits(c)
 
