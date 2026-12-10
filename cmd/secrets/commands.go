@@ -570,7 +570,7 @@ func cmdKeysetPrune(args []string, d *deps) int {
 	return d.clearClipboard()
 }
 
-// pruneInput 讀 stdin 並要求 SecretFields 的 11 個 env 各出現一次（缺名 → exit 2）.
+// pruneInput 讀 stdin 並要求 SecretFields 的每個 env 各出現一次（缺名 → exit 2）.
 func (d *deps) pruneInput() (values map[string]string, code int) {
 	input, err := d.readLines()
 	if err != nil {
