@@ -68,13 +68,15 @@ const (
 //     單邊動作 EachSide=true 且 Sets 填每側組數（不乘 2）；只寫次數沒寫組數時解析端把 Sets 補成 1。
 //   - TotalMinutes 是使用者明寫的整次總時間（休息不算），沒寫為 0。
 //   - Kind 只會是三個 StrengthKind* 常數之一，或在失敗時為空字串。
-//   - Comment 是已清洗的 AI 評價（可為空）；Provider 是回答的供應商名稱.
+//   - Comment 是已清洗的 AI 評價（可為空）；Provider 是回答的供應商名稱。
+//   - OutOfRange [F1204-25] AI 答了結構合格的重訓明細、但數值超出範圍；此時 ok=false、Kind 為空字串（呼叫端據此拒收，不走退路）.
 type StrengthResult struct {
 	Kind         string
 	Exercises    []workout.Exercise
 	TotalMinutes float64
 	Comment      string
 	Provider     string
+	OutOfRange   bool
 }
 
 // StrengthParser [F1203-14] 叫 AI 一次把重訓句拆成動作明細.
@@ -124,19 +126,29 @@ func (p *StrengthParser) Parse(ctx context.Context, text string) (StrengthResult
 	ctx, cancel := context.WithTimeout(ctx, p.Timeout())
 	defer cancel()
 
+	// [F1204-25] 路由器逐一嘗試模型、沒有並行（ai/router.go 迴圈），閉包變數不需鎖；超限答案照舊不收（換模型），只記下「有人答過超限」.
+	outOfRange := false
 	res := p.completer.Complete(ctx, &ai.Request{
 		System: strengthSystemPrompt,
 		Prompt: "使用者訊息（JSON 字串）：" + quoteJSON(text),
 		JSON:   true,
-		Accept: func(answer string) bool { return parseStrengthAnswer(answer) != nil },
-		Final:  false,
+		Accept: func(answer string) bool {
+			if parseStrengthAnswer(answer) != nil {
+				return true
+			}
+			if strengthAnswerExceeds(answer) {
+				outOfRange = true
+			}
+			return false
+		},
+		Final: false,
 	})
 	if !res.OK() {
-		return StrengthResult{}, false
+		return StrengthResult{OutOfRange: outOfRange}, false
 	}
 	out := parseStrengthAnswer(res.Text)
 	if out == nil {
-		return StrengthResult{}, false
+		return StrengthResult{OutOfRange: strengthAnswerExceeds(res.Text)}, false
 	}
 	out.Provider = res.Provider
 	return *out, out.Kind == StrengthKindStrength

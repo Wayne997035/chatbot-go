@@ -72,14 +72,15 @@ ai:
 
 limits:
   # [F1203-24] 每日上限（每人每台灣日，整數 1-10000）與重訓 AI 逾時（整數秒 5-40）；全部留空 = 程式預設
+  # [F1204-08] intent_daily 預設 300；intent_timeout_seconds（意圖分類階段逾時，整數秒 2-10）預設 5
   qa_daily: ${LIMIT_QA_DAILY}
   photo_daily: ${LIMIT_PHOTO_DAILY}
   intent_daily: ${LIMIT_INTENT_DAILY}
   meal_text_daily: ${LIMIT_MEAL_TEXT_DAILY}
   record_edit_daily: ${LIMIT_RECORD_EDIT_DAILY}
-  geocode_daily: ${LIMIT_GEOCODE_DAILY}
   strength_daily: ${LIMIT_STRENGTH_DAILY}
   strength_ai_timeout_seconds: ${LIMIT_STRENGTH_AI_TIMEOUT_SECONDS}
+  intent_timeout_seconds: ${LIMIT_INTENT_TIMEOUT_SECONDS}
 
 liff:
   # LIFF 統計頁；兩個都設才啟用（LIFF 要建在 LINE Login channel，且與 Messaging API channel 同一個 Provider）

@@ -1,0 +1,219 @@
+package intent
+
+import (
+	"chatbot-go/internal/fitness"
+	"chatbot-go/internal/storage/database/profile"
+	"math"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// 意圖註冊表 [F1204-02]：意圖的唯一來源。prompt（BuildPrompt）、輸出驗證（Parse）、webhook 分派表與語料同步測試都從這裡讀；
+// 新增意圖 = 這裡加一列 + webhook intentRoutes 加一列 + 語料加一列，其他檔案不動.
+// 舊的單意圖解析與 prompt 已隨 T2 切換刪除；本檔是意圖契約的唯一來源.
+
+// 新契約新增的意圖名（舊的九個 + edit_record 仍定義在 intent.go）.
+const (
+	AskQuestion   = "ask_question"
+	Chitchat      = "chitchat"
+	ShowReport    = "show_report"
+	ShowHelp      = "show_help"
+	UpdateProfile = "update_profile"
+	AdjustPortion = "adjust_portion"
+	AddToMeal     = "add_to_meal"
+)
+
+// Class 意圖是讀還是寫；寫類意圖信心低時要反問而不是直接執行.
+type Class int
+
+// 意圖類別.
+const (
+	ClassRead Class = iota
+	ClassWrite
+)
+
+// ArgSpec 一個意圖宣告的 args 鍵；Validate 收到該鍵的值與使用者原文，回傳 false 整筆輸出作廢.
+type ArgSpec struct {
+	Name     string
+	Required bool
+	Validate func(val, text string) bool
+}
+
+// Spec 註冊表的一列.
+type Spec struct {
+	Name  string
+	Class Class
+	// Describe 一行說明，prompt 與測試共用，唯一來源.
+	Describe string
+	Args     []ArgSpec
+	// NeedOne args 全為選填時，至少要給一個（update_profile）.
+	NeedOne bool
+	// AllowAlsoAsk 這個意圖可以同時帶 also_ask=true（記錄又問）.
+	AllowAlsoAsk bool
+	// Examples 選填 few-shot 句子，只進 prompt.
+	Examples []string
+}
+
+// Decision 一次分類通過驗證後的結果；欄位值都來自封閉集合或已驗證的 args，Provider / Model 只給 log 用.
+// Args 永遠非 nil（沒有 args 的意圖是空 map）.
+type Decision struct {
+	Intent, Alt, Confidence string
+	AlsoAsk                 bool
+	Args                    map[string]string
+	Provider, Model         string
+}
+
+// args 長度上限（字元數）；任何 args 值超過就作廢，各鍵另有自己的範圍.
+const (
+	maxArgRunes  = 50
+	minPlaceRune = 2
+)
+
+// 封閉列舉的 args 值.
+var (
+	reportKinds  = []string{"today_stats", "week_stats", "today_meals", "profile"}
+	portionKinds = []string{"half", "large", "double", "original"}
+	sexKinds     = []string{profile.SexMale, profile.SexFemale}
+)
+
+// registry 明確列表（不用 init() 自註冊）；順序 = prompt 內的順序.
+var registry = []Spec{
+	{
+		Name: AskQuestion, Class: ClassRead, Describe: "想問問題、請求建議或分析（包含問某食物或運動的熱量、問自己的紀錄數字），沒有要記錄或改動任何東西",
+		Examples: []string{"跑步 30分鐘 會瘦嗎", "體重70是不是太重"},
+	},
+	{
+		Name: Chitchat, Class: ClassRead, Describe: "閒聊、感想、陳述事實或對機器人說話，沒有要記錄或操作的意思（打算要做、還沒做的事也算）",
+		Examples: []string{"跑步 會消耗比較多就對了", "我買了兩組沙發", "這陣子胖到 80 了"}, // [F1209-01] 變化敘述是閒聊（改寫句，不抄語料）
+	},
+	// [F1209-03] 整批刪除不在註冊表（規格第 301 行：破壞性操作不進註冊表），判 none.
+	{Name: None, Class: ClassRead, Describe: "完全無法判斷想做什麼（單字、亂碼、意思不明），或要機器人做它沒有的功能（例如一次刪光全部紀錄）"},
+	{
+		Name: WeatherQuery, Class: ClassRead, Describe: "想查某個地方的天氣，args.place 填訊息中出現的地名原文（2 到 50 字，不要加字、不要改寫）",
+		Args: []ArgSpec{{Name: "place", Required: true, Validate: validPlace}},
+	},
+	{Name: ListSubscriptions, Class: ClassRead, Describe: "問自己開了哪些通知"},
+	{
+		Name: ShowReport, Class: ClassRead,
+		Describe: "想看自己的統計或紀錄，args.report 只能是 today_stats（今日熱量收支）、week_stats（本週統計）、" +
+			"today_meals（今天吃了什麼）、profile（自己的身體資料）其中之一",
+		Args: []ArgSpec{{Name: "report", Required: true, Validate: oneOf(reportKinds)}},
+	},
+	{Name: ShowHelp, Class: ClassRead, Describe: "想知道機器人有什麼功能、怎麼使用"},
+	{Name: LogMeal, Class: ClassWrite, AllowAlsoAsk: true, Describe: "使用者說自己已經吃或喝了什麼，或要求記下一餐；問句、想吃或打算吃（還沒吃）都不是"},
+	{Name: LogWorkout, Class: ClassWrite, AllowAlsoAsk: true, Describe: "使用者說自己已經做了運動（含重訓），或要記運動；問句、打算要做（還沒做）都不是"},
+	{
+		Name: UpdateProfile, Class: ClassWrite, NeedOne: true,
+		Describe: "整句都在陳述自己目前的身體數值，args 可給 weight_kg（體重公斤）、height_cm（身高公分）、age（年齡）、sex（male 或 female），至少一個，數字要和訊息原文一模一樣；" +
+			"問句、重訓重量、食物重量、第三人的數值、「最近瘦到」這類都不是",
+		Args: []ArgSpec{
+			{Name: "weight_kg", Validate: profileNumber("weight_kg")},
+			{Name: "height_cm", Validate: profileNumber("height_cm")},
+			{Name: "age", Validate: profileNumber("age")},
+			{Name: "sex", Validate: validSex},
+		},
+	},
+	{Name: EditRecord, Class: ClassWrite, Describe: "想修改或刪除自己已經記錄的餐點或運動（熱量不對、補充漏掉的食材或份量、改數字、刪掉某筆、改運動時間或距離）"},
+	{
+		Name: AdjustPortion, Class: ClassWrite, Describe: "針對剛記下的那一餐調整份量，args.portion 只能是 half（只吃一半）、large（大份）、double（兩份）、original（原本份量）其中之一",
+		Args: []ArgSpec{{Name: "portion", Required: true, Validate: oneOf(portionKinds)}},
+	},
+	{
+		Name: AddToMeal, Class: ClassWrite, Describe: "在剛記下的那一餐再加一樣食物，args.food 填要加的食物原文（1 到 50 字，不要改寫）",
+		Args: []ArgSpec{{Name: "food", Required: true, Validate: validFood}},
+	},
+	{Name: WeatherWarningOn, Class: ClassWrite, Describe: "想開啟天氣特報通知"},
+	{Name: WeatherWarningOff, Class: ClassWrite, Describe: "想關閉天氣特報通知"},
+	{Name: QuakeOn, Class: ClassWrite, Describe: "想開啟地震或海嘯通知"},
+	{Name: QuakeOff, Class: ClassWrite, Describe: "想關閉地震或海嘯通知"},
+}
+
+// Specs 回傳註冊表的複本（呼叫端改動不影響註冊表）.
+func Specs() []Spec {
+	out := make([]Spec, len(registry))
+	for i, s := range registry {
+		s.Args = append([]ArgSpec(nil), s.Args...)
+		s.Examples = append([]string(nil), s.Examples...)
+		out[i] = s
+	}
+	return out
+}
+
+// lookup 依意圖名找註冊表那一列.
+// 回傳註冊表內那一列的指標，呼叫端只讀、不得改動.
+func lookup(name string) (*Spec, bool) {
+	for i := range registry {
+		if registry[i].Name == name {
+			return &registry[i], true
+		}
+	}
+	return nil, false
+}
+
+// oneOf 值必須是封閉列舉的其中之一.
+func oneOf(allowed []string) func(val, text string) bool {
+	return func(val, _ string) bool { return slices.Contains(allowed, val) }
+}
+
+// validPlace weather_query.place：2–50 字且必須是原文子字串（地名服務只收這個值）.
+func validPlace(val, text string) bool {
+	n := utf8.RuneCountInString(val)
+	return n >= minPlaceRune && n <= maxArgRunes && strings.Contains(text, val)
+}
+
+// validSex update_profile.sex [F1207-02]：必須是封閉列舉之一，且等於規則（fitness.ParseProfile）從原文抽到的性別，
+// 「體重 70 我男友 30歲」配模型回 female 不能寫進傳訊者的身體資料.
+// 已知代價：規則抽不到性別的寫法（例「男 175 70公斤 30歲」）AI 給的 sex 也不收 —— 往不寫的方向錯.
+func validSex(val, text string) bool {
+	if !oneOf(sexKinds)(val, text) {
+		return false
+	}
+	p, _ := fitness.ParseProfile(text)
+	return p.Sex == val
+}
+
+// validFood add_to_meal.food：1–50 字且必須是原文子字串.
+func validFood(val, text string) bool {
+	n := utf8.RuneCountInString(val)
+	return n >= 1 && n <= maxArgRunes && strings.Contains(text, val)
+}
+
+// asciiNumber 原文裡以阿拉伯數字寫的數字記號（整數或小數）；Go RE2 的 \d 只比 ASCII 0-9.
+var asciiNumber = regexp.MustCompile(`\d+(?:\.\d+)?`)
+
+// numberInText val 必須和原文中某個完整的阿拉伯數字記號一模一樣（「65」不能取自「165」或「65.5」）.
+func numberInText(val, text string) bool {
+	return slices.Contains(asciiNumber.FindAllString(text, -1), val)
+}
+
+// profileNumber update_profile 的數字欄位：必須出現在原文、是正數，且過 fitness.ValidateProfile 的範圍（唯一一份範圍）.
+// age 只收整數.
+func profileNumber(field string) func(val, text string) bool {
+	return func(val, text string) bool {
+		if !numberInText(val, text) {
+			return false
+		}
+		n, err := strconv.ParseFloat(val, 64)
+		if err != nil || n <= 0 {
+			return false
+		}
+		var p profile.Profile
+		switch field {
+		case "weight_kg":
+			p.WeightKG = n
+		case "height_cm":
+			p.HeightCM = n
+		case "age":
+			if n != math.Trunc(n) {
+				return false
+			}
+			p.Age = int(n)
+		default:
+			return false
+		}
+		return fitness.ValidateProfile(&p) == nil
+	}
+}

@@ -208,8 +208,8 @@ func TestLooksLikePlan(t *testing.T) {
 		}
 	}
 	notPlans := []string{
-		"午餐吃了牛肉麵", "昨天晚餐吃了拉麵", "前天宵夜吃了鹹酥雞", "午餐吃了雞排、珍奶等等", "跑步 5公里 30分鐘",
-		"我去跑步了", "昨天跑步5公里30分鐘",
+		"午餐吃了牛肉麵", "昨天晚餐吃了拉麵", "前天宵夜吃了鹹酥雞", "午餐吃了明日葉", "午餐吃了雞排、珍奶等等", "跑步 5公里 30分鐘",
+		"我去跑步了", "昨天跑步5公里30分鐘", "跑步 5公里 30分鐘 比預計快", "午餐吃了牛肉麵 比預計吃得多",
 		"請稍後再試", "晚點再說", "我剛吃完拉麵", "我想必是吃飽了", "很重要的午餐吃了便當", "", "   ",
 	}
 	for _, text := range notPlans {
@@ -220,12 +220,13 @@ func TestLooksLikePlan(t *testing.T) {
 	t.Run("every word", planEveryWord)
 }
 
-// [F32-01] 詞表 34 個詞（想要吃、想要喝免，因含它們的句子必同時含要吃、要喝）各一句只含該詞的正例.
+// [F32-01][F1211-02] 詞表 37 個詞（想要吃、想要喝免，因含它們的句子必同時含要吃、要喝）各一句只含該詞的正例.
 func planEveryWord(t *testing.T) {
 	sentences := map[string]string{
 		"想吃": "我想吃拉麵", "想喝": "我想喝珍奶", "要吃": "我要吃拉麵", "要喝": "我要喝珍奶",
 		"想去": "我想去看電影", "要去": "我要去看電影", "打算": "我打算看電影", "準備去": "我準備去看電影",
 		"準備吃": "我準備吃拉麵", "準備喝": "我準備喝珍奶",
+		"預計去": "我預計去看電影", "預計吃": "我預計吃拉麵", "預計喝": "我預計喝珍奶",
 		"想跑": "我想跑步", "要跑": "我要跑步", "想游": "我想游泳", "要游": "我要游泳", "想騎": "我想騎車", "要騎": "我要騎車",
 		"想練": "我想練腿", "要練": "我要練腿", "想運動": "我想運動一下", "要運動": "我要運動一下",
 		"想健身": "我想健身", "要健身": "我要健身",
@@ -233,8 +234,8 @@ func planEveryWord(t *testing.T) {
 		"等等去": "等等去看電影", "等等要": "等等要開會", "等等再": "等等再說", "等等吃": "等等吃拉麵", "等等喝": "等等喝珍奶",
 		"如果": "如果下雨",
 	}
-	if len(sentences) != 34 {
-		t.Fatalf("want 34 sentences, got %d", len(sentences))
+	if len(sentences) != 37 {
+		t.Fatalf("want 37 sentences, got %d", len(sentences))
 	}
 	for word, sentence := range sentences {
 		var hits []string
@@ -630,5 +631,22 @@ func TestSnackAtTeaTime(t *testing.T) {
 				t.Errorf("SnackAtTeaTime(%q) = %v, want %v", c.text, got, c.want)
 			}
 		})
+	}
+}
+
+// TestMentionsMeal [F1211-01] 句中任何位置的吃喝都要認得；純運動與身體數值不算.
+func TestMentionsMeal(t *testing.T) {
+	for _, text := range []string{
+		"午餐牛肉麵", "跑步 30分鐘 體重 70 午餐牛肉麵", "跑步30分鐘體重70午餐牛肉麵", "跑步30分鐘，體重70，宵夜鹽酥雞",
+		"跑步30分鐘 吃雞胸肉 體重70", "體重70喝豆漿跑步30分鐘", "跑步 30分鐘 點了一份鹹酥雞", "跑步 30分鐘 買 了 蛋餅", "午餐吃什麼",
+	} {
+		if !MentionsMeal(text) {
+			t.Errorf("MentionsMeal(%q) = false, want true", text)
+		}
+	}
+	for _, text := range []string{"", "跑步 30分鐘 體重 70", "跑步 30分鐘 身高 175 30歲", "深蹲 60公斤 5下", "背了 20公斤的包包 走路 30分鐘"} {
+		if MentionsMeal(text) {
+			t.Errorf("MentionsMeal(%q) = true, want false", text)
+		}
 	}
 }

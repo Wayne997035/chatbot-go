@@ -38,10 +38,11 @@ var (
 
 // UserHandler 管理員統計處理器（唯讀）.
 type UserHandler struct {
-	store   StatsStore
-	usage   UsageReader
-	now     func() time.Time
-	timeout time.Duration
+	store     StatsStore
+	usage     UsageReader
+	fallbacks IntentFallbackReader // [F1204-28] 可為 nil：統計回應省略 intentFallbacks 區塊
+	now       func() time.Time
+	timeout   time.Duration
 }
 
 // NewUserHandler [F30-70] 建立管理員統計處理器；store 為 nil 時請求回 500，usage 為 nil 時回應省略 cwa 區塊.
@@ -115,6 +116,7 @@ func (h *UserHandler) collect(parent context.Context, offset, limit int) (*stats
 		return nil, err
 	}
 	resp.CWA = h.cwaBlock(ctx)
+	resp.IntentFallbacks = h.intentFallbackBlock() // [F1204-28]
 	return resp, nil
 }
 

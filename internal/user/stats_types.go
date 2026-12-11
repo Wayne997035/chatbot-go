@@ -13,8 +13,10 @@ type statsResponse struct {
 	Users       usersStats    `json:"users"`
 	Profiles    profilesStats `json:"profiles"`
 	CWA         *cwaStats     `json:"cwa,omitempty"`
-	Alerts      alertsStats   `json:"alerts"`
-	UserList    userListStats `json:"userList"`
+	// IntentFallbacks [F1204-28] AI 先判斷的退路原因累計；沒接讀取器時省略.
+	IntentFallbacks *intentFallbackStats `json:"intentFallbacks,omitempty"`
+	Alerts          alertsStats          `json:"alerts"`
+	UserList        userListStats        `json:"userList"`
 }
 
 type usersStats struct {

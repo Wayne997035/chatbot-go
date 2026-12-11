@@ -34,6 +34,21 @@ func TestParseDay(t *testing.T) {
 		{"SE48-05 masking must not glue a new day word 昨目前天", "昨目前天跑步 30 分鐘", 0, DayNone},
 		{"SE48-05 day word after a masked compound is kept", "提前日前天深蹲 3組", -2, DayOK},
 		{"SE48-05 known limitation: 目前 and 前天 share the 前 char", "項目前天深蹲 3組", 0, DayNone},
+		{"next week is future", "下週三跑步 30分鐘", 0, DayFuture},                          // [F1211-10]
+		{"next week variant 下周", " 我下周三跑步 30分鐘", 0, DayFuture},                       // [F1211-10]
+		{"week after next", "下下週三跑步 30分鐘", 0, DayFuture},                             // [F1211-10]
+		{"next week synonym 下星期", "下星期三跑步 30分鐘", 0, DayFuture},                       // [F1211-10]
+		{"next week synonym 下禮拜", "下禮拜三跑步 30分鐘", 0, DayFuture},                       // [F1211-10]
+		{"next month is future", "下個月跑步 30分鐘", 0, DayFuture},                         // [F1211-10]
+		{"next week at the very end is the date", "跑步 30分鐘 下週三", 0, DayFuture},       // [F1211-10]
+		{"next weekend at the very end", "跑步 30分鐘 下週末", 0, DayFuture},                // [F1211-10]
+		{"next week at the very end with a full stop", "跑步 30分鐘 下週三。", 0, DayFuture}, // [F1211-10]
+		{"next week at the very end in brackets", "跑步 30分鐘（下週三）", 0, DayFuture},      // [F1211-10]
+		{"next weekend as a note", "跑步 30分鐘 下週末要比賽", 0, DayNone},                     // [F1211-10]
+		{"next week as a note after the workout", "跑步 30分鐘 下週要比賽", 0, DayNone},       // [F1211-10]
+		{"today with a next month note", "今天跑步 30分鐘 下個月要比賽", 0, DayOK},               // [F1211-10]
+		{"下週 inside 樓下週邊 is a place", "樓下週邊跑步 30分鐘", 0, DayNone},                     // [F1211-10]
+		{"bare weekday may be past", "週六跑步 30分鐘", 0, DayNone},                        // [F1211-10]
 		{"future words mixed stay future", "明天 後天 跑步", 0, DayFuture},
 		{"past and future conflict", "昨天去划船 兩組,明天再來兩組", 0, DayConflict},
 		{"today and future conflict", "今天跑步 明天跑步", 0, DayConflict},

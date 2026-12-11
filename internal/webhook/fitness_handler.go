@@ -259,6 +259,7 @@ func (h *WebhookHandler) handleFitnessConversation(
 }
 
 func (h *WebhookHandler) askDuration(ctx context.Context, userID, replyToken, activity string) {
+	markRecordSkipAnswer(ctx, skipFollowUp) // [F1204-21] 使用者要先回答「多久」：記錄又問不接問答
 	if !h.convManager.Available() {
 		_ = h.line.ReplyText(ctx, replyToken, "請一次輸入運動與時間，例如「"+activity+" 30分鐘」")
 		return

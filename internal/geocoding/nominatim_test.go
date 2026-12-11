@@ -1003,9 +1003,9 @@ func TestParseResults_BusStopThenPlaceShowsPlaceName(t *testing.T) {
 	}
 }
 
-// TestParseResultsArea [F38-01][F38-05] Area 只認區域或景點類 OSM category（允許清單）；車站、站牌、商家、建築、用地 false；同鄉鎮不論先後.
+// TestParseResultsKeepsCategoriesPerDistrict [F38-01][F38-05][F1204-29] 各類 OSM category 的同名結果解析後每個鄉鎮恰一筆、不論先後（只斷言筆數與鄉鎮）.
 // 夾具的 category/type 取自這些詞在 Nominatim（countrycodes=tw）的真實回傳.
-func TestParseResultsArea(t *testing.T) {
+func TestParseResultsKeepsCategoriesPerDistrict(t *testing.T) {
 	res := func(name, cat, typ string, addr nominatimAddress) nominatimResult {
 		return nominatimResult{Name: name, DisplayName: name, Category: cat, Type: typ, Address: addr}
 	}
@@ -1019,7 +1019,7 @@ func TestParseResultsArea(t *testing.T) {
 		name  string
 		query string
 		raw   []nominatimResult
-		want  map[string]bool // 鄉鎮 → Area
+		want  map[string]bool // 鍵 = 唯一一筆結果的鄉鎮；值不讀
 	}{
 		{"天母 place/suburb", "天母", []nominatimResult{res("天母", "place", "suburb", shilin)}, map[string]bool{"士林區": true}},
 		{"陽明山 village + 兩筆 bus_stop", "陽明山", []nominatimResult{
@@ -1070,8 +1070,8 @@ func TestParseResultsArea(t *testing.T) {
 				t.Fatalf("len = %d, want %d: %+v", len(got), len(tt.want), got)
 			}
 			for _, g := range got {
-				if want, ok := tt.want[g.District]; !ok || g.Area != want {
-					t.Errorf("%s Area = %v, want %v (known=%v)", g.District, g.Area, want, ok)
+				if _, ok := tt.want[g.District]; !ok {
+					t.Errorf("unexpected district %s, want one of %v", g.District, tt.want)
 				}
 			}
 		})
@@ -1097,50 +1097,48 @@ func TestFetchErrorOmitsQuery(t *testing.T) {
 }
 
 // ximendingRaw [F40-04] 西門町真實回應的形狀：商圈（landuse/commercial，地址只有 village，沒有縣市鄉鎮）與台南白河區的 locality.
-func ximendingRaw(importance float64) []nominatimResult {
+func ximendingRaw() []nominatimResult {
 	return []nominatimResult{
-		{Name: "西門町商圈", DisplayName: "西門町商圈, 臺灣", Category: "landuse", Type: "commercial", Importance: importance},
+		{Name: "西門町商圈", DisplayName: "西門町商圈, 臺灣", Category: "landuse", Type: "commercial"},
 		{
-			Name: "西門町", DisplayName: "西門町, 白河區, 臺南市", Category: "place", Type: "locality", Importance: 0.067,
+			Name: "西門町", DisplayName: "西門町, 白河區, 臺南市", Category: "place", Type: "locality",
 			Address: nominatimAddress{Town: "白河區", City: "臺南市", Postcode: "732"},
 		},
 	}
 }
 
-// TestParseResultsXimendingBusinessArea [F40-04] 「商圈」字尾比照行政區字尾，結果含台北市萬華區（Area）且排在台南市白河區之前.
+// TestParseResultsXimendingBusinessArea [F40-04] 「商圈」字尾比照行政區字尾，結果含台北市萬華區且排在台南市白河區之前.
 func TestParseResultsXimendingBusinessArea(t *testing.T) {
-	got := parseResults(ximendingRaw(0.451), "西門町")
+	got := parseResults(ximendingRaw(), "西門町")
 	if len(got) != 2 {
 		t.Fatalf("[F40-04] results = %+v, want 2", got)
 	}
-	if got[0].City != "台北市" || got[0].District != "萬華區" || !got[0].Area {
-		t.Errorf("[F40-04] first = %+v, want 台北市萬華區 Area", got[0])
+	if got[0].City != "台北市" || got[0].District != "萬華區" {
+		t.Errorf("[F40-04] first = %+v, want 台北市萬華區", got[0])
 	}
-	if got[1].City != "台南市" || got[1].District != "白河區" || !got[1].Area {
-		t.Errorf("[F40-04] second = %+v, want 台南市白河區 Area", got[1])
+	if got[1].City != "台南市" || got[1].District != "白河區" {
+		t.Errorf("[F40-04] second = %+v, want 台南市白河區", got[1])
 	}
 	// 負例：使用者打的字加了字尾不算同名（只作用在結果名稱側）.
-	if got := parseResults(ximendingRaw(0.451), "西門町商圈商圈"); len(got) != 0 {
+	if got := parseResults(ximendingRaw(), "西門町商圈商圈"); len(got) != 0 {
 		t.Errorf("[F40-04] mismatching query = %+v, want none", got)
 	}
 }
 
-// TestParseResultsLanduseImportance [F40-05] landuse 的 commercial/retail 要 importance >= 門檻才算區域；building/shop 不受影響.
-func TestParseResultsLanduseImportance(t *testing.T) {
+// TestParseResultsLanduseBuildingKeptShopDropped [F40-05][F1204-29] landuse、building 留下一筆，shop 丟棄（只斷言筆數）.
+func TestParseResultsLanduseBuildingKeptShopDropped(t *testing.T) {
 	taipei := nominatimAddress{Suburb: "士林區", City: "臺北市"}
 	tests := []struct {
-		name     string
-		raw      nominatimResult
-		query    string
-		wantLen  int
-		wantArea bool
+		name    string
+		raw     nominatimResult
+		query   string
+		wantLen int
 	}{
-		{"chain landuse low importance", nominatimResult{Name: "麥當勞", Category: "landuse", Type: "commercial", Importance: 0.08, Address: nominatimAddress{Town: "安南區", City: "臺南市"}}, "麥當勞", 1, false},
-		{"same record high importance", nominatimResult{Name: "麥當勞", Category: "landuse", Type: "commercial", Importance: 0.451, Address: nominatimAddress{Town: "安南區", City: "臺南市"}}, "麥當勞", 1, true},
-		{"night market landuse retail", nominatimResult{Name: "士林夜市", Category: "landuse", Type: "retail", Importance: 0.411, Address: taipei}, "士林夜市", 1, true},
-		{"building commercial stays non-area", nominatimResult{Name: "士林夜市", Category: "building", Type: "commercial", Importance: 0.415, Address: taipei}, "士林夜市", 1, false},
-		{"shop mall dropped", nominatimResult{Name: "士林夜市", Category: "shop", Type: "mall", Importance: 0.415, Address: taipei}, "士林夜市", 0, false},
-		{"landuse other type stays non-area", nominatimResult{Name: "士林夜市", Category: "landuse", Type: "industrial", Importance: 0.9, Address: taipei}, "士林夜市", 1, false},
+		{"chain landuse commercial", nominatimResult{Name: "麥當勞", Category: "landuse", Type: "commercial", Address: nominatimAddress{Town: "安南區", City: "臺南市"}}, "麥當勞", 1},
+		{"night market landuse retail", nominatimResult{Name: "士林夜市", Category: "landuse", Type: "retail", Address: taipei}, "士林夜市", 1},
+		{"building commercial kept", nominatimResult{Name: "士林夜市", Category: "building", Type: "commercial", Address: taipei}, "士林夜市", 1},
+		{"shop mall dropped", nominatimResult{Name: "士林夜市", Category: "shop", Type: "mall", Address: taipei}, "士林夜市", 0},
+		{"landuse other type kept", nominatimResult{Name: "士林夜市", Category: "landuse", Type: "industrial", Address: taipei}, "士林夜市", 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1148,24 +1146,20 @@ func TestParseResultsLanduseImportance(t *testing.T) {
 			if len(got) != tt.wantLen {
 				t.Fatalf("[F40-05] results = %+v, want %d", got, tt.wantLen)
 			}
-			if tt.wantLen == 1 && got[0].Area != tt.wantArea {
-				t.Errorf("[F40-05] Area = %v, want %v", got[0].Area, tt.wantArea)
-			}
 		})
 	}
 }
 
-// TestParseResultsOldCacheWithoutImportance [F40-05] 舊快取的原始 JSON 沒有 importance 鍵：解出 0、不 panic、landuse 不算區域；有鍵則算.
+// TestParseResultsOldCacheWithoutImportance [F40-05] 舊快取的原始 JSON 沒有 importance 鍵：照樣解出、不 panic、留下一筆；有鍵亦同.
 func TestParseResultsOldCacheWithoutImportance(t *testing.T) {
 	const old = `[{"name":"士林夜市","category":"landuse","type":"retail","address":{"suburb":"士林區","city":"臺北市"}}]`
 	const fresh = `[{"name":"士林夜市","category":"landuse","type":"retail","importance":0.411,"address":{"suburb":"士林區","city":"臺北市"}}]`
 	for _, tt := range []struct {
-		name     string
-		js       string
-		wantArea bool
+		name string
+		js   string
 	}{
-		{"no importance key", old, false},
-		{"importance key present", fresh, true},
+		{"no importance key", old},
+		{"importance key present", fresh},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var raw []nominatimResult
@@ -1173,8 +1167,8 @@ func TestParseResultsOldCacheWithoutImportance(t *testing.T) {
 				t.Fatalf("unmarshal: %v", err)
 			}
 			got := parseResults(raw, "士林夜市")
-			if len(got) != 1 || got[0].Area != tt.wantArea {
-				t.Errorf("[F40-05] results = %+v, want 1 with Area=%v", got, tt.wantArea)
+			if len(got) != 1 {
+				t.Errorf("[F40-05] results = %+v, want 1", got)
 			}
 		})
 	}
@@ -1191,29 +1185,29 @@ func TestParseResultsStaticMap(t *testing.T) {
 		{
 			// A4：地址解得出就用地址（夾具用中正區，與表內的萬華區不同）.
 			name:  "address wins over table",
-			raw:   nominatimResult{Name: "西門町商圈", Category: "landuse", Type: "commercial", Importance: 0.451, Address: nominatimAddress{Suburb: "中正區", City: "臺北市"}},
+			raw:   nominatimResult{Name: "西門町商圈", Category: "landuse", Type: "commercial", Address: nominatimAddress{Suburb: "中正區", City: "臺北市"}},
 			query: "西門町",
-			want:  []GeocodeResult{{City: "台北市", District: "中正區", Area: true}},
+			want:  []GeocodeResult{{City: "台北市", District: "中正區"}},
 		},
 		{
 			// A5：不在表內、沒有縣市鄉鎮 → 丟棄，表不是萬用預設.
 			name:  "name not in table dropped",
-			raw:   nominatimResult{Name: "華山商圈", Category: "landuse", Type: "commercial", Importance: 0.451},
+			raw:   nominatimResult{Name: "華山商圈", Category: "landuse", Type: "commercial"},
 			query: "華山",
 			want:  []GeocodeResult{},
 		},
 		{
 			// A9：地址已解出縣市但解不出鄉鎮 → 不套表（不得變成台北市萬華區）.
 			name:  "city resolved but district empty not overridden",
-			raw:   nominatimResult{Name: "西門町商圈", Category: "landuse", Type: "commercial", Importance: 0.451, Address: nominatimAddress{City: "新北市"}},
+			raw:   nominatimResult{Name: "西門町商圈", Category: "landuse", Type: "commercial", Address: nominatimAddress{City: "新北市"}},
 			query: "西門町",
 			want:  []GeocodeResult{},
 		},
 		{
-			name:  "table hit forces Area even with zero importance",
+			name:  "table hit fills city and district",
 			raw:   nominatimResult{Name: "西門町商圈", Category: "landuse", Type: "commercial"},
 			query: "西門町",
-			want:  []GeocodeResult{{City: "台北市", District: "萬華區", Area: true}},
+			want:  []GeocodeResult{{City: "台北市", District: "萬華區"}},
 		},
 	}
 	for _, tt := range tests {
@@ -1223,7 +1217,7 @@ func TestParseResultsStaticMap(t *testing.T) {
 				t.Fatalf("[F40-06] results = %+v, want %+v", got, tt.want)
 			}
 			for i := range got {
-				if got[i].City != tt.want[i].City || got[i].District != tt.want[i].District || got[i].Area != tt.want[i].Area {
+				if got[i].City != tt.want[i].City || got[i].District != tt.want[i].District {
 					t.Errorf("[F40-06] result[%d] = %+v, want %+v", i, got[i], tt.want[i])
 				}
 			}
@@ -1231,7 +1225,7 @@ func TestParseResultsStaticMap(t *testing.T) {
 	}
 }
 
-// TestParseResultsOldCacheXimending [F40-06] 部署前寫入的快取（商圈那筆沒有 importance）仍出兩個 Area，不會只剩白河區.
+// TestParseResultsOldCacheXimending [F40-06] 部署前寫入的快取（商圈那筆沒有 importance）仍出兩筆，不會只剩白河區.
 func TestParseResultsOldCacheXimending(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("testdata", "nominatim_real", "ximending.json"))
 	if err != nil {
@@ -1250,34 +1244,28 @@ func TestParseResultsOldCacheXimending(t *testing.T) {
 	if err := json.Unmarshal(stripped, &raw); err != nil {
 		t.Fatal(err)
 	}
-	if raw[0].Importance != 0 {
-		t.Fatalf("fixture still has importance %v", raw[0].Importance)
-	}
 	got := parseResults(raw, "西門町")
-	if len(got) != 2 || got[0].District != "萬華區" || !got[0].Area || got[1].District != "白河區" || !got[1].Area {
-		t.Errorf("[F40-06] results = %+v, want 萬華區 Area then 白河區 Area", got)
+	if len(got) != 2 || got[0].District != "萬華區" || got[1].District != "白河區" {
+		t.Errorf("[F40-06] results = %+v, want 萬華區 then 白河區", got)
 	}
 }
 
-// TestParseResultsRealSamples [F40-04][F40-05][F40-06] 真實 Nominatim 回應（原樣複製）：西門町萬華區在前；士林夜市為區域；連鎖店沒有任何 Area.
+// TestParseResultsRealSamples [F40-04][F40-05][F40-06] 真實 Nominatim 回應（原樣複製）：西門町萬華區在前；士林夜市解出士林區.
 func TestParseResultsRealSamples(t *testing.T) {
 	tests := []struct {
 		file, query string
 		check       func(t *testing.T, got []GeocodeResult)
 	}{
 		{"ximending.json", "西門町", func(t *testing.T, got []GeocodeResult) {
-			if len(got) < 2 || got[0].City != "台北市" || got[0].District != "萬華區" || !got[0].Area {
-				t.Errorf("results = %+v, want 萬華區 Area first", got)
+			if len(got) < 2 || got[0].City != "台北市" || got[0].District != "萬華區" {
+				t.Errorf("results = %+v, want 萬華區 first", got)
 			}
 		}},
 		{"shilin_night_market.json", "士林夜市", func(t *testing.T, got []GeocodeResult) {
-			if len(got) != 1 || got[0].District != "士林區" || !got[0].Area {
-				t.Errorf("results = %+v, want 士林區 Area", got)
+			if len(got) != 1 || got[0].District != "士林區" {
+				t.Errorf("results = %+v, want 士林區", got)
 			}
 		}},
-		{"mcdonalds.json", "麥當勞", noArea},
-		{"pxmart.json", "全聯福利中心", noArea},
-		{"ikea.json", "IKEA", noArea},
 	}
 	for _, tt := range tests {
 		t.Run(tt.file, func(t *testing.T) {
@@ -1291,15 +1279,5 @@ func TestParseResultsRealSamples(t *testing.T) {
 			}
 			tt.check(t, parseResults(raw, tt.query))
 		})
-	}
-}
-
-// noArea 連鎖店不得有任何 Area=true（否則單打會直接回天氣）.
-func noArea(t *testing.T, got []GeocodeResult) {
-	t.Helper()
-	for _, r := range got {
-		if r.Area {
-			t.Errorf("chain store became Area: %+v", r)
-		}
 	}
 }

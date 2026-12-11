@@ -89,6 +89,7 @@ const (
 	aiNotStrength = "not_strength"
 	aiEstInvalid  = "estimate_invalid"
 	aiSkipped     = "skipped"
+	aiOutOfRange  = "out_of_range" // [F1204-25] AI 答了結構合格的明細、但數值超出範圍：拒收
 )
 
 // logWorkoutNotRecorded [F1203-40] 句子像重訓卻沒記成（或非 AI 寫入）時留一行 log，只帶出口、AI 狀態與字數：
@@ -136,10 +137,10 @@ func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool 
 	if nutrition.LooksLikePlan(m.text) {
 		return h.guideOrPass(ctx, m, sport, exitPlan, aiSkipped)
 	}
-	// [F1203-53] 動作詞加重量但完全沒有可數的東西（「我今天深蹲60公斤」）：回問組數、不寫入；
-	// 日期與計畫句已在前面判過，所以未來日與計畫不會被問.
+	// [F1203-53] 動作詞加重量但完全沒有可數的東西（「我今天深蹲60公斤」）：回問組數、不寫入；日期與計畫句已在前面判過.
+	// [F1204-32] 決策 542908f9：重量超限（「深蹲 600公斤」）先拒收，不先問組數.
 	if fitness.NeedsSetsAnswer(m.text) {
-		h.askStrengthSets(ctx, m)
+		h.askStrengthSetsOrReject(ctx, m)
 		return true
 	}
 	// [F1203-39] 有動作詞卻沒有任何數字：AI 不可能產生合法明細（估算會被擋），不燒額度與等待，直接放行.
@@ -157,6 +158,9 @@ func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool 
 		}
 		aiState = aiEstInvalid
 		res.Kind = "" // 估算失敗視同 AI 失敗（不是「AI 答了非重訓」）
+	}
+	if h.rejectOverLimit(ctx, m, &res, aiState) {
+		return true
 	}
 	parsed := fitness.Parse(m.text)
 	if ruleRecordable(parsed) {
@@ -179,6 +183,37 @@ func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool 
 		}
 	}
 	return h.guideOrPass(ctx, m, sport, exitPassed, aiState)
+}
+
+// rejectOverLimit [F1204-25][F1204-26] 超限重訓句的唯一拒收出口（決策 506208d7；放在規則與組數退路之前，超限句不論規則記不記得起來都拒收）：
+// 回 implausibleWorkoutMessage、不寫入、不落問答；log 只帶出口、AI 狀態與字數；回傳 true = 已拒收.
+// 第 1 層：AI 答了結構合格的明細、數值超出範圍（不走退路）.
+// 第 2 層：AI 沒給可用答案（停用、失敗、額度、時間不足）、句子有重訓訊號且規則讀得到的字面超限；AI 答 other / none 時尊重 AI.
+func (h *WebhookHandler) rejectOverLimit(ctx context.Context, m *textMessage, res *fitness.StrengthResult, aiState string) bool {
+	if res.OutOfRange {
+		return h.replyOverLimit(ctx, m, aiOutOfRange)
+	}
+	if res.Kind == "" && fallbackOK(m.text) && fitness.ExceedsStrengthLimits(m.text) {
+		return h.replyOverLimit(ctx, m, aiState)
+	}
+	return false
+}
+
+// replyOverLimit [F1204-25][F1204-26] 兩層共用的拒收回覆（既有字串與按鈕，不新增回覆字串）與 log.
+func (h *WebhookHandler) replyOverLimit(ctx context.Context, m *textMessage, aiState string) bool {
+	_ = h.line.ReplyText(ctx, m.replyToken, implausibleWorkoutMessage, activityQuickReplies()...)
+	logWorkoutNotRecorded(exitImplausible, aiState, m.text)
+	return true
+}
+
+// askStrengthSetsOrReject [F1204-32] 回問組數之前先判上限（決策 542908f9）：超限走 replyOverLimit（不叫重訓 AI、不建回問狀態，
+// log 的 ai 欄 = skipped 因為 AI 沒被叫），否則照舊回問組數.不另判 fallbackOK：NeedsSetsAnswer 已要求動作詞（詞表的子集）.
+func (h *WebhookHandler) askStrengthSetsOrReject(ctx context.Context, m *textMessage) {
+	if fitness.ExceedsStrengthLimits(m.text) {
+		h.replyOverLimit(ctx, m, aiSkipped)
+		return
+	}
+	h.askStrengthSets(ctx, m)
 }
 
 // dayRoute [F1203-37] strengthStep 最前面的日期判斷：stop=true 時 handled 就是 strengthStep 的回傳值.
@@ -229,19 +264,25 @@ func (h *WebhookHandler) guideOrPass(ctx context.Context, m *textMessage, sport 
 // 順序固定：額度 → 每日計數 → 輸入中 → 解析；額度用完不白扣每日計數.
 // aiState 是 [F1203-40] log 的 ai 欄：ok / off / budget / daily_limit / failed / not_strength.
 func (h *WebhookHandler) parseStrength(ctx context.Context, m *textMessage) (res fitness.StrengthResult, ok bool, aiState string) {
+	// [F1204-23] AI 階段時限：只套在下面解析呼叫的子 ctx；時間不夠視同額度不足，排在每日計數之前（不白扣次數）.
+	d, stageOK := aiStageTimeout(ctx, h.strength.Timeout())
 	switch {
 	case h.strength == nil:
 		return fitness.StrengthResult{}, false, aiOff
+	case !stageOK:
+		return fitness.StrengthResult{}, false, aiBudget
 	case !ai.CanSpend(ctx, false):
 		return fitness.StrengthResult{}, false, aiBudget
 	case !h.withinDailyLimit(ctx, "strength:count", m.userID, h.limits.strength()):
 		return fitness.StrengthResult{}, false, aiDailyLimit
 	}
 	// [F1203-23] 動畫秒數由 AI 逾時推得，涵蓋整段等待.
-	if err := h.line.StartLoading(ctx, m.userID, loadingSecondsFor(h.strength.Timeout())); err != nil {
+	if err := h.line.StartLoading(ctx, m.userID, loadingSecondsFor(d)); err != nil {
 		slog.Debug("start loading animation", "error", err)
 	}
-	res, ok = h.strength.Parse(ctx, m.text)
+	pctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	res, ok = h.strength.Parse(pctx, m.text)
 	// log 只記類別、動作數與供應商，不記原文、動作名、評價或 userID.
 	slog.Info("strength parsed", "kind", res.Kind, "exercises", len(res.Exercises), "provider", res.Provider)
 	switch {

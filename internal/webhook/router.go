@@ -3,7 +3,6 @@ package webhook
 import (
 	"chatbot-go/internal/ai"
 	"chatbot-go/internal/conversation"
-	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/intent"
 	"chatbot-go/internal/models"
 	"chatbot-go/internal/nutrition"
@@ -20,9 +19,12 @@ import (
 // 這個檔案是訊息的路由表：一則訊息依序交給哪些處理步驟，順序就是優先權.
 // 新增功能時在表裡找到它該在的位置，並在旁邊寫明為什麼排在那裡.
 
+// lineMessageTypeText LINE 文字訊息的類型字串；路由表鍵與「非文字就清掉武裝狀態」的比較共用同一份.
+const lineMessageTypeText = "text"
+
 // messageHandlers 依訊息類型分派；沒有列出的類型回覆支援的類型.
 var messageHandlers = map[string]func(h *WebhookHandler, ctx context.Context, event *models.Event){
-	"text": func(h *WebhookHandler, ctx context.Context, event *models.Event) {
+	lineMessageTypeText: func(h *WebhookHandler, ctx context.Context, event *models.Event) {
 		h.handleTextMessage(ctx, event.Source.UserID, event.Message.Text, event.ReplyToken)
 	},
 	"location": func(h *WebhookHandler, ctx context.Context, event *models.Event) {
@@ -39,7 +41,7 @@ var messageHandlers = map[string]func(h *WebhookHandler, ctx context.Context, ev
 
 func (h *WebhookHandler) handleMessage(ctx context.Context, event *models.Event) {
 	// [F24-06] 刪除確認只對緊接著的文字回覆有效；其他訊息類型（照片、貼圖、位置…）視為取消
-	if event.Message.Type != "text" {
+	if event.Message.Type != lineMessageTypeText {
 		h.clearDeleteConfirm(ctx, event.Source.UserID)
 		h.clearRecordFix(ctx, event.Source.UserID) // [F34-64] 武裝只對緊接著的文字有效
 	}
@@ -58,9 +60,6 @@ const (
 	maxPlaceQueryRunes = 50
 	// minPlaceQueryRunes [F26-05] 一個字不查地名：Nominatim 模糊比對會把單字（「嗨」「好」）對到不相干的地點.
 	minPlaceQueryRunes = 2
-	// maxBarePlaceRunes [F38-02] 單打地名（天母、陽明山、日月潭）送地名服務的字數上限：沿用 PR#36 前意圖閘門「2–8 字短訊息」的界線；
-	// 更長的是句子不是單打地名，不把使用者整句送第三方（OSM Nominatim）.
-	maxBarePlaceRunes = 8
 )
 
 // textMessage 一則已整理過的文字訊息與使用者目前的對話狀態.
@@ -69,6 +68,12 @@ type textMessage struct {
 	state                    *conversation.State // 沒有進行中的對話時為 nil
 	// editTried [F33-22] 這則訊息已經叫過修改規劃器（無論結果）；同一則訊息不叫第二次.
 	editTried bool
+	// fixedCommand [F1204-05] 這則是程式產生的固定指令（stepFixedCommand 設定）：沒被處理也不送 AI 分類，直接走退路步驟表.
+	fixedCommand bool
+	// legacyStep [F1204-04] 退路步驟表裡實際處理這則訊息的步驟名；有值時 log 記它而不是 aiIntent（維持原本每步一個名字的觀測性）.
+	legacyStep string
+	// clarified [F1209-10] 這則是使用者在通用確認卡點按後、以原句重新分派的複本（只由 dispatchClarified 設定）：同一則訊息最多反問 1 次，混合句不再反問.
+	clarified bool
 }
 
 // textStep 文字訊息的一個處理步驟；回傳 true 表示已處理，後面的步驟不再執行.
@@ -77,36 +82,73 @@ type textStep struct {
 	run  func(h *WebhookHandler, ctx context.Context, m *textMessage) bool
 }
 
-// textSteps 文字訊息依序嘗試的步驟.
+// textSteps 文字訊息依序嘗試的步驟 [F1204-04]：AI 先判斷，規則只剩程式產生的固定指令與 AI 不可用時的退路（legacySteps）.
 var textSteps = []textStep{
 	// [F293-05] 「確認刪除」只回應等待中的刪除確認；其他時候是舊按鈕或確認已過期：回過期提示、不動對話狀態，
 	// 否則會被當成地名查天氣、交給 AI，或在等運動確認時記成一筆運動.
 	{"staleDeleteConfirm", (*WebhookHandler).stepStaleDeleteConfirm},
 	// 進行中的對話優先：選地點、選縣市、追問餐點、確認刪除…；使用者換話題時會清掉狀態、往下走.
 	{"conversation", (*WebhookHandler).stepConversation},
-	// [F34-17] 打字「確認」「取消」＝按確認卡的按鈕（只認全等；沒有待確認回固定句）. 排在 conversation 之後：進行中的對話（運動確認的「確認」）優先；
-	// 排在 stepAssistant 之前：不會落到問答.
-	{"recordEditConfirmText", (*WebhookHandler).stepRecordEditConfirmText},
+	// [F1204-05] 固定指令：只收程式自己產生的按鈕字與文法（全等，見 fixed_commands.go），直接交給既有處理；手打的別名不在這裡，先經 AI.
+	{"fixedCommand", (*WebhookHandler).stepFixedCommand},
+	// [F1204-04] AI 先判斷意圖再依分派表處理（含問答前的所有意圖）；AI 不可用（未設定、逾時、全失敗、無效輸出、額度、時間不足）時走 legacySteps.
+	// AI 判斷成功後規則不得再搶訊息：handler 回 Declined 就交給後面的 assistant.
+	{"aiIntent", (*WebhookHandler).stepAIIntent},
+	// 都對不上 → 當成問題交給 AI 問答（未啟用時回覆查無地點）. 一定會處理，所以放最後.
+	{"assistant", (*WebhookHandler).stepAssistant},
+}
+
+// legacySteps [F1204-04] AI 不可用時的退路步驟表（只由 runLegacy 呼叫）：順序與 b083edf 的 textSteps 去掉已前移與已移除的步驟相同；
+// 行為由 TestLegacyGolden / TestFallbackMatchesLegacyGolden 鎖住（例外 stepWeather 不再送單打短句，決策 ca1567e6；
+// 超限重訓句改回 implausibleWorkoutMessage，決策 506208d7）.
+var legacySteps = []textStep{
 	// [F33-22] 「跑步改成 30 分鐘」會被 keyword 步驟裡的規則式運動解析直接記成一筆新運動，所以這種句子的修改快判要排在 keyword 之前；
 	// 規劃器回 None（或功能停用）時回 false，keyword 照舊把它記成運動，行為不變.
 	{"recordEditWorkoutRule", (*WebhookHandler).stepRecordEditWorkoutRule},
-	// 固定指令：說明、查天氣、今日統計、開關通知…
+	// 說明、查天氣、今日統計、開關通知與各種手打別名…
 	{"keyword", (*WebhookHandler).stepKeyword},
 	// [F33-22] 「把午餐改成牛肉麵」符合記餐、「跑步改成 30 分鐘」符合記運動，所以修改的快判一定要排在 meal 與 workout 之前，
 	// 否則會被記成新的一筆. 沒命中關鍵字、功能沒啟用、規劃器回 None 時回 false，後面的步驟照舊.
 	{"recordEdit", (*WebhookHandler).stepRecordEdit},
 	// 「午餐吃了牛肉麵」：要在查地名之前，否則店名（如「鼎泰豐」）會被當成地名去查天氣.
 	{"meal", (*WebhookHandler).stepMeal},
-	// 地名查天氣（精確 → 模糊 → [F38-02] 2–8 字單打短文字送地名服務出選項卡；含提示字的原文不送，見 stepIntent）；太長的不可能是地名.
+	// 地名查天氣（官方縣市鄉鎮名的精確 → 模糊比對；[F1204-09] 單打短句一律不送地名服務）；太長的不可能是地名.
 	{"weather", (*WebhookHandler).stepWeather},
 	// [F36-05] 像在描述運動但規則看不懂的：[F1203-18] 重訓句走 strengthStep（AI 解析 → 規則 → 依組數退路）；
 	// 只有運動名且規則看不懂的回固定教學句；兩者都不落問答.
 	{"workout", (*WebhookHandler).stepWorkout},
-	// [F30-61] 聊天意圖（一般說法開關通知、查地標天氣）：一定要在所有規則之後，才只會看到沒被任何規則或對話狀態接住的訊息；
-	// 又要在自由問答之前，否則問答會先吃掉它. AI 停用、沒過閘門、AI 失敗或意圖不明時回 false，照舊交給問答.
-	{"intent", (*WebhookHandler).stepIntent},
-	// 都對不上 → 當成問題交給 AI 問答（未啟用時回覆查無地點）. 一定會處理，所以放最後.
-	{"assistant", (*WebhookHandler).stepAssistant},
+}
+
+// runLegacy 依序跑退路步驟表；回傳 true 表示已處理，false 交給 textSteps 最後的 assistant（與 b083edf「規則都不處理 → 問答」等價）.
+func (h *WebhookHandler) runLegacy(ctx context.Context, m *textMessage) bool {
+	for _, step := range legacySteps {
+		if step.run(h, ctx, m) {
+			m.legacyStep = step.name
+			return true
+		}
+	}
+	return false
+}
+
+// stepAIIntent [F1204-04] AI 先判斷：分類失敗或不能分類的所有原因（分類器 nil、剩餘時間不足、額度用完、逾時、全失敗、無效輸出）
+// 都收斂到同一個退路出口；分類成功後只查分派表，絕不回 legacy 規則.
+func (h *WebhookHandler) stepAIIntent(ctx context.Context, m *textMessage) bool {
+	res, fallback := h.classifyIntent(ctx, m)
+	if fallback != "" {
+		h.fallbacks.add(fallback) // [F1204-28] 8 種原因全計（含 log 不記的 disabled 與 fixed_command）
+		if fallback != fallbackDisabled && fallback != fallbackFixedCommand {
+			slog.InfoContext(ctx, "intent fallback to legacy", "fallback", fallback, reqid.Attr(ctx)) // [F1204-27] 補 req
+		}
+		return h.runLegacy(ctx, m)
+	}
+	h.askMealOrProfile(ctx, m.text, &res) // [F1211-11] 同時有身體資料和吃的就多問一句，在閘門之前改寫
+	forceMixedSportAsk(ctx, m.text, &res) // [F1211-01] 跑步加身體數值由程式保證反問，在閘門之前改寫
+	// [F1204-20] 反問卡閘門：分類成功（含快取命中）後、分派前；退路已在上面返回，不經閘門.
+	if clarifyGate(h, ctx, m, &res) {
+		logIntentRouted(ctx, &res, routeLogGate) // [F1204-27] 出卡與直接問答都記 gate
+		return true
+	}
+	return h.routeIntent(ctx, m, &res)
 }
 
 // 不經 textSteps 就結束的兩種訊息的步驟名 [F37-08].
@@ -116,7 +158,7 @@ const (
 )
 
 // logTextHandled [F37-08] 每則文字訊息恰好一行 INFO：由哪一步處理 + 請求代號.
-// NEVER 帶 userId、名稱、訊息原文；step 只會是 textSteps 的固定名稱或上面兩個常數.
+// NEVER 帶 userId、名稱、訊息原文；step 只會是 textSteps、legacySteps 的固定名稱或上面兩個常數.
 func logTextHandled(ctx context.Context, step string) {
 	slog.InfoContext(ctx, "text message handled", "step", step, reqid.Attr(ctx))
 }
@@ -146,7 +188,11 @@ func (h *WebhookHandler) handleTextMessage(ctx context.Context, userID, text, re
 	m := &textMessage{userID: userID, text: text, replyToken: replyToken, state: state}
 	for _, step := range textSteps {
 		if step.run(h, ctx, m) {
-			logTextHandled(ctx, step.name)
+			name := step.name
+			if m.legacyStep != "" {
+				name = m.legacyStep
+			}
+			logTextHandled(ctx, name)
 			return
 		}
 	}
@@ -182,6 +228,9 @@ func (h *WebhookHandler) stepConversation(ctx context.Context, m *textMessage) b
 	case conversation.TypeRecordFix:
 		// [F34-64] 回傳 false 表示直通（選單指令、打字確認／取消）或規劃器沒出卡；狀態已清，照一般流程處理.
 		return h.handleRecordFixConversation(ctx, m)
+	case conversation.TypeIntentClarify:
+		// [F1204-20] 反問卡的按鈕回覆；回傳 false 表示照一般流程處理.
+		return clarifyAnswer(h, ctx, m)
 	default:
 		return h.handleFitnessConversation(ctx, m.userID, m.text, m.replyToken, m.state)
 	}
@@ -200,23 +249,9 @@ func (h *WebhookHandler) stepWeather(ctx context.Context, m *textMessage) bool {
 	if n < minPlaceQueryRunes || n > maxPlaceQueryRunes {
 		return false
 	}
-	// [F38-02] 官方縣市鄉鎮名（精確、模糊）比對不到時：2–8 字、不含意圖提示字的單打短文字送地名服務（只認區域或景點類、一律出選項卡）；
-	// 含提示字的（日月潭天氣）照舊交給 stepIntent 抽地名，不以原文送；更長的不送.
-	mode := geocodeOff
-	// [F38-11] 運動詞（健身房、跑步…）不送地名服務：交給 stepWorkout 回運動教學；判斷沿用 fitness.LooksLikeWorkout，不另寫詞表.
-	// [F1203-06] 重訓句型（「深蹲 3組」）同樣不送：由 stepWorkout 的重訓流程處理.
-	// [F1203-56] 身體資料句（「體重70嗎」「65公斤嗎」）同樣不送：含使用者的體重/身高/年齡數值，不外送、不以原文進地名快取.
-	if n <= maxBarePlaceRunes && hasLetter(m.text) && !intent.PassesGate(m.text) &&
-		!fitness.LooksLikeWorkout(m.text) && !fitness.LooksLikeStrength(m.text) && !fitness.HasBodyData(m.text) {
-		mode = geocodeBareText
-	}
-	return h.replyWeatherQuery(ctx, m.userID, m.text, m.replyToken, mode)
-}
-
-// hasLetter [F38-08] 至少一個字母（含中文）：純數字或符號（驗證碼、生日、「!!」）不可能是地名，不送第三方地名服務、不進快取.
-// 這是字元類別判斷，不是聊天字詞表.
-func hasLetter(s string) bool {
-	return strings.IndexFunc(s, unicode.IsLetter) >= 0
+	// [F1204-09] 只走官方縣市鄉鎮名的本地比對（精確、模糊），比對不到回 false 交給後面的步驟；
+	// 任何單打短句原文一律不送地名服務（決策 ca1567e6，取代 7334212e 只修游/走別名的做法）. AI 抽出的地名由意圖路徑送，不在這裡.
+	return h.replyWeatherQuery(ctx, m.userID, m.text, m.replyToken, geocodeOff)
 }
 
 // stepWorkout [F36-05] 規則優先：走到這裡代表 keyword 步驟的 handleWorkoutText 沒接住.

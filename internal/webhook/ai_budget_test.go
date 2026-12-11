@@ -26,6 +26,8 @@ type budgetProvider struct {
 	calls   map[string]int
 	total   int
 	qaCalls int
+	// intentAnswer [F1204-04] 意圖分類的答案（新格式）；空 = 判 none high.
+	intentAnswer string
 }
 
 func newBudgetProvider() *budgetProvider { return &budgetProvider{calls: map[string]int{}} }
@@ -65,7 +67,10 @@ func (p *budgetProvider) Call(_ context.Context, _ string, req *ai.Request) (str
 		return a, nil
 	case strings.Contains(req.System, "意圖分類器"):
 		p.calls["intent"]++
-		return `{"intent":"none","place":"","confidence":"high"}`, nil
+		if p.intentAnswer != "" {
+			return p.intentAnswer, nil
+		}
+		return answerJSON("none", "", "high"), nil
 	case strings.Contains(req.Prompt, "【使用者描述】"):
 		p.calls["meal"]++
 		return "", errors.New("meal estimate must not run in these tests")
@@ -94,7 +99,9 @@ const (
 	planNoneWithCandidates = `{"op":"none","candidates":["M1","M2"]}`
 )
 
-// newBudgetFixture 真 Router + 假 Provider，接進規劃器 / 問答（同一個 Assistant）、意圖、記餐.
+// newBudgetFixture 真 Router + 假 Provider，接進規劃器 / 問答（同一個 Assistant）、記餐.
+// [F1204-04] 預設不接意圖分類器（= AI 先判斷停用，走退路步驟表）：這些測試鎖的是退路上規劃器、記餐、問答的額度與預算；
+// AI 先判斷的額度見 withBudgetIntent 與 TestAIFirst* 系列.
 func newBudgetFixture(t *testing.T, p *budgetProvider) *editFixture {
 	t.Helper()
 	f, _ := newBudgetFixtureCounting(t, p)
@@ -130,12 +137,16 @@ func newBudgetFixtureCounting(t *testing.T, p *budgetProvider) (*editFixture, *a
 	counter := &assistantCompleteCounter{inner: router}
 	a := assistant.New(&assistant.Config{Completer: counter, Meals: f.meals, Workouts: f.workouts})
 	f.h.WithAssistant(a, nil).
-		WithNutrition(nutrition.NewAnalyzer(router), f.meals, nil).
-		WithIntent(intent.New(router))
+		WithNutrition(nutrition.NewAnalyzer(router), f.meals, nil)
 	now := f.now
 	f.seedMeal(t, "U1", "麵包", 250, now.Add(-2*time.Hour))
 	f.seedMeal(t, "U1", "沙拉", 120, now.Add(-1*time.Hour))
 	return f, counter
+}
+
+// withBudgetIntent [F1204-04] 接上意圖分類器（走同一個假供應商，額度與計數照常）：AI 先判斷的額度測試用.
+func withBudgetIntent(f *editFixture, p *budgetProvider) {
+	f.h.WithIntent(intent.New(ai.NewRouter(&ai.Settings{TextOrder: []string{"groq"}}, p)))
 }
 
 // lastReplyTexts 最後一則回覆裡所有 text 訊息（整句比對用）.
@@ -333,5 +344,41 @@ func TestPhotoEventCarriesMessageBudget(t *testing.T) {
 	}
 	if c.canSpendLeft {
 		t.Errorf("photo event: CanSpend after %d takes = true, want false (no per-message budget on the event ctx)", ai.MessageCalls)
+	}
+}
+
+// [F1204-04] AI 先判斷的最壞訊息：分類 1 + 規劃器 1（重問被額度擋下）+ 問答 1 = 3 次 = ai.MessageCalls；問答仍有額度（前置最多 2 次）.
+func TestAIFirstWorstCaseUsesThreeCompletes(t *testing.T) {
+	p := newBudgetProvider()
+	p.intentAnswer = answerJSON("edit_record", "", "high")
+	p.plans = []string{planNoneWithCandidates, planNoneWithCandidates}
+	p.qa = []string{budgetQAAnswer}
+	f := newBudgetFixture(t, p)
+	withBudgetIntent(f, p)
+
+	f.sayAs(t, "U1", worstCaseText)
+
+	if p.totalCalls() != 3 || p.count("intent") != 1 || p.count("plan") != 1 || p.count("qa") != 1 {
+		t.Errorf("total=%d intent=%d plan=%d qa=%d, want 3/1/1/1", p.totalCalls(), p.count("intent"), p.count("plan"), p.count("qa"))
+	}
+	if p.count("meal") != 0 {
+		t.Errorf("meal estimate calls = %d, want 0", p.count("meal"))
+	}
+	if got := strings.Join(lastReplyTexts(t, f), "\n"); !strings.Contains(got, "清淡一點的蛋白質") {
+		t.Errorf("the assistant must still answer after classification and planner used the pre-final budget, got %q", got)
+	}
+}
+
+// [F1204-04] 分類用掉 1 次後問答首輪失敗：還有額度，重試發生（分類 1 + 問答 2 = 3）.
+func TestAIFirstQARetryStillWithinThree(t *testing.T) {
+	p := newBudgetProvider()
+	p.qa = []string{"", budgetQAAnswer}
+	f := newBudgetFixture(t, p)
+	withBudgetIntent(f, p)
+
+	f.sayAs(t, "U1", "你覺得人生的意義是什麼呢")
+
+	if p.count("intent") != 1 || p.count("qa") != 2 || p.totalCalls() != 3 {
+		t.Errorf("intent=%d qa=%d total=%d, want 1/2/3", p.count("intent"), p.count("qa"), p.totalCalls())
 	}
 }

@@ -14,9 +14,13 @@ const (
 	// 逾時上限 40 秒：看圖先例（webhook/handler.go 的 40 秒）且小於事件 55 秒期限.
 	minStrengthAITimeoutSeconds = 5
 	maxStrengthAITimeoutSeconds = 40
+	// [F1204-08] 意圖分類階段逾時 2–10 秒；空值或越界一律 5 秒（預設在程式內，yaml 不寫死）.
+	minIntentTimeoutSeconds     = 2
+	maxIntentTimeoutSeconds     = 10
+	defaultIntentTimeoutSeconds = 5
 )
 
-// LimitsConfig [F1203-24] 營運旋鈕：七個每日上限加重訓 AI 逾時；一律字串（環境變數只展開字串欄位），空 = 未設，用消費端預設.
+// LimitsConfig [F1203-24] 營運旋鈕：六個每日上限加重訓 AI 逾時；一律字串（環境變數只展開字串欄位），空 = 未設，用消費端預設.
 // 驗證見 sanitizeLimits.
 type LimitsConfig struct {
 	QADaily                  string `yaml:"qa_daily"`
@@ -24,15 +28,16 @@ type LimitsConfig struct {
 	IntentDaily              string `yaml:"intent_daily"`
 	MealTextDaily            string `yaml:"meal_text_daily"`
 	RecordEditDaily          string `yaml:"record_edit_daily"`
-	GeocodeDaily             string `yaml:"geocode_daily"`
 	StrengthDaily            string `yaml:"strength_daily"`
 	StrengthAITimeoutSeconds string `yaml:"strength_ai_timeout_seconds"`
+	IntentTimeoutSeconds     string `yaml:"intent_timeout_seconds"`
 }
 
 // LimitsSettings [F1203-24] 有型別的上限設定；零值 = 未設或無效，由消費端補預設.
 type LimitsSettings struct {
-	QADaily, PhotoDaily, IntentDaily, MealTextDaily, RecordEditDaily, GeocodeDaily, StrengthDaily int64
-	StrengthAITimeout                                                                             time.Duration
+	QADaily, PhotoDaily, IntentDaily, MealTextDaily, RecordEditDaily, StrengthDaily int64
+	StrengthAITimeout                                                               time.Duration
+	IntentTimeout                                                                   time.Duration
 }
 
 // limitsField [F1203-24] 一個欄位：yaml key、欄位指標、合法範圍.
@@ -52,11 +57,14 @@ func limitsFields() []limitsField {
 		daily("intent_daily", func(l *LimitsConfig) *string { return &l.IntentDaily }),
 		daily("meal_text_daily", func(l *LimitsConfig) *string { return &l.MealTextDaily }),
 		daily("record_edit_daily", func(l *LimitsConfig) *string { return &l.RecordEditDaily }),
-		daily("geocode_daily", func(l *LimitsConfig) *string { return &l.GeocodeDaily }),
 		daily("strength_daily", func(l *LimitsConfig) *string { return &l.StrengthDaily }),
 		{
 			"strength_ai_timeout_seconds", func(l *LimitsConfig) *string { return &l.StrengthAITimeoutSeconds },
 			minStrengthAITimeoutSeconds, maxStrengthAITimeoutSeconds,
+		},
+		{
+			"intent_timeout_seconds", func(l *LimitsConfig) *string { return &l.IntentTimeoutSeconds },
+			minIntentTimeoutSeconds, maxIntentTimeoutSeconds,
 		},
 	}
 }
@@ -93,14 +101,18 @@ func (c *LimitsConfig) Settings() LimitsSettings {
 		got, _ := parseLimit(v, lo, hi)
 		return int64(got)
 	}
+	intentTimeout := n(c.IntentTimeoutSeconds, minIntentTimeoutSeconds, maxIntentTimeoutSeconds)
+	if intentTimeout == 0 { // 空值與越界（已被當未設）一律 5 秒
+		intentTimeout = defaultIntentTimeoutSeconds
+	}
 	return LimitsSettings{
 		QADaily:           n(c.QADaily, minDailyLimit, maxDailyLimit),
 		PhotoDaily:        n(c.PhotoDaily, minDailyLimit, maxDailyLimit),
 		IntentDaily:       n(c.IntentDaily, minDailyLimit, maxDailyLimit),
 		MealTextDaily:     n(c.MealTextDaily, minDailyLimit, maxDailyLimit),
 		RecordEditDaily:   n(c.RecordEditDaily, minDailyLimit, maxDailyLimit),
-		GeocodeDaily:      n(c.GeocodeDaily, minDailyLimit, maxDailyLimit),
 		StrengthDaily:     n(c.StrengthDaily, minDailyLimit, maxDailyLimit),
 		StrengthAITimeout: time.Duration(n(c.StrengthAITimeoutSeconds, minStrengthAITimeoutSeconds, maxStrengthAITimeoutSeconds)) * time.Second,
+		IntentTimeout:     time.Duration(intentTimeout) * time.Second,
 	}
 }

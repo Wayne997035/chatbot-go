@@ -107,6 +107,7 @@ func TestMorningNoonEveningRuleRoute(t *testing.T) {
 	ans := multiJ(mealJ("breakfast", 0, foodJ("蛋餅", 300)), mealJ("lunch", 0, foodJ("便當", 700)), mealJ("dinner", 0, foodJ("滷肉飯", 600)))
 	f, ic := newMealIntentFixture(t, answerJSON("none", "", "high"), ans)
 	ic.failNow = true
+	f.h.WithIntent(nil) // [F1204-04] 規則記多餐是退路行為；AI 開啟時由分類器判斷（T3a）
 	f.setNow(t, "2026-03-04 20:00")
 
 	f.say(t, "早上吃了蛋餅，中午吃了便當，晚上吃了滷肉飯")

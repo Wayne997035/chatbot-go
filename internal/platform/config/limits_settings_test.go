@@ -34,16 +34,20 @@ func TestLimitsSettingsValid(t *testing.T) {
 		{"daily upper bound", LimitsConfig{PhotoDaily: "10000"}, LimitsSettings{PhotoDaily: 10000}},
 		{"timeout lower bound", LimitsConfig{StrengthAITimeoutSeconds: "5"}, LimitsSettings{StrengthAITimeout: 5 * time.Second}},
 		{"timeout upper bound", LimitsConfig{StrengthAITimeoutSeconds: "40"}, LimitsSettings{StrengthAITimeout: 40 * time.Second}},
-		{"surrounding spaces", LimitsConfig{GeocodeDaily: " 7 "}, LimitsSettings{GeocodeDaily: 7}},
+		{"surrounding spaces", LimitsConfig{RecordEditDaily: " 7 "}, LimitsSettings{RecordEditDaily: 7}},
 		{"all fields distinct", LimitsConfig{
 			QADaily: "11", PhotoDaily: "12", IntentDaily: "13", MealTextDaily: "14",
-			RecordEditDaily: "15", GeocodeDaily: "16", StrengthDaily: "17", StrengthAITimeoutSeconds: "18",
-		}, LimitsSettings{QADaily: 11, PhotoDaily: 12, IntentDaily: 13, MealTextDaily: 14, RecordEditDaily: 15, GeocodeDaily: 16, StrengthDaily: 17, StrengthAITimeout: 18 * time.Second}},
+			RecordEditDaily: "15", StrengthDaily: "17", StrengthAITimeoutSeconds: "18", IntentTimeoutSeconds: "9",
+		}, LimitsSettings{QADaily: 11, PhotoDaily: 12, IntentDaily: 13, MealTextDaily: 14, RecordEditDaily: 15, StrengthDaily: 17, StrengthAITimeout: 18 * time.Second, IntentTimeout: 9 * time.Second}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.cfg.Settings(); got != tc.want {
-				t.Errorf("Settings() = %+v, want %+v", got, tc.want)
+			want := tc.want
+			if want.IntentTimeout == 0 {
+				want.IntentTimeout = 5 * time.Second // [F1204-08] 分類逾時未設 = 5 秒
+			}
+			if got := tc.cfg.Settings(); got != want {
+				t.Errorf("Settings() = %+v, want %+v", got, want)
 			}
 		})
 	}
@@ -55,8 +59,11 @@ func TestLimitsSettingsInvalidWarnsWithoutValue(t *testing.T) {
 	dailyBad := []string{"abc", "0", "-5", "1.5", "10001", leak}
 	for _, f := range limitsFields() {
 		bad := dailyBad
-		if f.min == minStrengthAITimeoutSeconds {
+		switch f.key {
+		case "strength_ai_timeout_seconds":
 			bad = []string{"4", "41", "abc", leak}
+		case "intent_timeout_seconds":
+			bad = []string{"1", "11", "0", "abc", leak}
 		}
 		for _, v := range bad {
 			t.Run(f.key+"="+v, func(t *testing.T) {
@@ -64,8 +71,8 @@ func TestLimitsSettingsInvalidWarnsWithoutValue(t *testing.T) {
 				c := &Config{}
 				*f.ptr(&c.Limits) = v
 
-				if got := c.Limits.Settings(); got != (LimitsSettings{}) {
-					t.Errorf("Settings() = %+v, want zero for invalid %q", got, v)
+				if got := c.Limits.Settings(); got != (LimitsSettings{IntentTimeout: 5 * time.Second}) {
+					t.Errorf("Settings() = %+v, want only the 5s intent timeout default for invalid %q", got, v)
 				}
 				sanitizeLimits(c)
 
@@ -103,7 +110,8 @@ func TestProductionYAMLMapsLimitsEnv(t *testing.T) {
 	}
 	vars := []string{
 		"LIMIT_QA_DAILY", "LIMIT_PHOTO_DAILY", "LIMIT_INTENT_DAILY", "LIMIT_MEAL_TEXT_DAILY",
-		"LIMIT_RECORD_EDIT_DAILY", "LIMIT_GEOCODE_DAILY", "LIMIT_STRENGTH_DAILY", "LIMIT_STRENGTH_AI_TIMEOUT_SECONDS",
+		"LIMIT_RECORD_EDIT_DAILY", "LIMIT_STRENGTH_DAILY", "LIMIT_STRENGTH_AI_TIMEOUT_SECONDS",
+		"LIMIT_INTENT_TIMEOUT_SECONDS",
 	}
 	parse := func() LimitsConfig {
 		c := &Config{}
@@ -114,7 +122,7 @@ func TestProductionYAMLMapsLimitsEnv(t *testing.T) {
 		return c.Limits
 	}
 	asSlice := func(l LimitsConfig) []string {
-		return []string{l.QADaily, l.PhotoDaily, l.IntentDaily, l.MealTextDaily, l.RecordEditDaily, l.GeocodeDaily, l.StrengthDaily, l.StrengthAITimeoutSeconds}
+		return []string{l.QADaily, l.PhotoDaily, l.IntentDaily, l.MealTextDaily, l.RecordEditDaily, l.StrengthDaily, l.StrengthAITimeoutSeconds, l.IntentTimeoutSeconds}
 	}
 	want := make([]string, len(vars))
 	for i, k := range vars {
@@ -168,13 +176,44 @@ limits:
 	if err != nil {
 		t.Fatalf("Load must not fail on bad limits: %v", err)
 	}
-	if got := c.Limits.Settings(); got != (LimitsSettings{StrengthDaily: 5}) {
-		t.Errorf("Settings() = %+v, want only StrengthDaily=5", got)
+	if got := c.Limits.Settings(); got != (LimitsSettings{StrengthDaily: 5, IntentTimeout: 5 * time.Second}) {
+		t.Errorf("Settings() = %+v, want only StrengthDaily=5 (plus the 5s intent timeout default)", got)
 	}
 	if c.Limits.QADaily != "" || c.Limits.StrengthAITimeoutSeconds != "" {
 		t.Errorf("invalid fields not cleared: %+v", c.Limits)
 	}
 	if n := len(limitsLines(logs.String())); n != 2 {
 		t.Errorf("limits warn lines = %d, want 2", n)
+	}
+}
+
+// [F1204-08] limits.intent_timeout_seconds：範圍 2–10；空值與越界一律回 5 秒（越界另 warn 一行、不含原值）.
+func TestLimitsSettingsIntentTimeout(t *testing.T) {
+	tests := []struct {
+		name     string
+		in       string
+		want     time.Duration
+		wantWarn int
+	}{
+		{"lower bound", "2", 2 * time.Second, 0},
+		{"middle", "7", 7 * time.Second, 0},
+		{"upper bound", "10", 10 * time.Second, 0},
+		{"empty means 5s", "", 5 * time.Second, 0},
+		{"below range falls back to 5s", "1", 5 * time.Second, 1},
+		{"above range falls back to 5s", "11", 5 * time.Second, 1},
+		{"not a number falls back to 5s", "abc", 5 * time.Second, 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			c := &Config{Limits: LimitsConfig{IntentTimeoutSeconds: tc.in}}
+			sanitizeLimits(c)
+			if got := c.Limits.Settings().IntentTimeout; got != tc.want {
+				t.Errorf("IntentTimeout = %v, want %v", got, tc.want)
+			}
+			if n := len(limitsLines(logs.String())); n != tc.wantWarn {
+				t.Errorf("warn lines = %d, want %d", n, tc.wantWarn)
+			}
+		})
 	}
 }

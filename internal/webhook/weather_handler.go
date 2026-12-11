@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"chatbot-go/internal/conversation"
+	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/geocoding"
 	"chatbot-go/internal/models"
 	"chatbot-go/internal/redact"
@@ -112,10 +113,6 @@ func unitEnd(rs []rune, i int) int {
 }
 
 const (
-	// barePlaceDailyLimit [F38-07] 單打短文字每人每天送地名服務的次數：修改前同一批訊息要先過意圖 AI（intentDailyLimit 60），維持同等上限.
-	barePlaceDailyLimit = 60
-	// barePlaceGeocodeTimeout [F38-07] 單打短文字等地名服務（含排全服務共用的 1 req/s 限速）的上限；實測單次 216–793ms.
-	barePlaceGeocodeTimeout = 2 * time.Second
 	// intentGeocodeTimeout [F39-01] 意圖路徑（「X天氣」）等地名服務的上限；逾時照舊往下走.
 	intentGeocodeTimeout = 10 * time.Second
 	// geocodeLoadingDelay [F39-02] 地名查詢超過這個時間還沒回來，先送「輸入中」動畫；快取命中的常打短字不多付一趟 LINE API.
@@ -126,7 +123,7 @@ const (
 	geocodeLoadingCallTimeout = time.Second
 )
 
-// geocodeMode [F38-02] replyWeatherQuery 對地名服務（geocoding）的用法；一個參數三種意思，不用兩個 bool.
+// geocodeMode [F38-02] replyWeatherQuery 對地名服務（geocoding）的用法.
 type geocodeMode int
 
 const (
@@ -134,13 +131,10 @@ const (
 	geocodeOff geocodeMode = iota
 	// geocodeExtracted 意圖 AI 抽出的地名（「陽明山天氣」→「陽明山」）：唯一且非公車站結果直接回天氣.
 	geocodeExtracted
-	// geocodeBareText 使用者單打的短文字（天母、陽明山）：只留區域或景點類結果，一律出選項卡.
-	geocodeBareText
 )
 
 // replyWeatherQuery 依序用精確、模糊、geocoding 比對地名並回覆天氣；回傳 true 表示已回覆.
-// [F30-66] 打字原文預設只走精確與模糊；[F38-02] stepWeather 對 2–8 字、不含意圖提示字的單打短文字傳 geocodeBareText
-// （只認區域或景點類結果，「平安」「幸福」這類一般詞只回車站、站牌，不會出卡）；意圖 AI 抽出的地名（stepIntent）傳 geocodeExtracted.
+// [F30-66] 打字原文只走精確與模糊（geocodeOff）；[F1204-09] 使用者直接打的短文字不再送地名服務；意圖 AI 抽出的地名（intentWeatherQuery）傳 geocodeExtracted.
 func (h *WebhookHandler) replyWeatherQuery(ctx context.Context, userID, text, replyToken string, mode geocodeMode) bool {
 	// 精確比對
 	forecasts, err := h.weatherLookup.ByDistrict(ctx, text)
@@ -171,9 +165,12 @@ func (h *WebhookHandler) replyWeatherQuery(ctx context.Context, userID, text, re
 	if h.geocoder != nil {
 		switch mode {
 		case geocodeExtracted:
+			// [F1207-01] 地名帶身體數值（「體重70公斤」「65公斤」）不外送第三方地名服務、也不寫地名快取；
+			// 回 false = 交回呼叫端既有出口（intentWeatherQuery 回 false → 問答）.
+			if fitness.HasBodyData(text) {
+				return false
+			}
 			return h.handleGeocodingFallback(ctx, userID, text, replyToken)
-		case geocodeBareText:
-			return h.handleBarePlaceGeocode(ctx, userID, text, replyToken)
 		case geocodeOff:
 		}
 	}
@@ -268,7 +265,7 @@ func (h *WebhookHandler) geocodeLoadingDelayOrDefault() time.Duration {
 // 因為 handleEventSafely 的 recover 罩不到新 goroutine，panic 轉成錯誤，呼叫端照出錯路徑往下.
 // StartLoading 用自己的短期限 ctx（由事件 ctx 派生），且地名結果提早到達也不取消它：取消會讓動畫請求半途中止，「動畫先於回覆」就失效.
 func (h *WebhookHandler) geocodeWithLoading(ctx, gctx context.Context, userID, text string) ([]geocoding.GeocodeResult, error) {
-	// [F40-02] 兩條呼叫路徑（意圖、單打）都經過這裡：把帳號放進 ctx，geocoding 層據此讓同一帳號同時只有一個未命中快取的查詢佔共用限速.
+	// [F40-02] 地名服務的呼叫都經過這裡（直接打地名的路徑已刪，現在只剩意圖路徑）：把帳號放進 ctx，geocoding 層據此讓同一帳號同時只有一個未命中快取的查詢佔共用限速.
 	// userID 只放 ctx，不進 log 與錯誤字串.
 	gctx = geocoding.WithGateKey(gctx, userID)
 	ch := make(chan geocodeOutcome, 1)
@@ -336,12 +333,12 @@ func (h *WebhookHandler) handleGeocodingFallback(ctx context.Context, userID, te
 		return true
 
 	default:
-		h.replyGeocodeCandidates(ctx, userID, replyToken, results, "") // 意圖路徑的卡不加「不是要查天氣」
+		h.replyGeocodeCandidates(ctx, userID, replyToken, results)
 		return true
 	}
 }
 
-// replyGeocodeForecast 地名服務的唯一結果直接回該區天氣（意圖路徑唯一結果與 [F39-18] 單打路徑唯一區域類選項共用）.
+// replyGeocodeForecast 地名服務的唯一結果直接回該區天氣（意圖路徑）.
 func (h *WebhookHandler) replyGeocodeForecast(ctx context.Context, userID, replyToken string, r geocoding.GeocodeResult) {
 	forecast, err := h.weatherLookup.ByCityAndDistrict(ctx, r.City, r.District)
 	if err != nil {
@@ -356,54 +353,9 @@ func (h *WebhookHandler) replyGeocodeForecast(ctx context.Context, userID, reply
 	h.replyForecast(ctx, userID, replyToken, forecast) // [F44-09] user 不要秀出 OpenStreetMap 來源標示
 }
 
-// handleBarePlaceGeocode [F38-02][F38-09][F39-18] 單打短文字的地名服務查詢：有 Area（區域或景點類）結果時只看 Area
-// （陽明山不看公車站）—— 只剩 1 個且不是只有公車站就沒得選，直接回該區天氣（天母→士林區、陽明山→北投區）；
-// 2 個以上出選項卡. 沒有 Area 時列全部結果出卡（含只有 1 筆：幸福、鹿港這類可能不是地名）. 卡的最下面多一顆「不是要查天氣」.
-// 0 筆或地名服務出錯回 false，後面的步驟照舊.
-// [F38-07] 這條路是「猜它可能是地名」：每人每天最多 barePlaceDailyLimit 次、每次最多等 barePlaceGeocodeTimeout，
-// 超過都照舊往下 —— 一個人連發短訊息不能佔滿全服務共用的 Nominatim 限速（1 req/s）與事件 worker.
-func (h *WebhookHandler) handleBarePlaceGeocode(ctx context.Context, userID, text, replyToken string) bool {
-	if !h.withinDailyLimit(ctx, "geocode:count", userID, h.limits.geocode()) {
-		return false
-	}
-	gctx, cancel := context.WithTimeout(ctx, barePlaceGeocodeTimeout)
-	defer cancel()
-	results, err := h.geocodeWithLoading(ctx, gctx, userID, text)
-	if err != nil {
-		// [F24-95][F38-06] 只記字數，錯誤過 redact.Error（可能夾帶 q=原文 的 URL）；出錯或逾時照舊往下，不回錯誤句.
-		slog.Error("geocode bare place failed", "query_len", utf8.RuneCountInString(text), "error", redact.Error(err))
-		return false
-	}
-	areas := make([]geocoding.GeocodeResult, 0, len(results))
-	for _, r := range results {
-		if r.Area {
-			areas = append(areas, r)
-		}
-	}
-	if len(areas) == 1 && !areas[0].NeedsConfirm {
-		h.replyGeocodeForecast(ctx, userID, replyToken, areas[0])
-		return true
-	}
-	if len(areas) == 0 {
-		areas = results
-	}
-	if len(areas) == 0 {
-		return false
-	}
-	// [F38-09] 「不是要查天氣」要有問答可退：AI 問答停用時不放（點了只會回天氣查無句）.
-	notWeather := text
-	if h.assistant == nil {
-		notWeather = ""
-	}
-	h.replyGeocodeCandidates(ctx, userID, replyToken, areas, notWeather)
-	return true
-}
-
-// replyGeocodeCandidates 把地名服務的候選存成 TypeLocationClarify 狀態並回候選選項卡（handleGeocodingFallback 與 handleBarePlaceGeocode 共用）.
-// [F38-09] notWeatherQuery 非空（單打路徑傳使用者原文）時，卡片最下面多一顆「不是要查天氣」；空字串 = 不加（意圖路徑）.
-// 這顆按鈕不是地點，不進對話狀態的候選清單.
+// replyGeocodeCandidates 把地名服務的候選存成 TypeLocationClarify 狀態並回候選選項卡（handleGeocodingFallback 用，意圖路徑）.
 func (h *WebhookHandler) replyGeocodeCandidates(
-	ctx context.Context, userID, replyToken string, results []geocoding.GeocodeResult, notWeatherQuery string,
+	ctx context.Context, userID, replyToken string, results []geocoding.GeocodeResult,
 ) {
 	convCandidates := make([]conversation.CandidateLocation, 0, len(results))
 	for _, r := range results {
@@ -437,30 +389,10 @@ func (h *WebhookHandler) replyGeocodeCandidates(
 		altText = candidateConfirmAltText
 	}
 	card := buildCandidateFlexMessage(convCandidates)
-	if notWeatherQuery != "" {
-		addNotWeatherButton(card, notWeatherQuery)
-	}
 	_ = h.line.ReplyFlex(ctx, replyToken, altText, card)
 }
 
-// notWeatherLabel [F38-09] 單打地名卡最下面的退路按鈕：點了送「問 <原文>」走既有問答.
-const notWeatherLabel = "不是要查天氣"
-
-// addNotWeatherButton [F38-09] 在 buildCandidateFlexMessage 的卡片最下面附「不是要查天氣」message 按鈕（送 askPrefixes[0] + 原文）.
-func addNotWeatherButton(card *models.BubbleContainer, original string) {
-	card.Footer.Contents = append(card.Footer.Contents, models.ButtonComponent{
-		Type:   "button",
-		Style:  "secondary",
-		Height: "sm",
-		Action: &models.MessageAction{
-			Type:  actionTypeMessage,
-			Label: notWeatherLabel,
-			Text:  askPrefixes[0] + original,
-		},
-	})
-}
-
-// candidateConfirmAltText [F241-14][F38-02] 只有一個候選（只來自公車站，或單打地名只有一個區域）時的通知文字.
+// candidateConfirmAltText [F241-14][F38-02] 只有一個候選（只來自公車站，或意圖抽出的地名只有一個區域）時的通知文字.
 const candidateConfirmAltText = "找到一個符合的地點，請確認"
 
 // buildCandidateFlexMessage [F24-03] 產生候選地點選擇 Flex Message.

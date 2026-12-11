@@ -181,21 +181,32 @@ func (r *Router) configuredCount(names []string) int {
 	return n
 }
 
-// walk 嘗試一家供應商的候選模型，最多把 res.Attempts 用到 ceiling；回傳空字串表示這家沒有可用回答.
-func (r *Router) walk(ctx context.Context, p Provider, req *Request, res *Result, ceiling, later int) (text, model string) {
-	capability := req.Capability()
-	// 所有時間比較都用 r.now 這個時鐘；呼叫端 ctx 的期限換算成「還剩多久」再放進來.
-	attemptTimeout, budget := r.settings.AttemptTimeout, r.settings.ProviderBudget
+// attemptLimits 這家供應商這次請求的單次上限與每家預算（呼叫端期限由 walk 另外套，仍優先）.
+func (r *Router) attemptLimits(p Provider, req *Request) (attemptTimeout, budget time.Duration) {
+	attemptTimeout, budget = r.settings.AttemptTimeout, r.settings.ProviderBudget
 	if lp, ok := p.(limitsProvider); ok {
 		// [F33-07] Claude 自帶 25s/25s：付費問答模型回答較慢，不套 8s/10s；呼叫端期限仍在下面優先.
 		attemptTimeout, budget = lp.Limits()
 	}
-	if capability == Vision { // [F40-92] 看圖單次與每家預算至少 15 秒
+	if req.Capability() == Vision { // [F40-92] 看圖單次與每家預算至少 15 秒
 		// 每家預算也跟著放寬，否則 10 秒預算會先截斷 15 秒的單次.
 		attemptTimeout, budget = max(attemptTimeout, visionAttemptTimeout), max(budget, visionAttemptTimeout)
 	}
 	// [F1209-22] 呼叫端要求的時限下限：單次與每家預算取較大者（呼叫端期限仍在下面優先）.
 	attemptTimeout, budget = max(attemptTimeout, req.MinAttempt), max(budget, req.MinAttempt)
+	// [F1204-06] 這次請求自帶的單次上限（分類 2.5 秒）：只縮短不放寬，看圖放寬與上面的下限之後再套，卡死的第一家才不吃光階段預算.
+	// 下限（查紀錄）與上限（分類）沒有呼叫端同時設；兩者都設時上限勝出.
+	if req.AttemptTimeout > 0 && req.AttemptTimeout < attemptTimeout {
+		attemptTimeout = req.AttemptTimeout
+	}
+	return attemptTimeout, budget
+}
+
+// walk 嘗試一家供應商的候選模型，最多把 res.Attempts 用到 ceiling；回傳空字串表示這家沒有可用回答.
+func (r *Router) walk(ctx context.Context, p Provider, req *Request, res *Result, ceiling, later int) (text, model string) {
+	capability := req.Capability()
+	// 所有時間比較都用 r.now 這個時鐘；呼叫端 ctx 的期限換算成「還剩多久」再放進來.
+	attemptTimeout, budget := r.attemptLimits(p, req)
 	deadline := r.now().Add(budget)
 	if d, ok := ctx.Deadline(); ok {
 		if callerDeadline := r.now().Add(time.Until(d)); callerDeadline.Before(deadline) {

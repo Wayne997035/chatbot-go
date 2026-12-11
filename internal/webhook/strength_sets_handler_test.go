@@ -289,7 +289,7 @@ func wpStrengthAnswerCases(t *testing.T) {
 		if reply := replyTextOf(t, f.api.lastReply(t)); !strings.Contains(reply, erasedMessage) {
 			t.Errorf("reply = %s, want erasedMessage", reply)
 		}
-		if n := fake.sets("conv:"); n != 0 || fake.has("conv:U1") {
+		if n := fake.convSets(); n != 0 || fake.has("conv:U1") {
 			t.Errorf("SET conv:* count = %d, conv:U1 present = %v, want 0/false (the pre-check must stop the write)", n, fake.has("conv:U1"))
 		}
 		if len(f.workouts.Items) != 0 {
@@ -470,7 +470,7 @@ func TestOneRepAndRepsOnly(t *testing.T) {
 }
 
 // wpStrengthIntentFixture 重訓 fixture 加上固定結果的意圖分類器（只有分類器是假的，其餘照真實路由）.
-func wpStrengthIntentFixture(t *testing.T, res *intent.Result, answers ...string) (*strengthFixture, *fakeClassifier) {
+func wpStrengthIntentFixture(t *testing.T, res *intent.Decision, answers ...string) (*strengthFixture, *fakeClassifier) {
 	t.Helper()
 	f := newStrengthFixture(t, answers...)
 	fc := &fakeClassifier{res: *res}
@@ -479,9 +479,9 @@ func wpStrengthIntentFixture(t *testing.T, res *intent.Result, answers ...string
 }
 
 // wpStrengthLogWorkout 分類器判成「記運動、高信心」.
-var wpStrengthLogWorkout = &intent.Result{Intent: intent.LogWorkout, Confidence: intent.ConfidenceHigh}
+var wpStrengthLogWorkout = &intent.Decision{Intent: intent.LogWorkout, Confidence: intent.ConfidenceHigh}
 
-// [F1203-57] 含時段字的重訓句：意圖判成記運動時走重訓路徑；餐點、問句、修改句、未來計畫不記成重訓（規格 Input table 45-49、M20）.
+// [F1203-57] 含時段字的重訓句：意圖判成記運動時走重訓路徑；含問句字且 also_ask 為真的句子（W47）記一筆並回答；餐點句與未來計畫不記成重訓，修改句改由 edit_record 決策處理、不會被記成新紀錄.
 func TestTimeOfDayLiftViaIntent(t *testing.T) {
 	const lift = "今天下午臥推 50公斤 5下"
 	t.Run("row45 log_workout records via the lift path", func(t *testing.T) {
@@ -495,7 +495,7 @@ func TestTimeOfDayLiftViaIntent(t *testing.T) {
 		}
 	})
 	t.Run("M20 intent none falls to the assistant", func(t *testing.T) {
-		f, fc := wpStrengthIntentFixture(t, &intent.Result{Intent: intent.None, Confidence: intent.ConfidenceHigh}, wpStrengthSquatAnswer)
+		f, fc := wpStrengthIntentFixture(t, &intent.Decision{Intent: intent.None, Confidence: intent.ConfidenceHigh}, wpStrengthSquatAnswer)
 		f.send(t, lift)
 		if len(f.workouts.Items) != 0 || len(f.profiles.Items) != 0 || len(f.qa.asked) != 1 || f.fake.callCount() != 0 || len(fc.remaining) != 1 {
 			t.Errorf("workouts=%d profiles=%d qa=%d strengthAI=%d intent=%d, want 0/0/1/0/1",
@@ -507,10 +507,13 @@ func TestTimeOfDayLiftViaIntent(t *testing.T) {
 		f.send(t, "晚上吃了雞胸肉 深蹲 3組")
 		wpStrengthNothingRecorded(t, f)
 	})
-	t.Run("row47 question is not recorded as a lift", func(t *testing.T) {
-		f, _ := wpStrengthIntentFixture(t, wpStrengthLogWorkout, wpStrengthSquatAnswer)
+	t.Run("row47 W47 question with also_ask records one lift and answers", func(t *testing.T) {
+		f, _ := wpStrengthIntentFixture(t, &intent.Decision{Intent: intent.LogWorkout, Confidence: intent.ConfidenceHigh, AlsoAsk: true}, wpStrengthSquatAnswer)
 		f.send(t, "下午臥推 50公斤 5下 熱量多少？")
-		wpStrengthNothingRecorded(t, f)
+		f.oneWorkout(t)
+		if len(f.qa.asked) != 1 {
+			t.Errorf("qa=%d, want 1 answer", len(f.qa.asked))
+		}
 	})
 	t.Run("row49 tomorrow plan is rejected", func(t *testing.T) {
 		f, _ := wpStrengthIntentFixture(t, wpStrengthLogWorkout, wpStrengthSquatAnswer)
@@ -519,7 +522,7 @@ func TestTimeOfDayLiftViaIntent(t *testing.T) {
 	})
 	for i, text := range []string{"中午深蹲改成 5組", "晚上深蹲改成 3組"} {
 		t.Run(fmt.Sprintf("M20-edit-%d edit sentence is not recorded as a new lift", i+1), func(t *testing.T) {
-			f, _ := wpStrengthIntentFixture(t, wpStrengthLogWorkout, wpStrengthSquatAnswer)
+			f, _ := wpStrengthIntentFixture(t, &intent.Decision{Intent: intent.EditRecord, Confidence: intent.ConfidenceHigh}, wpStrengthSquatAnswer)
 			f.send(t, text)
 			wpStrengthNothingRecorded(t, f)
 		})

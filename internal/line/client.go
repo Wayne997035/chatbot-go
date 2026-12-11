@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -43,8 +44,43 @@ func NewClient(cfg *Config, httpClient *http.Client) *Client {
 	return &Client{cfg: *cfg, http: httpClient}
 }
 
+// replyCaptureKey [F1204-21] ctx 裡回覆擷取器的 key.
+type replyCaptureKey struct{}
+
+// ReplyCapture [F1204-21] 把 Reply 的訊息存起來而不送出（記錄又問要把兩段回覆合成同一次 Reply）.
+type ReplyCapture struct {
+	mu   sync.Mutex
+	msgs []any
+}
+
+// WithReplyCapture [F1204-21] 回傳一個擷取 ctx：用它呼叫 Reply / ReplyText / ReplyFlex 只存訊息、不送出（Push 與 StartLoading 照常送出）；巢狀時最內層收到.
+func WithReplyCapture(ctx context.Context) (context.Context, *ReplyCapture) {
+	rc := &ReplyCapture{}
+	return context.WithValue(ctx, replyCaptureKey{}, rc), rc
+}
+
+// Messages [F1204-21] 依呼叫順序回傳擷取到的訊息（複本）.
+func (rc *ReplyCapture) Messages() []any {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	return append([]any(nil), rc.msgs...)
+}
+
+// replyCaptureFrom 取 ctx 上最內層的擷取器；沒有回 nil.
+func replyCaptureFrom(ctx context.Context) *ReplyCapture {
+	rc, _ := ctx.Value(replyCaptureKey{}).(*ReplyCapture)
+	return rc
+}
+
 // Reply 回覆一到五則訊息. 失敗會在這裡統一記錄（reply token 過期、訊息超過限制、429 等），呼叫端不必再各自記錄.
 func (c *Client) Reply(ctx context.Context, replyToken string, messages ...any) error {
+	// [F1204-21] 擷取 ctx：只存訊息、不送出（記錄又問由 composeAlsoAsk 把兩段回覆合成同一次 Reply）.
+	if rc := replyCaptureFrom(ctx); rc != nil {
+		rc.mu.Lock()
+		rc.msgs = append(rc.msgs, messages...)
+		rc.mu.Unlock()
+		return nil
+	}
 	err := c.post(ctx, c.cfg.ReplyURL, map[string]any{"replyToken": replyToken, "messages": messages})
 	if err != nil {
 		slog.Warn("LINE reply failed", "error", err)

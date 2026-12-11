@@ -127,6 +127,7 @@ func normalize(text string) string {
 }
 
 // Parse 寬鬆解析運動描述，例如「跑步5公里30分」「今天慢跑半小時」「重訓 1小時20分」「騎車 20k」.
+// 緊接在生活動詞後面的時段（睡了8小時、上班9小時）不算運動時間（決策 2acdaa11）；活動、距離、熱量照讀原句.
 func Parse(text string) *Parsed {
 	s := normalize(text)
 	p := &Parsed{}
@@ -148,9 +149,48 @@ func Parse(text string) *Parsed {
 		p.Calories = atof(m[1])
 		s = strings.Replace(s, m[0], " ", 1)
 	}
-	p.DurationMin = parseDuration(s)
+	p.DurationMin = parseDuration(withoutNonExerciseTime(s))
 	p.Activity = FindActivity(s)
 	return p
+}
+
+// nonExerciseLeadRe [F1204-33] 非運動的生活動詞（睡眠、上班、交通、久坐、讀書、看劇）加可選的助詞與空白.
+// 單字「坐」不收（「仰臥起坐」以它結尾），改收帶助詞或名詞的寫法；共、總共、花了、練、做等運動時間的標記也不收.
+var nonExerciseLeadRe = regexp.MustCompile(`(?:睡覺|睡眠|睡|躺|上班|加班|工作|開會|通勤|開車|坐車|搭車|坐了|坐著|讀書|念書|唸書|看書|追劇|看電視)(?:了|著)?\s*`)
+
+// leadingDurationLen [F1204-33] rest 一開頭（第 0 個字元起）就是時間樣式時回傳它的長度（位元組），否則回 0.
+// 樣式與順序同 parseDuration：半小時、小時、分鐘.
+func leadingDurationLen(rest string) int {
+	for _, re := range []*regexp.Regexp{reHalfHour, reHourMin, reMinutes} {
+		if loc := re.FindStringIndex(rest); len(loc) == 2 && loc[0] == 0 {
+			return loc[1]
+		}
+	}
+	return 0
+}
+
+// withoutNonExerciseTime [F1204-33] 把「生活動詞 + 緊接的時段」（睡了8小時、上班9小時）換成一個空白，其餘原樣保留；s 為 normalize 後的文字.
+// 動詞後面不是時段（上班前跑步30分鐘）不動；前面緊接「仰臥起」的「坐了」是運動詞加助詞，不是生活動詞，也不動.
+func withoutNonExerciseTime(s string) string {
+	var sb strings.Builder
+	last := 0
+	for _, loc := range nonExerciseLeadRe.FindAllStringIndex(s, -1) {
+		if loc[0] < last || strings.HasSuffix(s[:loc[0]], "仰臥起") {
+			continue
+		}
+		n := leadingDurationLen(s[loc[1]:])
+		if n == 0 {
+			continue
+		}
+		sb.WriteString(s[last:loc[0]])
+		sb.WriteString(" ")
+		last = loc[1] + n
+	}
+	if last == 0 {
+		return s
+	}
+	sb.WriteString(s[last:])
+	return sb.String()
 }
 
 func parseDuration(s string) float64 {

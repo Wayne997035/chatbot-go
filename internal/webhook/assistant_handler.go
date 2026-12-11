@@ -69,6 +69,12 @@ func (h *WebhookHandler) handleAskKeyword(ctx context.Context, userID, text, rep
 // answer 交給 AI 回答；沒有啟用時回覆查無地點（原本的行為）.
 // [F34-04] editTried = 這則訊息已叫過修改規劃器、沒有出確認卡；轉成問答的結構訊號，讓模型知道「沒有改到任何紀錄」.
 func (h *WebhookHandler) answer(ctx context.Context, userID, question, replyToken string, editTried bool) {
+	h.answerWith(ctx, userID, question, replyToken, assistant.Hints{EditTried: editTried})
+}
+
+// answerWith [F1204-21] answer 的本體，結構訊號整包由呼叫端帶入（記錄又問帶 Recorded）；回覆走 h.line.Reply*，
+// 合併回覆時由 composeAlsoAsk 用回覆擷取 ctx 呼叫它，不另寫第二份問答流程.
+func (h *WebhookHandler) answerWith(ctx context.Context, userID, question, replyToken string, hints assistant.Hints) {
 	if h.assistant == nil {
 		// [F38-04] AI 關閉的固定句：查不到請改打所在鄉鎮區或傳送位置（F38-10）；整句由 TestNoAssistantFallbackNamesDirectPlacesAndWeatherWord 釘住.
 		_ = h.line.ReplyText(ctx, replyToken, "找不到「"+question+"」的天氣資料，請改打所在鄉鎮區（如：大安區）或直接傳送位置", weatherQuickReplies()...)
@@ -82,7 +88,7 @@ func (h *WebhookHandler) answer(ctx context.Context, userID, question, replyToke
 	if err := h.line.StartLoading(ctx, userID, loadingSeconds); err != nil {
 		slog.Debug("start loading animation", "error", err)
 	}
-	reply, err := h.assistant.AnswerWith(ctx, userID, question, assistant.Hints{EditTried: editTried})
+	reply, err := h.assistant.AnswerWith(ctx, userID, question, hints)
 	if err != nil {
 		// [F36-01] 問答失敗（含額度用完沒重試）一律這句固定句，不外洩錯誤.
 		_ = h.line.ReplyText(ctx, replyToken, qaFailedMessage, weatherQuickReplies()...)

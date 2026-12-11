@@ -32,7 +32,7 @@ func helpQuickReplies() []models.QuickReplyItem {
 	}
 }
 
-// helpMessage 使用說明. [F30-65] 多一行說明可以用一般說法（由 stepIntent 處理）.
+// helpMessage 使用說明. [F30-65] 多一行說明可以用一般說法（由 AI 先判斷的分類步驟處理）.
 const helpMessage = "我可以幫你：\n" +
 	"🌤 查天氣：直接打縣市、鄉鎮區或景點（如：大安區、天母、日月潭）；查不到請改打所在鄉鎮區或傳送位置\n" +
 	"🍱 記飲食：拍照或直接打字（如：午餐吃了牛肉麵），估算熱量與營養素；「今日飲食」看今天吃了什麼\n" +

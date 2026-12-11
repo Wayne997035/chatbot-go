@@ -69,6 +69,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 type app struct {
 	echo             *echo.Echo
 	webhook          *webhook.WebhookHandler
+	userHandler      *user.UserHandler // [F1204-28] 管理員統計處理器（接線測試讀它的退路計數讀取器）
 	weatherHandler   *weather.WeatherHandler
 	weatherScheduler *weather.Scheduler
 	alertScheduler   *alert.Scheduler
@@ -170,7 +171,8 @@ func build(cfg *config.Config, db *mongo.Database, redisClient *redis.Client) (*
 		Health:  health.NewHealthHandler(dependencyChecks(db, redisClient)...).WithKeepAlive(redisKeepAlive(redisClient), time.Now),
 		Webhook: webhookHandler,
 		User: user.NewUserHandler(user.NewStatsStore(
-			userstore.NewUserRepository(db), alertsub.NewAlertSubRepository(db), profile.NewProfileRepository(db)), cwaLedger),
+			userstore.NewUserRepository(db), alertsub.NewAlertSubRepository(db), profile.NewProfileRepository(db)),
+			cwaLedger).WithIntentFallbacks(webhookHandler), // [F1204-28] 管理員統計讀退路原因計數
 		Weather: weather.NewWeatherHandler(repos.Weather, cfg).WithCWAClient(forecastClient),
 		Alert:   alert.NewAlertHandler(repos.AlertSub),
 	}
@@ -206,6 +208,7 @@ func build(cfg *config.Config, db *mongo.Database, redisClient *redis.Client) (*
 	return &app{
 		echo:             e,
 		webhook:          webhookHandler,
+		userHandler:      handlers.User,
 		weatherHandler:   handlers.Weather,
 		weatherScheduler: weatherScheduler,
 		alertScheduler:   alertScheduler,
@@ -288,12 +291,12 @@ func newStrengthParser(r *ai.Router) *fitness.StrengthParser {
 	return fitness.NewStrengthParser(r)
 }
 
-// limitsOf [F1203-24] 把設定檔的 limits 區段映射成 webhook.DailyLimits（七欄一一對應）；0 值交給 webhook 補預設.
+// limitsOf [F1203-24] 把設定檔的 limits 區段映射成 webhook.DailyLimits（六欄一一對應）；0 值交給 webhook 補預設.
 func limitsOf(c *config.LimitsConfig) webhook.DailyLimits {
 	s := c.Settings()
 	return webhook.DailyLimits{
 		Question: s.QADaily, Photo: s.PhotoDaily, Intent: s.IntentDaily, MealText: s.MealTextDaily,
-		RecordEdit: s.RecordEditDaily, Geocode: s.GeocodeDaily, Strength: s.StrengthDaily,
+		RecordEdit: s.RecordEditDaily, Strength: s.StrengthDaily, IntentTimeout: s.IntentTimeout,
 	}
 }
 

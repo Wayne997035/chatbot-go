@@ -172,10 +172,11 @@ func (f *hookRedis) has(key string) bool {
 	return ok
 }
 
-func (f *hookRedis) sets(prefix string) int {
+// convSets 對話狀態（"conv:" 前綴）被 SET 過的次數.
+func (f *hookRedis) convSets() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.setCount[prefix]
+	return f.setCount["conv:"]
 }
 
 func (f *hookRedis) DialHook(redis.DialHook) redis.DialHook {
@@ -320,7 +321,7 @@ func TestMealClarifyIsDroppedAfterErasure(t *testing.T) {
 	if fake.has("conv:U1") {
 		t.Error("conv:U1 must not exist in redis")
 	}
-	if n := fake.sets("conv:"); n != 0 {
+	if n := fake.convSets(); n != 0 {
 		t.Errorf("SET conv:* count = %d, want 0 (the pre-check must stop the write)", n)
 	}
 }
@@ -396,7 +397,7 @@ func TestFixThisArmedAfterErasureIsDropped(t *testing.T) {
 	if fake.has("conv:U1") {
 		t.Error("conv:U1 must not exist in redis")
 	}
-	if n := fake.sets("conv:"); n != 0 {
+	if n := fake.convSets(); n != 0 {
 		t.Errorf("SET conv:* count = %d, want 0 (the pre-check must stop the write)", n)
 	}
 

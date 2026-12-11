@@ -51,6 +51,9 @@ type Request struct {
 	Order []string
 	// Final 這是一則訊息的最後一步（只有問答設 true）；額度保證留 1 次給它. [F36-01]
 	Final bool
+	// AttemptTimeout 這次請求單次模型呼叫的上限（零值 = 不限制，沿用 Settings.AttemptTimeout 與供應商自帶上限）；
+	// 只會縮短、不會放寬：取它與路由器單次上限的較小者. 分類用 2.5 秒，卡死的第一家不吃光整個階段預算. [F1204-06]
+	AttemptTimeout time.Duration
 	// MinParamsB 模型參數量下限（單位 B）；名字判得出參數量且小於它的模型整個跳過；0 = 不過濾. [F1209-21]
 	MinParamsB float64
 	// MinAttempt 單次與每家時限的下限（呼叫端期限仍優先）；0 = 不放寬. [F1209-22]
