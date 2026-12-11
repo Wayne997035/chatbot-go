@@ -21,7 +21,7 @@ jobs:
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.26.11"
+          go-version: "1.26.12"
           # [SE41-01] setup-go restores with tar -P (actions/setup-go@40f1582 dist/setup/index.js:2635-2638), so a cache
           # entry saved by an earlier run of the same PR can write anywhere the runner can (module trees, go env, the
           # toolchain). [F42-01] secret-scan_test.sh pins the identity, order and keys of this job's first six steps
@@ -158,7 +158,7 @@ jobs:
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.26.11"
+          go-version: "1.26.12"
 
       - name: Integration tests
         env:
@@ -224,7 +224,7 @@ jobs:
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.26.11"
+          go-version: "1.26.12"
 
       - name: Check Node and Chrome versions
         run: |
