@@ -34,6 +34,14 @@ func TestParseDay(t *testing.T) {
 		{"SE48-05 masking must not glue a new day word 昨目前天", "昨目前天跑步 30 分鐘", 0, DayNone},
 		{"SE48-05 day word after a masked compound is kept", "提前日前天深蹲 3組", -2, DayOK},
 		{"SE48-05 known limitation: 目前 and 前天 share the 前 char", "項目前天深蹲 3組", 0, DayNone},
+		{"next week is future", "下週三跑步 30分鐘", 0, DayFuture},               // [F1211-06]
+		{"next week variant 下周", "下周三跑步 30分鐘", 0, DayFuture},              // [F1211-06]
+		{"next week synonym 下星期", "下星期三跑步 30分鐘", 0, DayFuture},            // [F1211-06]
+		{"next week synonym 下禮拜", "下禮拜三跑步 30分鐘", 0, DayFuture},            // [F1211-06]
+		{"next month is future", "下個月跑步 30分鐘", 0, DayFuture},              // [F1211-06]
+		{"下周 inside 樓下周邊 is a place", "樓下周邊跑步 30分鐘", 0, DayNone},          // [F1211-06]
+		{"bare weekday may be past", "週六跑步 30分鐘", 0, DayNone},             // [F1211-06]
+		{"yesterday and next week conflict", "昨天跑步 下週再跑", 0, DayConflict}, // [F1211-06]
 		{"future words mixed stay future", "明天 後天 跑步", 0, DayFuture},
 		{"past and future conflict", "昨天去划船 兩組,明天再來兩組", 0, DayConflict},
 		{"today and future conflict", "今天跑步 明天跑步", 0, DayConflict},

@@ -145,10 +145,11 @@ func LooksLikeQuestion(text string) bool {
 //   - 單獨的「等等」：「午餐吃了雞排、珍奶等等」是合法記錄，只收「等等」後接動作的五個詞；
 //   - 「昨天」「前天」「剛」「了」：過去式，絕不能進清單；
 //   - 「稍後」「晚點」：只出現在錯誤訊息文案，使用者輸入罕見；
-//   - 單字「想」「要」：「想必」「重要」「需要」會大量誤擋.
+//   - 單字「想」「要」：「想必」「重要」「需要」會大量誤擋；
+//   - [F1211-02] 單獨的「預計」：「跑步 30分鐘 比預計快」是已完成句，只收後接動作的三個詞.
 var planWords = []string{
 	// 願望／意圖
-	"想吃", "想喝", "想要吃", "想要喝", "要吃", "要喝", "想去", "要去", "打算", "準備去", "準備吃", "準備喝",
+	"想吃", "想喝", "想要吃", "想要喝", "要吃", "要喝", "想去", "要去", "打算", "準備去", "準備吃", "準備喝", "預計去", "預計吃", "預計喝",
 	// 運動願望
 	"想跑", "要跑", "想游", "要游", "想騎", "要騎", "想練", "要練", "想運動", "要運動", "想健身", "要健身",
 	// 未來時間
@@ -160,8 +161,9 @@ var planWords = []string{
 // LooksLikePlan 是否是願望、計畫、未來或假設句（「我想吃牛肉麵」「明天要跑步」）. 純字面比對.
 //
 // [F32-01] 已知取捨：同一句混有完成與計畫（「昨天想吃拉麵，就吃了一碗」）會判為計畫.
+// [F1211-02] 「比預計」是拿結果跟計畫比（「吃了牛肉麵 比預計吃得多」），比對前先拿掉.
 func LooksLikePlan(text string) bool {
-	return containsAny(compact(text), planWords)
+	return containsAny(strings.ReplaceAll(compact(text), "比預計", ""), planWords)
 }
 
 // compact 去掉所有空白（中文不需要空格，「午餐 吃了 牛肉麵」「吃 了」都要認得）.
@@ -194,6 +196,33 @@ func LooksLikeMealLog(text string) bool {
 func MentionsMeal(text string) bool {
 	s := compact(text)
 	return containsAny(s, mealWords) || containsAny(s, eatVerbs) || strings.ContainsAny(s, "吃喝")
+}
+
+// notEaten [F1211-05] 說自己沒吃的片段（「晚餐沒吃」「還沒吃早餐」），到空白或標點為止；同句其他吃了的照算（「吃了牛肉麵 沒喝湯」）.
+var notEaten = regexp.MustCompile(`還?(?:沒有?|不)[吃喝][^\s，,。；;、]*`)
+
+// mealTimeFiller [F1211-05] 拿掉後不影響「吃了什麼」的字：餐別、日期時段、吃喝動作、前後、量體重的動作. 長的放前面.
+var mealTimeFiller = strings.NewReplacer(mealTimeFillerPairs()...)
+
+func mealTimeFillerPairs() []string {
+	words := append(append([]string{}, mealWords...),
+		"今天", "今日", "昨天", "昨日", "前天", "早上", "上午", "中午", "下午", "晚上", "剛剛", "剛才", "已經", "之前", "之後", "以前", "以後",
+		"剛", "才", "前", "後", "時", "吃", "喝", "完", "過", "飽", "飯", "了", "我", "量", "秤", "測", "的")
+	pairs := make([]string, 0, len(words)*2)
+	for _, w := range words {
+		pairs = append(pairs, w, "")
+	}
+	return pairs
+}
+
+// snackEaten [F1211-05] 宵夜、下午茶、點心既是餐別也是吃的東西：接在吃 / 喝後面、而且不是在講前後（「吃宵夜前」），就算說出吃了什麼.
+var snackEaten = regexp.MustCompile(`[吃喝]了?(?:宵夜|消夜|下午茶|點心|点心)(?:$|[^前後之以])`)
+
+// NamesFood [F1211-05] 句子有沒有說出吃了什麼. 只有餐別時間（「早餐前」「吃完晚餐」「剛吃飽」）或說沒吃，都不算.
+// 呼叫端先拿掉身體資料片段，「早餐前體重 65」剩「早餐前」.
+func NamesFood(text string) bool {
+	s := compact(notEaten.ReplaceAllString(text, " "))
+	return snackEaten.MatchString(s) || hasFood(mealTimeFiller.Replace(s))
 }
 
 // hasFood 餐別後面還有內容（不只是標點或「是／吃／喝」）.

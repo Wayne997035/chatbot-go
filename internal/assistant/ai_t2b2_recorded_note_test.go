@@ -40,6 +40,17 @@ func TestAnswerWithRecordedNote(t *testing.T) {
 			t.Errorf("workout note must not claim a meal:\n%s", prompt)
 		}
 	})
+	t.Run("note_with_lookup_block", func(t *testing.T) { // [F1211-08]：名單內使用者記錄又問，備註與查詢結果要同時在最終 prompt
+		e := lkSetup(t, []string{lkUser}, &lkAI{plan: planY, answers: []string{"好的，我來說明。"}}, nil, nil)
+		if _, err := e.a.AnswerWith(context.Background(), lkUser, "昨天運動紀錄", Hints{Recorded: RecordedMeal}); err != nil {
+			t.Fatal(err)
+		}
+		prompt := e.prompt(t)
+		note, block, question := strings.Index(prompt, "剛剛已記錄一餐"), strings.Index(prompt, "【查詢結果】"), strings.Index(prompt, "【問題】")
+		if note < 0 || block < 0 || question < note || question < block {
+			t.Errorf("want the note and the lookup block before 【問題】 (note=%d block=%d question=%d)", note, block, question)
+		}
+	})
 	t.Run("no_note_by_default", func(t *testing.T) {
 		for name, h := range map[string]Hints{"zero": {}, "none": {Recorded: RecordedNone}} {
 			if prompt := ask(t, h); strings.Contains(prompt, "剛剛已記錄") {

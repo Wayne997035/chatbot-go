@@ -4,6 +4,7 @@ import (
 	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/intent"
 	"chatbot-go/internal/nutrition"
+	"chatbot-go/internal/reqid"
 	"context"
 	"log/slog"
 )
@@ -22,7 +23,7 @@ func forceMixedSportAsk(ctx context.Context, text string, d *intent.Decision) bo
 	if nutrition.MentionsMeal(text) || nutrition.LooksLikePlan(text) || nutrition.LooksLikeQuestion(text) {
 		return false
 	}
-	slog.InfoContext(ctx, "intent guard: sport with body data forced to ask", "intent", d.Intent, "confidence", d.Confidence)
+	slog.InfoContext(ctx, "intent guard: sport with body data forced to ask", "intent", d.Intent, "confidence", d.Confidence, reqid.Attr(ctx))
 	d.Intent = intent.LogWorkout
 	d.Confidence = intent.ConfidenceHigh
 	d.Alt = ""

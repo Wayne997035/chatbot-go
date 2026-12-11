@@ -509,6 +509,62 @@ func TestMealWithBodyGuard(t *testing.T) {
 	t.Run("plan_untouched", func(t *testing.T) { // G11
 		wantCard(t, run(t, "我體重50公斤 午餐打算吃牛肉麵", aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)))
 	})
+	wantNoMeal := func(t *testing.T, text, classify string) {
+		t.Helper()
+		f := run(t, text, classify)
+		if len(f.meals.Items) != 0 || len(f.profiles.Items) != 0 {
+			t.Errorf("%q: meals=%d profiles=%d, want 0/0", text, len(f.meals.Items), len(f.profiles.Items))
+		}
+	}
+	t.Run("not_eaten_yet_untouched", func(t *testing.T) { // [F1211-02]：還沒到的日子、「預計」都不強制，低信心照舊出反問卡
+		for _, text := range []string{"我體重50公斤 明日午餐吃了牛肉麵", "今天體重50公斤 明日午餐吃牛肉麵", "體重 70 晚餐預計吃牛肉麵"} {
+			wantCard(t, run(t, text, aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)))
+		}
+		wantNoMeal(t, "體重 70 晚餐預計吃牛肉麵", aiT3aClassify(intent.LogMeal, false, "")) // 「預計」與「打算」同等，任何信心都 0 寫入
+	})
+	t.Run("eaten_still_recorded", func(t *testing.T) { // [F1211-02][F1211-03]：日期字或人在「吃」後面時講的是食物或別件事，照舊記餐，體重不被寫入
+		for _, text := range []string{"我體重50公斤 午餐吃了明日葉", "我體重50公斤 午餐吃了牛肉麵 下週要回診", "我體重50公斤 午餐吃了媽媽煮的牛肉麵", "我體重50公斤 午餐和同事吃了牛肉麵", "我體重50公斤 午餐在樓下周邊吃了牛肉麵", "今天體重50公斤 昨天午餐吃了牛肉麵"} {
+			wantMealWithNote(t, run(t, text, aiT3aClassify(intent.UpdateProfile, false, `{"weight_kg":"50"}`)))
+		}
+	})
+	t.Run("other_person_untouched", func(t *testing.T) { // [F1211-03]：別人的餐不強制記到發話者名下，低信心照舊出反問卡
+		for _, text := range []string{"我弟體重50公斤 午餐吃了牛肉麵", "他體重50公斤 午餐吃了牛肉麵", "朋友體重50公斤 午餐吃了牛肉麵"} {
+			wantCard(t, run(t, text, aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)))
+		}
+	})
+	t.Run("not_person_still_recorded", func(t *testing.T) { // [F1211-03]：含「他」但不是指人的詞不影響記餐
+		wantMealWithNote(t, run(t, "我體重50公斤 早餐維他奶 午餐吃了牛肉麵", aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)))
+	})
+	t.Run("snack_is_food", func(t *testing.T) { // [F1211-05]：點心、宵夜既是餐別也是食物，照舊記餐，體重不被寫入
+		for _, text := range []string{"我體重50公斤 吃了點心", "我體重50公斤 吃了宵夜"} {
+			wantMealWithNote(t, run(t, text, aiT3aClassify(intent.UpdateProfile, false, `{"weight_kg":"50"}`)))
+		}
+	})
+	t.Run("model_doubt_kept", func(t *testing.T) { // [F1211-04]：模型低信心且懷疑是問句 / 閒聊 / 改紀錄時不蓋掉，出反問卡
+		wantCard(t, run(t, "體重 70 晚餐吃牛肉麵還是沙拉", aiT3aRawLow(intent.LogMeal, intent.AskQuestion, false)))
+		wantCard(t, run(t, w30, aiT3aRawLow(intent.LogMeal, intent.Chitchat, false)))
+		wantCard(t, run(t, "體重 70 午餐改成牛肉麵", aiT3aRawLow(intent.LogMeal, intent.EditRecord, false)))
+	})
+	t.Run("question_tail_untouched", func(t *testing.T) { // [F1211-04]：句尾的「呢」「？」會被剝掉，要對原文判問句
+		wantCard(t, run(t, "我體重 70 晚餐吃牛肉麵呢", aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)))
+		wantCard(t, run(t, "體重 70 晚餐吃牛肉麵？", aiT3aRawLow(intent.LogMeal, intent.LogWorkout, true)))
+	})
+	t.Run("weigh_in_at_meal_time", func(t *testing.T) { // [F1211-05]：只帶餐別時間的量體重句照模型判定寫體重，不記餐、不花估算
+		for text, kg := range map[string]float64{
+			"早餐前體重 65": 65, "晚餐後 體重 70": 70, "吃完晚餐 體重 70": 70, "剛吃飽 體重 70": 70, "體重 70 晚餐沒吃": 70, "吃完晚餐後量體重 70": 70,
+		} {
+			f := run(t, text, aiT3aClassify(intent.UpdateProfile, false, fmt.Sprintf(`{"weight_kg":"%g"}`, kg)))
+			if len(f.profiles.Items) != 1 || len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 {
+				t.Errorf("%q: profiles=%d meals=%d estimates=%d, want 1/0/0", text, len(f.profiles.Items), len(f.meals.Items), len(f.ai.reqs))
+				continue
+			}
+			for _, p := range f.profiles.Items {
+				if p.WeightKG != kg {
+					t.Errorf("%q: weight = %v, want %v", text, p.WeightKG, kg)
+				}
+			}
+		}
+	})
 	t.Run("other_intent_untouched", func(t *testing.T) { // G12
 		wantAnswered(t, run(t, w30, aiT3aClassify(intent.Chitchat, false, "")))
 	})

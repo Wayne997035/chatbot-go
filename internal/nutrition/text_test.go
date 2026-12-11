@@ -208,8 +208,8 @@ func TestLooksLikePlan(t *testing.T) {
 		}
 	}
 	notPlans := []string{
-		"午餐吃了牛肉麵", "昨天晚餐吃了拉麵", "前天宵夜吃了鹹酥雞", "午餐吃了雞排、珍奶等等", "跑步 5公里 30分鐘",
-		"我去跑步了", "昨天跑步5公里30分鐘",
+		"午餐吃了牛肉麵", "昨天晚餐吃了拉麵", "前天宵夜吃了鹹酥雞", "午餐吃了明日葉", "午餐吃了雞排、珍奶等等", "跑步 5公里 30分鐘",
+		"我去跑步了", "昨天跑步5公里30分鐘", "跑步 5公里 30分鐘 比預計快", "午餐吃了牛肉麵 比預計吃得多",
 		"請稍後再試", "晚點再說", "我剛吃完拉麵", "我想必是吃飽了", "很重要的午餐吃了便當", "", "   ",
 	}
 	for _, text := range notPlans {
@@ -220,12 +220,13 @@ func TestLooksLikePlan(t *testing.T) {
 	t.Run("every word", planEveryWord)
 }
 
-// [F32-01] 詞表 34 個詞（想要吃、想要喝免，因含它們的句子必同時含要吃、要喝）各一句只含該詞的正例.
+// [F32-01][F1211-02] 詞表 37 個詞（想要吃、想要喝免，因含它們的句子必同時含要吃、要喝）各一句只含該詞的正例.
 func planEveryWord(t *testing.T) {
 	sentences := map[string]string{
 		"想吃": "我想吃拉麵", "想喝": "我想喝珍奶", "要吃": "我要吃拉麵", "要喝": "我要喝珍奶",
 		"想去": "我想去看電影", "要去": "我要去看電影", "打算": "我打算看電影", "準備去": "我準備去看電影",
 		"準備吃": "我準備吃拉麵", "準備喝": "我準備喝珍奶",
+		"預計去": "我預計去看電影", "預計吃": "我預計吃拉麵", "預計喝": "我預計喝珍奶",
 		"想跑": "我想跑步", "要跑": "我要跑步", "想游": "我想游泳", "要游": "我要游泳", "想騎": "我想騎車", "要騎": "我要騎車",
 		"想練": "我想練腿", "要練": "我要練腿", "想運動": "我想運動一下", "要運動": "我要運動一下",
 		"想健身": "我想健身", "要健身": "我要健身",
@@ -233,8 +234,8 @@ func planEveryWord(t *testing.T) {
 		"等等去": "等等去看電影", "等等要": "等等要開會", "等等再": "等等再說", "等等吃": "等等吃拉麵", "等等喝": "等等喝珍奶",
 		"如果": "如果下雨",
 	}
-	if len(sentences) != 34 {
-		t.Fatalf("want 34 sentences, got %d", len(sentences))
+	if len(sentences) != 37 {
+		t.Fatalf("want 37 sentences, got %d", len(sentences))
 	}
 	for word, sentence := range sentences {
 		var hits []string
@@ -630,6 +631,20 @@ func TestSnackAtTeaTime(t *testing.T) {
 				t.Errorf("SnackAtTeaTime(%q) = %v, want %v", c.text, got, c.want)
 			}
 		})
+	}
+}
+
+// TestNamesFood [F1211-05] 說得出吃了什麼才算；只有餐別時間、或說沒吃的不算.
+func TestNamesFood(t *testing.T) {
+	for _, text := range []string{"午餐吃了牛肉麵", "午餐牛肉麵", "晚餐 吃便當", "早餐吃了粥", "吃了飯糰", "剛喝一杯珍奶", "宵夜鹽酥雞", "中午量販店的便當", "吃了點心", "午餐吃宵夜", "喝了下午茶", "午餐吃了牛肉麵 沒喝湯", "沒吃早餐，午餐便當"} {
+		if !NamesFood(text) {
+			t.Errorf("NamesFood(%q) = false, want true", text)
+		}
+	}
+	for _, text := range []string{"", "早餐前", "晚餐後", "吃完晚餐", "剛吃飽", "晚餐沒吃", "今天早餐前", "吃完晚餐後量", "晚餐 之後", "吃宵夜前", "吃完點心", "下午茶後", "午餐沒吃牛肉麵", "午餐不吃了", "早餐還沒吃"} {
+		if NamesFood(text) {
+			t.Errorf("NamesFood(%q) = true, want false", text)
+		}
 	}
 }
 
