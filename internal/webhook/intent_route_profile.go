@@ -56,6 +56,15 @@ func profileRouteParseArgs(args map[string]string) (fitness.ProfileUpdate, bool)
 	return u, true
 }
 
+// clarifiedProfile [F1211-12] 使用者按了反問卡的「更新身體資料」，但判定沒帶數值（卡片只替第一個候選存 args）：從原句的關鍵字讀，按下去才不會落到問答.
+// 跑步加身體資料的句子 ParseProfile 一律不收，先拆出身體資料那一半.
+func clarifiedProfile(text string) (fitness.ProfileUpdate, bool) {
+	if _, profileText, mixed := fitness.SplitMixedSport(text); mixed {
+		text = profileText
+	}
+	return fitness.ParseProfile(text)
+}
+
 // routeUpdateProfile [F1204-14] high 且 args 轉得出 → 經既有 updateProfile 寫入（刪除守門與原子 Merge 都在裡面）；否則 Declined → 問答.
 func (h *WebhookHandler) routeUpdateProfile(ctx context.Context, m *textMessage, d *intent.Decision) routeOutcome {
 	if !profileRouteConfident(d) {
@@ -66,6 +75,9 @@ func (h *WebhookHandler) routeUpdateProfile(ctx context.Context, m *textMessage,
 		return routeHandled
 	}
 	update, ok := profileRouteParseArgs(d.Args)
+	if !ok && m.clarified {
+		update, ok = clarifiedProfile(m.text)
+	}
 	if !ok {
 		return routeDeclined
 	}

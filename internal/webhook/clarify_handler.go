@@ -22,8 +22,10 @@ var (
 // 反問卡的固定字串（decision f19129bb 第 1 點）；AI 輸出的任何字串都不進卡片.
 const (
 	intentClarifyPrompt = "我不太確定你的意思，要我做哪一個？"
-	clarifyJustAsking   = "只是問問"
-	clarifyCancelled    = "已取消"
+	// mealOrProfileAskMessage [F1211-11] 候選是記餐和身體資料時，問句講明這句有哪兩種內容（句型同 workoutOrProfileAskMessage）.
+	mealOrProfileAskMessage = "這句同時有吃的和身體資料，要記哪一個？"
+	clarifyJustAsking       = "只是問問"
+	clarifyCancelled        = "已取消"
 	// clarifyMaxCandidates 寫入候選最多 2 個（加「取消」剛好 3 顆按鈕）.
 	clarifyMaxCandidates = 2
 )
@@ -83,6 +85,14 @@ func (h *WebhookHandler) intentClarifyGate(ctx context.Context, m *textMessage, 
 	return h.askIntentClarify(ctx, m, d, cands)
 }
 
+// clarifyPromptFor 反問卡的問句：候選剛好是記餐和身體資料時講明兩種內容，其餘用通用句.
+func clarifyPromptFor(cands []string) string {
+	if slices.Contains(cands, intent.LogMeal) && slices.Contains(cands, intent.UpdateProfile) {
+		return mealOrProfileAskMessage
+	}
+	return intentClarifyPrompt
+}
+
 // clarifyQuickReplies 候選按鈕 + 「只是問問」（只有一個候選時）+ 「取消」；最多 3 顆，label 與送出文字相同.
 func clarifyQuickReplies(cands []string) []models.QuickReplyItem {
 	items := make([]models.QuickReplyItem, 0, clarifyMaxCandidates+1)
@@ -122,7 +132,7 @@ func (h *WebhookHandler) askIntentClarify(ctx context.Context, m *textMessage, d
 		return true
 	}
 	slog.Info("intent clarify card", "candidates", strings.Join(cands, ","), "count", len(cands))
-	_ = h.line.ReplyText(ctx, m.replyToken, intentClarifyPrompt, clarifyQuickReplies(cands)...)
+	_ = h.line.ReplyText(ctx, m.replyToken, clarifyPromptFor(cands), clarifyQuickReplies(cands)...)
 	return true
 }
 

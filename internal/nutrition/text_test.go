@@ -634,20 +634,6 @@ func TestSnackAtTeaTime(t *testing.T) {
 	}
 }
 
-// TestNamesFood [F1211-05] 說得出吃了什麼才算；只有餐別時間、或說沒吃的不算.
-func TestNamesFood(t *testing.T) {
-	for _, text := range []string{"午餐吃了牛肉麵", "午餐牛肉麵", "晚餐 吃便當", "早餐吃了粥", "吃了飯糰", "剛喝一杯珍奶", "宵夜鹽酥雞", "中午量販店的便當", "吃了點心", "午餐吃宵夜", "喝了下午茶", "午餐吃了牛肉麵 沒喝湯", "沒吃早餐，午餐便當"} {
-		if !NamesFood(text) {
-			t.Errorf("NamesFood(%q) = false, want true", text)
-		}
-	}
-	for _, text := range []string{"", "早餐前", "晚餐後", "吃完晚餐", "剛吃飽", "晚餐沒吃", "今天早餐前", "吃完晚餐後量", "晚餐 之後", "吃宵夜前", "吃完點心", "下午茶後", "午餐沒吃牛肉麵", "午餐不吃了", "早餐還沒吃"} {
-		if NamesFood(text) {
-			t.Errorf("NamesFood(%q) = true, want false", text)
-		}
-	}
-}
-
 // TestMentionsMeal [F1211-01] 句中任何位置的吃喝都要認得；純運動與身體數值不算.
 func TestMentionsMeal(t *testing.T) {
 	for _, text := range []string{

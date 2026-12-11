@@ -636,11 +636,11 @@ func TestAIClarifyTapNoSecondAsk(t *testing.T) {
 		f := newAiT3eFix(t, aiT3eLow(intent.LogWorkout, intent.UpdateProfile))
 		aiT3eSetCard(t, f.h, w44Text, nil, intent.LogWorkout, intent.UpdateProfile)
 		f.tapButton("更新身體資料")
-		if len(f.profiles.Items) != 0 || len(f.workouts.Items) != 0 {
-			t.Errorf("profiles=%+v workouts=%+v, want no writes (empty Args is declined, the original sentence goes to Q&A)", f.profiles.Items, f.workouts.Items)
+		// [F1211-12]：它是第二個候選、沒有 args，按下去仍要寫原句的體重，不能落到問答.
+		if f.profiles.Items["U1"].WeightKG != 70 || len(f.workouts.Items) != 0 || len(f.qa.asked) != 0 {
+			t.Errorf("profiles=%+v workouts=%+v qa=%d, want weight 70 and 0/0", f.profiles.Items, f.workouts.Items, len(f.qa.asked))
 		}
 		reply := f.api.lastReply(t)
-		mustContainAll(t, reply, "問答的回答")
 		mustNotContainAny(t, reply, askLiteral)
 	})
 }

@@ -394,14 +394,17 @@ func TestAIIntentLogsFieldsWithoutUserText(t *testing.T) {
 	})
 
 	t.Run("guard_rewrites_carry_req", func(t *testing.T) { // [F1211-07]：守門改寫的 log 要對得回是哪一則訊息，而且不帶原文
-		for _, c2 := range []struct{ text, msg, want string }{
-			{"我體重50公斤 午餐吃了牛肉麵", "intent guard: meal with body data forced to log_meal", intent.LogMeal},
-			{"跑步 30分鐘 身高 175", "intent guard: sport with body data forced to ask", intent.LogWorkout},
+		for _, c2 := range []struct {
+			text, msg string
+			want      aiT4Want
+		}{
+			{"我體重50公斤 午餐吃了牛肉麵", "intent guard: meal with body data asked", aiT4Want{"aiIntent", "gate", intent.LogMeal, intent.ConfidenceLow}},
+			{"跑步 30分鐘 身高 175", "intent guard: sport with body data forced to ask", aiT4Want{"aiIntent", "handled", intent.LogWorkout, intent.ConfidenceHigh}},
 		} {
 			f, c, buf := aiT4Fixture(t, "")
 			c.answer = aiT4Answer(t, intent.LogMeal, intent.ConfidenceLow, intent.LogWorkout, false, nil)
 			aiT4Send(t, f, buf, c2.text)
-			recs := aiT4CheckAI(t, buf, aiT4Want{"aiIntent", "handled", c2.want, intent.ConfidenceHigh}, aiT4Forbidden(c2.text, "牛肉麵", "跑步"))
+			recs := aiT4CheckAI(t, buf, c2.want, aiT4Forbidden(c2.text, "牛肉麵", "跑步"))
 			guard, routed := aiT4Pick(recs, c2.msg), aiT4Pick(recs, "intent routed")
 			if len(guard) != 1 || len(routed) != 1 {
 				t.Fatalf("%q records = %d, intent routed = %d, want 1/1", c2.msg, len(guard), len(routed))

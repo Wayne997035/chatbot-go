@@ -198,33 +198,6 @@ func MentionsMeal(text string) bool {
 	return containsAny(s, mealWords) || containsAny(s, eatVerbs) || strings.ContainsAny(s, "吃喝")
 }
 
-// notEaten [F1211-05] 說自己沒吃的片段（「晚餐沒吃」「還沒吃早餐」），到空白或標點為止；同句其他吃了的照算（「吃了牛肉麵 沒喝湯」）.
-var notEaten = regexp.MustCompile(`還?(?:沒有?|不)[吃喝][^\s，,。；;、]*`)
-
-// mealTimeFiller [F1211-05] 拿掉後不影響「吃了什麼」的字：餐別、日期時段、吃喝動作、前後、量體重的動作. 長的放前面.
-var mealTimeFiller = strings.NewReplacer(mealTimeFillerPairs()...)
-
-func mealTimeFillerPairs() []string {
-	words := append(append([]string{}, mealWords...),
-		"今天", "今日", "昨天", "昨日", "前天", "早上", "上午", "中午", "下午", "晚上", "剛剛", "剛才", "已經", "之前", "之後", "以前", "以後",
-		"剛", "才", "前", "後", "時", "吃", "喝", "完", "過", "飽", "飯", "了", "我", "量", "秤", "測", "的")
-	pairs := make([]string, 0, len(words)*2)
-	for _, w := range words {
-		pairs = append(pairs, w, "")
-	}
-	return pairs
-}
-
-// snackEaten [F1211-05] 宵夜、下午茶、點心既是餐別也是吃的東西：接在吃 / 喝後面、而且不是在講前後（「吃宵夜前」），就算說出吃了什麼.
-var snackEaten = regexp.MustCompile(`[吃喝]了?(?:宵夜|消夜|下午茶|點心|点心)(?:$|[^前後之以])`)
-
-// NamesFood [F1211-05] 句子有沒有說出吃了什麼. 只有餐別時間（「早餐前」「吃完晚餐」「剛吃飽」）或說沒吃，都不算.
-// 呼叫端先拿掉身體資料片段，「早餐前體重 65」剩「早餐前」.
-func NamesFood(text string) bool {
-	s := compact(notEaten.ReplaceAllString(text, " "))
-	return snackEaten.MatchString(s) || hasFood(mealTimeFiller.Replace(s))
-}
-
 // hasFood 餐別後面還有內容（不只是標點或「是／吃／喝」）.
 func hasFood(rest string) bool {
 	rest = strings.TrimFunc(rest, func(r rune) bool {

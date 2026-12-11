@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -420,9 +421,12 @@ func aiT3aRawLow(name, alt string, alsoAsk bool) string {
 	return fmt.Sprintf(`{"intent":%q,"confidence":"low","alt":%q,"also_ask":%t,"args":{}}`, name, alt, alsoAsk)
 }
 
-// TestMealWithBodyGuard [F1209-20] 帶身體資料關鍵字、沒有運動的記餐句由程式保證記餐並附提醒（定案 463a596b 第 1 點、f75c9f6f）.
+// TestMealWithBodyGuard [F1209-20][F1211-11] 一句同時有身體資料和吃的：模型高信心判記餐就照記並附提醒，其他都多問一句，按鈕按下去用原句處理.
 func TestMealWithBodyGuard(t *testing.T) {
-	const w30 = "我體重50公斤 午餐吃了牛肉麵"
+	const (
+		w30        = "我體重50公斤 午餐吃了牛肉麵"
+		askLiteral = "這句同時有吃的和身體資料，要記哪一個？" // 字面值，不引用產品常數取預期值
+	)
 	wantMealWithNote := func(t *testing.T, f *aiT3aFixture) {
 		t.Helper()
 		if len(f.meals.Items) != 1 || len(f.profiles.Items) != 0 {
@@ -450,13 +454,26 @@ func TestMealWithBodyGuard(t *testing.T) {
 			t.Errorf("reply lacks the clarify card: %q", got)
 		}
 	}
+	wantAsk := func(t *testing.T, f *aiT3aFixture) {
+		t.Helper()
+		if len(f.meals.Items) != 0 || len(f.profiles.Items) != 0 || len(f.ai.reqs) != 0 || len(f.qa.asked) != 0 {
+			t.Errorf("meals=%d profiles=%d estimates=%d qa=%d, want all 0", len(f.meals.Items), len(f.profiles.Items), len(f.ai.reqs), len(f.qa.asked))
+		}
+		aiT3aWantOneReply(t, f)
+		if got := lastMessage(t, f.api)["text"]; got != askLiteral {
+			t.Errorf("card text = %q, want %q", got, askLiteral)
+		}
+		if got := quickReplyTexts(t, f.api); !slices.Equal(got, []string{"記成一餐", "更新身體資料", "取消"}) {
+			t.Errorf("buttons = %v", got)
+		}
+	}
 	wantAnswered := func(t *testing.T, f *aiT3aFixture) {
 		t.Helper()
 		if len(f.meals.Items) != 0 || len(f.profiles.Items) != 0 || len(f.qa.asked) != 1 {
 			t.Errorf("meals=%d profiles=%d qa=%d, want 0/0/1", len(f.meals.Items), len(f.profiles.Items), len(f.qa.asked))
 		}
 		for _, r := range f.api.replies {
-			if strings.Contains(fmt.Sprint(r), intentClarifyPrompt) {
+			if strings.Contains(fmt.Sprint(r), intentClarifyPrompt) || strings.Contains(fmt.Sprint(r), askLiteral) {
 				t.Errorf("must not show a clarify card: %v", r)
 			}
 		}
@@ -468,17 +485,49 @@ func TestMealWithBodyGuard(t *testing.T) {
 		return f
 	}
 
-	t.Run("w30_low_alt_workout", func(t *testing.T) { // G1
-		wantMealWithNote(t, run(t, w30, aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)))
+	t.Run("w30_asks_unless_sure_it_is_a_meal", func(t *testing.T) {
+		for name, classify := range map[string]string{
+			"meal low, alt workout": aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false), // T5 在 9839e38 的實際判定
+			"meal low, no alt":      aiT3aRawLow(intent.LogMeal, "", false),
+			"meal low, also ask":    aiT3aRawLow(intent.LogMeal, "", true),
+			"workout low, alt meal": aiT3aRawLow(intent.LogWorkout, intent.LogMeal, false),
+			"profile low, alt meal": `{"intent":"update_profile","confidence":"low","alt":"log_meal","also_ask":false,"args":{"weight_kg":"50"}}`,
+			"workout high":          aiT3aClassify(intent.LogWorkout, false, ""),
+			"profile high":          aiT3aClassify(intent.UpdateProfile, false, `{"weight_kg":"50"}`),
+		} {
+			t.Run(name, func(t *testing.T) { wantAsk(t, run(t, w30, classify)) })
+		}
 	})
-	t.Run("w30_workout_high", func(t *testing.T) { // G2
-		wantMealWithNote(t, run(t, w30, aiT3aClassify(intent.LogWorkout, false, "")))
+	// 按鈕按下去：不再叫分類 AI，用原句與原數值處理.
+	tap := func(t *testing.T, label string) *aiT3aFixture {
+		t.Helper()
+		f := run(t, w30, aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false))
+		before := f.ic.count()
+		f.h.handleTextMessage(context.Background(), "U1", label, "tok")
+		if f.ic.count() != before || len(f.api.replies) != 2 || len(f.qa.asked) != 0 {
+			t.Errorf("%s: classifier calls +%d, replies=%d, qa=%d, want +0/2/0", label, f.ic.count()-before, len(f.api.replies), len(f.qa.asked))
+		}
+		return f
+	}
+	t.Run("tap_meal_records_the_original_sentence", func(t *testing.T) {
+		f := tap(t, "記成一餐")
+		if len(f.meals.Items) != 1 || len(f.profiles.Items) != 0 || len(f.ai.reqs) != 1 {
+			t.Fatalf("meals=%d profiles=%d estimates=%d, want 1/0/1", len(f.meals.Items), len(f.profiles.Items), len(f.ai.reqs))
+		}
+		if got := fmt.Sprint(lastMessage(t, f.api)["text"]); !strings.Contains(f.ai.reqs[0].Prompt, w30) || !strings.Contains(got, profileNotUpdatedNote) {
+			t.Errorf("the estimate must get the original sentence and the reply must carry the note: %q", got)
+		}
 	})
-	t.Run("w30_update_profile_high", func(t *testing.T) { // G3
-		wantMealWithNote(t, run(t, w30, aiT3aClassify(intent.UpdateProfile, false, `{"weight_kg":"50"}`)))
+	t.Run("tap_profile_writes_the_original_weight", func(t *testing.T) { // [F1211-12]
+		f := tap(t, "更新身體資料")
+		if len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 || f.profiles.Items["U1"].WeightKG != 50 {
+			t.Errorf("meals=%d estimates=%d profile=%+v, want 0/0 and weight 50", len(f.meals.Items), len(f.ai.reqs), f.profiles.Items["U1"])
+		}
 	})
-	t.Run("w30_workout_low", func(t *testing.T) { // G4
-		wantMealWithNote(t, run(t, w30, aiT3aRawLow(intent.LogWorkout, intent.LogMeal, false)))
+	t.Run("tap_cancel_writes_nothing", func(t *testing.T) {
+		if f := tap(t, "取消"); len(f.meals.Items) != 0 || len(f.profiles.Items) != 0 {
+			t.Errorf("meals=%d profiles=%d, want 0/0", len(f.meals.Items), len(f.profiles.Items))
+		}
 	})
 	t.Run("w30_high", func(t *testing.T) { // G5
 		wantMealWithNote(t, run(t, w30, aiT3aClassify(intent.LogMeal, false, "")))
@@ -506,80 +555,65 @@ func TestMealWithBodyGuard(t *testing.T) {
 			t.Errorf("single-candidate card lacks %q: %q", clarifyJustAsking, got)
 		}
 	})
-	t.Run("plan_untouched", func(t *testing.T) { // G11
-		wantCard(t, run(t, "我體重50公斤 午餐打算吃牛肉麵", aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)))
-	})
-	wantNoMeal := func(t *testing.T, text, classify string) {
-		t.Helper()
-		f := run(t, text, classify)
+	t.Run("plan_records_nothing", func(t *testing.T) { // G11：還沒吃的不會直接記；[F1211-02]「預計」與「打算」同等
+		wantAsk(t, run(t, "我體重50公斤 午餐打算吃牛肉麵", aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)))
+		f := run(t, "體重 70 晚餐預計吃牛肉麵", aiT3aClassify(intent.LogMeal, false, ""))
 		if len(f.meals.Items) != 0 || len(f.profiles.Items) != 0 {
-			t.Errorf("%q: meals=%d profiles=%d, want 0/0", text, len(f.meals.Items), len(f.profiles.Items))
-		}
-	}
-	t.Run("not_eaten_yet_untouched", func(t *testing.T) { // [F1211-02]：還沒到的日子、「預計」都不強制，低信心照舊出反問卡
-		for _, text := range []string{"我體重50公斤 明日午餐吃了牛肉麵", "今天體重50公斤 明日午餐吃牛肉麵", "體重 70 晚餐預計吃牛肉麵"} {
-			wantCard(t, run(t, text, aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)))
-		}
-		wantNoMeal(t, "體重 70 晚餐預計吃牛肉麵", aiT3aClassify(intent.LogMeal, false, "")) // 「預計」與「打算」同等，任何信心都 0 寫入
-	})
-	t.Run("eaten_still_recorded", func(t *testing.T) { // [F1211-02][F1211-03]：日期字或人在「吃」後面時講的是食物或別件事，照舊記餐，體重不被寫入
-		for _, text := range []string{"我體重50公斤 午餐吃了明日葉", "我體重50公斤 午餐吃了牛肉麵 下週要回診", "我體重50公斤 午餐吃了媽媽煮的牛肉麵", "我體重50公斤 午餐和同事吃了牛肉麵", "我體重50公斤 午餐在樓下周邊吃了牛肉麵", "今天體重50公斤 昨天午餐吃了牛肉麵"} {
-			wantMealWithNote(t, run(t, text, aiT3aClassify(intent.UpdateProfile, false, `{"weight_kg":"50"}`)))
+			t.Errorf("meals=%d profiles=%d, want 0/0", len(f.meals.Items), len(f.profiles.Items))
 		}
 	})
-	t.Run("other_person_untouched", func(t *testing.T) { // [F1211-03]：別人的餐不強制記到發話者名下，低信心照舊出反問卡
-		for _, text := range []string{"我弟體重50公斤 午餐吃了牛肉麵", "他體重50公斤 午餐吃了牛肉麵", "朋友體重50公斤 午餐吃了牛肉麵"} {
-			wantCard(t, run(t, text, aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)))
+	t.Run("food_and_weight_asks_instead_of_guessing", func(t *testing.T) { // 模型要直接改體重，但句子寫了吃的：不管是誰吃的、哪天吃的，都先問
+		for _, text := range []string{
+			"我體重50公斤 午餐吃了明日葉", "今天體重50公斤 昨天午餐吃了牛肉麵", "我體重50公斤 吃了點心", "午餐吃了牛肉麵 我體重50公斤", "我體重50公斤,午餐吃了牛肉麵 晚餐沒吃",
+			"體重 50 午餐牛肉麵", "體重 50 早餐：蛋餅", "體重 50 早餐 蛋餅", "體重 50 宵夜 鹹酥雞",
+			"他體重50公斤 午餐吃了牛肉麵", "我外婆體重50公斤 午餐吃了牛肉麵", "我體重50公斤 明日午餐吃了牛肉麵", "我體重50公斤 午餐吃了牛肉麵 我弟吃了蛋糕",
+			"我女 25歲 體重50公斤 午餐吃了牛肉麵", "體重 50 晚餐吃牛肉麵行不行", "體重 50 午餐改成牛肉麵",
+			"吃了早餐店的蛋餅 體重 50", "吃了午餐肉 體重 50", "體重 50 早餐前吃了蛋餅", "我體重50公斤 沒吃早餐就吃了牛肉麵", "我體重50公斤 吃完晚餐又吃了蛋糕",
+			"午餐吃了很辣的麵 體重 50", "吃了不辣的火鍋 體重 50", "晚餐吃了不錯的火鍋 體重 50", "午餐吃了太多麵 體重 50",
+		} {
+			t.Run(text, func(t *testing.T) {
+				wantAsk(t, run(t, text, aiT3aClassify(intent.UpdateProfile, false, `{"weight_kg":"50"}`)))
+			})
 		}
 	})
-	t.Run("not_person_still_recorded", func(t *testing.T) { // [F1211-03]：含「他」但不是指人的詞不影響記餐
-		wantMealWithNote(t, run(t, "我體重50公斤 早餐維他奶 午餐吃了牛肉麵", aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)))
+	t.Run("sure_meal_is_recorded_without_asking", func(t *testing.T) {
+		wantMealWithNote(t, run(t, "我體重50公斤 和朋友午餐吃了牛肉麵", aiT3aClassify(intent.LogMeal, false, "")))
 	})
-	t.Run("snack_is_food", func(t *testing.T) { // [F1211-05]：點心、宵夜既是餐別也是食物，照舊記餐，體重不被寫入
-		for _, text := range []string{"我體重50公斤 吃了點心", "我體重50公斤 吃了宵夜"} {
-			wantMealWithNote(t, run(t, text, aiT3aClassify(intent.UpdateProfile, false, `{"weight_kg":"50"}`)))
+	t.Run("model_doubt_kept", func(t *testing.T) { // [F1211-04]：備選是問句 / 閒聊 / 改紀錄，照舊出帶「只是問問」的卡
+		for _, alt := range []string{intent.AskQuestion, intent.Chitchat} {
+			f := run(t, w30, aiT3aRawLow(intent.LogMeal, alt, false))
+			wantCard(t, f)
+			if got := quickReplyTexts(t, f.api); !slices.Equal(got, []string{"記成一餐", "只是問問", "取消"}) {
+				t.Errorf("alt %s: buttons = %v", alt, got)
+			}
 		}
-	})
-	t.Run("model_doubt_kept", func(t *testing.T) { // [F1211-04]：模型低信心且懷疑是問句 / 閒聊 / 改紀錄時不蓋掉，出反問卡
-		wantCard(t, run(t, "體重 70 晚餐吃牛肉麵還是沙拉", aiT3aRawLow(intent.LogMeal, intent.AskQuestion, false)))
-		wantCard(t, run(t, w30, aiT3aRawLow(intent.LogMeal, intent.Chitchat, false)))
 		wantCard(t, run(t, "體重 70 午餐改成牛肉麵", aiT3aRawLow(intent.LogMeal, intent.EditRecord, false)))
 	})
-	t.Run("question_tail_untouched", func(t *testing.T) { // [F1211-04]：句尾的「呢」「？」會被剝掉，要對原文判問句
-		wantCard(t, run(t, "我體重 70 晚餐吃牛肉麵呢", aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)))
-		wantCard(t, run(t, "體重 70 晚餐吃牛肉麵？", aiT3aRawLow(intent.LogMeal, intent.LogWorkout, true)))
-	})
-	t.Run("weigh_in_at_meal_time", func(t *testing.T) { // [F1211-05]：只帶餐別時間的量體重句照模型判定寫體重，不記餐、不花估算
-		for text, kg := range map[string]float64{
-			"早餐前體重 65": 65, "晚餐後 體重 70": 70, "吃完晚餐 體重 70": 70, "剛吃飽 體重 70": 70, "體重 70 晚餐沒吃": 70, "吃完晚餐後量體重 70": 70,
-		} {
-			f := run(t, text, aiT3aClassify(intent.UpdateProfile, false, fmt.Sprintf(`{"weight_kg":"%g"}`, kg)))
-			if len(f.profiles.Items) != 1 || len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 {
-				t.Errorf("%q: profiles=%d meals=%d estimates=%d, want 1/0/0", text, len(f.profiles.Items), len(f.meals.Items), len(f.ai.reqs))
-				continue
+	t.Run("question_tail_untouched", func(t *testing.T) { // [F1211-04]：句尾的「呢」「？」會被 mealRoutable 剝掉，要對原文判問句
+		for _, text := range []string{"我體重 70 晚餐吃牛肉麵呢", "體重 70 晚餐吃牛肉麵？"} {
+			f := run(t, text, aiT3aRawLow(intent.LogMeal, "", false))
+			wantCard(t, f)
+			if got := quickReplyTexts(t, f.api); !slices.Equal(got, []string{"記成一餐", "只是問問", "取消"}) {
+				t.Errorf("%q: buttons = %v", text, got)
 			}
-			for _, p := range f.profiles.Items {
-				if p.WeightKG != kg {
-					t.Errorf("%q: weight = %v, want %v", text, p.WeightKG, kg)
-				}
+		}
+	})
+	t.Run("weigh_in_is_not_asked", func(t *testing.T) { // 只帶餐別時間的量體重句照模型判定寫體重：不問、不記餐、不花估算
+		for _, text := range []string{
+			"早餐前體重 65", "早餐前體重 65 空腹", "早餐前空腹體重 65", "早餐 空腹 體重 65", "早餐 體重 65 空腹", "體重 65 早餐還沒吃", "晚餐後 體重 65", "晚餐後 體重 65 有點胖", "吃完晚餐 體重 65", "吃完晚餐馬上量 體重 65",
+			"剛吃飽 體重 65", "體重 65 晚餐沒吃", "體重 65 午餐吃太多", "體重 65 午餐吃了很多", "體重 65 午餐不吃", "晚餐吃很少 體重 65", "吃飽後量 體重 65", "吃了早餐後體重 65", "體重 65 吃了早餐", "我吃了早餐就去量 體重 65", "午餐時間 體重 65", "晚餐後秤重 體重 65", "體重 65 晚餐打算吃牛肉麵",
+		} {
+			f := run(t, text, aiT3aClassify(intent.UpdateProfile, false, `{"weight_kg":"65"}`))
+			if f.profiles.Items["U1"].WeightKG != 65 || len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 {
+				t.Errorf("%q: profile=%+v meals=%d estimates=%d, want weight 65 and 0/0", text, f.profiles.Items["U1"], len(f.meals.Items), len(f.ai.reqs))
 			}
 		}
 	})
 	t.Run("other_intent_untouched", func(t *testing.T) { // G12
 		wantAnswered(t, run(t, w30, aiT3aClassify(intent.Chitchat, false, "")))
 	})
-	t.Run("also_ask_kept", func(t *testing.T) { // G13
-		f := run(t, w30, aiT3aRawLow(intent.LogMeal, "", true))
-		if len(f.meals.Items) != 1 || len(f.qa.asked) != 1 || len(f.profiles.Items) != 0 {
-			t.Fatalf("meals=%d qa=%d profiles=%d, want 1/1/0", len(f.meals.Items), len(f.qa.asked), len(f.profiles.Items))
-		}
-		aiT3aWantOneReply(t, f)
-		if got := fmt.Sprint(f.api.replies[0]); !strings.Contains(got, profileNotUpdatedNote) {
-			t.Errorf("reply lacks the note: %q", got)
-		}
-	})
 	t.Run("no_meal_repo_declined", func(t *testing.T) { // G14
-		classify := aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)
+		classify := aiT3aClassify(intent.LogMeal, false, "")
 		f := aiT3aNew(t, classify, noodleText)
 		f.h.mealRepo = nil
 		f.sayPipeline(t, w30, classify)
@@ -604,7 +638,7 @@ func TestMealWithBodyGuard(t *testing.T) {
 		var hits []string
 		for _, r := range rows {
 			d := &intent.Decision{Intent: intent.LogMeal, Confidence: intent.ConfidenceLow, Args: map[string]string{}}
-			if h.forceMealWithBody(context.Background(), r.Text, d) {
+			if h.askMealOrProfile(context.Background(), r.Text, d) {
 				hits = append(hits, r.ID)
 			}
 		}
