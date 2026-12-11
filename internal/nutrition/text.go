@@ -189,6 +189,13 @@ func LooksLikeMealLog(text string) bool {
 	return false
 }
 
+// MentionsMeal [F1211-01] 句子任何位置提到吃喝就算（餐別詞、「吃」「喝」、「點了」「買了」），有沒有空白分隔、是不是問句都一樣.
+// 比 LooksLikeMealLog 寬：那支判整句是不是在記餐，餐別詞只認句首；這支給守門用，寧可多認也不要漏掉餐點.
+func MentionsMeal(text string) bool {
+	s := compact(text)
+	return containsAny(s, mealWords) || containsAny(s, eatVerbs) || strings.ContainsAny(s, "吃喝")
+}
+
 // hasFood 餐別後面還有內容（不只是標點或「是／吃／喝」）.
 func hasFood(rest string) bool {
 	rest = strings.TrimFunc(rest, func(r rune) bool {

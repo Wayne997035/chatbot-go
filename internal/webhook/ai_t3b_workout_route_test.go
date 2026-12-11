@@ -712,3 +712,116 @@ func TestAIMixedSportAsksBack(t *testing.T) {
 		wantNotCard(t, turn)
 	})
 }
+
+// TestMixedSportGuard [F1211-01] 跑步加身體數值的句子被模型判成別的寫入意圖或低信心時，仍走「記運動還是更新身體資料」反問，0 寫入（定案 463a596b 第 2 點；T5 的 W51、M19）.
+func TestMixedSportGuard(t *testing.T) {
+	const askLiteral = "這句同時有運動和身體資料，要記哪一個？" // 字面值，不引用產品常數取預期值
+	send := func(t *testing.T, text, classify string) (*legacyGoldenFixture, legacyGoldenTurn) {
+		t.Helper()
+		f := newLegacyGoldenFixture(t)
+		f.h.WithIntent(intent.New(aiT3bIntentCompleter{text: classify}))
+		return f, aiT3bSend(t, f, text)
+	}
+	wantNoWrites := func(t *testing.T, f *legacyGoldenFixture) {
+		t.Helper()
+		if len(f.workouts.Items) != 0 || len(f.meals.Items) != 0 || len(f.profiles.Items) != 0 {
+			t.Errorf("writes: workouts=%d meals=%d profiles=%d, want none", len(f.workouts.Items), len(f.meals.Items), len(f.profiles.Items))
+		}
+	}
+	wantAsk := func(t *testing.T, text, classify string) map[string]string {
+		t.Helper()
+		f, turn := send(t, text, classify)
+		if got := aiT3bLastText(turn); got != askLiteral {
+			t.Errorf("reply = %q, want %q", got, askLiteral)
+		}
+		if f.qa.count() != 0 {
+			t.Errorf("QA calls = %d, want 0", f.qa.count())
+		}
+		wantNoWrites(t, f)
+		return wpProfileButtons(t, f.api)
+	}
+	wantUntouched := func(t *testing.T, text, classify string) {
+		t.Helper()
+		f, turn := send(t, text, classify)
+		if got := aiT3bLastText(turn); got != intentClarifyPrompt {
+			t.Errorf("reply = %q, want the generic clarify card %q", got, intentClarifyPrompt)
+		}
+		wantNoWrites(t, f)
+	}
+
+	t.Run("w51_meal_low", func(t *testing.T) { // H1：T5 在 9839e38 的實際判定
+		got := wantAsk(t, aiT3bCorpusText(t, "W51"), aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false))
+		if got["記成運動"] != "跑步 30分鐘 30歲" || got["更新身體資料"] != "身高 175" || got["取消"] != "取消" || len(got) != 3 {
+			t.Errorf("buttons = %v", got)
+		}
+	})
+	t.Run("m19_meal_low", func(t *testing.T) { // H2：T5 在 9839e38 的實際判定（一長串表情符號）
+		got := wantAsk(t, aiT3bCorpusText(t, "M19"), aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false))
+		if got["更新身體資料"] != "體重 70" || got["取消"] != "取消" {
+			t.Errorf("buttons = %v", got)
+		}
+	})
+	t.Run("w44_meal_high", func(t *testing.T) { // H3：判成記餐 high 也不得拿跑步去記餐
+		wantAsk(t, aiT3bCorpusText(t, "W44"), aiT3aClassify(intent.LogMeal, false, ""))
+	})
+	t.Run("w44_workout_low", func(t *testing.T) { // H4
+		wantAsk(t, aiT3bCorpusText(t, "W44"), aiT3aRawLow(intent.LogWorkout, intent.LogMeal, false))
+	})
+	t.Run("w44_profile_low", func(t *testing.T) { // H5
+		wantAsk(t, aiT3bCorpusText(t, "W44"), `{"intent":"update_profile","confidence":"low","alt":"log_meal","also_ask":false,"args":{"weight_kg":"70"}}`)
+	})
+	t.Run("w52_meal_untouched", func(t *testing.T) { // H6：三種都有仍出「記成一餐 / 記成運動」
+		wantUntouched(t, aiT3bCorpusText(t, "W52"), aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false))
+	})
+	t.Run("meal_anywhere_untouched", func(t *testing.T) { // H7：吃喝在句中、句尾、沒有空白分隔都算
+		for _, text := range []string{"跑步 30分鐘 體重 70 午餐牛肉麵", "跑步30分鐘，體重70，午餐牛肉麵", "跑步30分鐘體重70午餐牛肉麵", "跑步30分鐘 體重70 吃雞胸肉"} {
+			wantUntouched(t, text, aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false))
+		}
+	})
+	t.Run("plan_untouched", func(t *testing.T) { // H8
+		wantUntouched(t, "打算跑步 30分鐘 體重 70", aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false))
+	})
+	t.Run("question_untouched", func(t *testing.T) { // H9
+		wantUntouched(t, "跑步 30分鐘 體重 70 如何", aiT3aRawLow(intent.LogMeal, intent.AskQuestion, false)) // 「如何」不在窄字集，只有本函式的問句條件擋得住
+	})
+	t.Run("strength_untouched", func(t *testing.T) { // H10：重訓帶體重不反問（定案 463a596b 第 2 點只管非重訓）
+		wantUntouched(t, aiT3bCorpusText(t, "W14"), aiT3aRawLow(intent.LogWorkout, intent.LogMeal, false))
+	})
+	t.Run("read_intent_untouched", func(t *testing.T) { // H11：主意圖是讀類就不碰，即使備選是記餐
+		wantUntouched(t, aiT3bCorpusText(t, "W44"), aiT3aRawLow(intent.Chitchat, intent.LogMeal, false))
+	})
+	t.Run("workout_or_profile_untouched", func(t *testing.T) { // H12：本來就在問「運動還是身體資料」的判定不改寫
+		for _, d := range []intent.Decision{
+			{Intent: intent.LogWorkout, Confidence: intent.ConfidenceHigh, Alt: intent.LogMeal},
+			{Intent: intent.UpdateProfile, Confidence: intent.ConfidenceHigh, Alt: intent.LogMeal},
+			{Intent: intent.LogWorkout, Confidence: intent.ConfidenceLow, Alt: intent.UpdateProfile},
+			{Intent: intent.UpdateProfile, Confidence: intent.ConfidenceLow, Alt: intent.LogWorkout},
+		} {
+			got := d
+			if forceMixedSportAsk(context.Background(), aiT3bCorpusText(t, "W44"), &got) || got.Intent != d.Intent || got.Confidence != d.Confidence || got.Alt != d.Alt {
+				t.Errorf("%+v was rewritten to %+v", d, got)
+			}
+		}
+	})
+	t.Run("also_ask_kept", func(t *testing.T) { // H13
+		d := &intent.Decision{Intent: intent.LogMeal, Confidence: intent.ConfidenceLow, Alt: intent.LogWorkout, AlsoAsk: true}
+		if !forceMixedSportAsk(context.Background(), aiT3bCorpusText(t, "W44"), d) {
+			t.Fatal("guard did not fire")
+		}
+		if d.Intent != intent.LogWorkout || d.Confidence != intent.ConfidenceHigh || d.Alt != "" || !d.AlsoAsk || len(d.Args) != 0 {
+			t.Errorf("decision = %+v, want log_workout/high, empty alt and args, also_ask kept", d)
+		}
+	})
+	t.Run("corpus_hits", func(t *testing.T) { // H14：語料只命中跑步帶身體數值的列
+		var hits []string
+		for _, r := range legacyGoldenLoadCorpus(t) {
+			d := &intent.Decision{Intent: intent.LogMeal, Confidence: intent.ConfidenceLow}
+			if forceMixedSportAsk(context.Background(), r.Text, d) {
+				hits = append(hits, r.ID)
+			}
+		}
+		if got, want := strings.Join(hits, " "), "W44 W51 M17 M18 M19"; got != want {
+			t.Errorf("guard hits = %q, want %q", got, want)
+		}
+	})
+}

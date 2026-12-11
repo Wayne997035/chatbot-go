@@ -632,3 +632,20 @@ func TestSnackAtTeaTime(t *testing.T) {
 		})
 	}
 }
+
+// TestMentionsMeal [F1211-01] 句中任何位置的吃喝都要認得；純運動與身體數值不算.
+func TestMentionsMeal(t *testing.T) {
+	for _, text := range []string{
+		"午餐牛肉麵", "跑步 30分鐘 體重 70 午餐牛肉麵", "跑步30分鐘體重70午餐牛肉麵", "跑步30分鐘，體重70，宵夜鹽酥雞",
+		"跑步30分鐘 吃雞胸肉 體重70", "體重70喝豆漿跑步30分鐘", "跑步 30分鐘 點了一份鹹酥雞", "跑步 30分鐘 買 了 蛋餅", "午餐吃什麼",
+	} {
+		if !MentionsMeal(text) {
+			t.Errorf("MentionsMeal(%q) = false, want true", text)
+		}
+	}
+	for _, text := range []string{"", "跑步 30分鐘 體重 70", "跑步 30分鐘 身高 175 30歲", "深蹲 60公斤 5下", "背了 20公斤的包包 走路 30分鐘"} {
+		if MentionsMeal(text) {
+			t.Errorf("MentionsMeal(%q) = true, want false", text)
+		}
+	}
+}
