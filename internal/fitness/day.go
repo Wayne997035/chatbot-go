@@ -37,7 +37,7 @@ var dayWordGroups = []dayWordGroup{
 const nextPeriodWords = `下{1,2}(?:週|周|星期|禮拜|個月)`
 
 // nextPeriod [F1211-10] 在句首（「下週三跑步」）或整句以它收尾（「跑步 30分鐘 下週三」）才是這次運動的日期；後面還有話的是附註（「跑步 30分鐘 下週要比賽」），照舊記今天.
-var nextPeriod = regexp.MustCompile(`^\s*(?:我們?)?` + nextPeriodWords + `|` + nextPeriodWords + `[一二三四五六日天]?\s*$`)
+var nextPeriod = regexp.MustCompile(`^\s*(?:我們?)?` + nextPeriodWords + `|` + nextPeriodWords + `[一二三四五六日天末]?[\s\p{P}]*$`)
 
 // dayMaskWords 含日期字但不是日期的常見複合詞（「目前日常」「提前日」含「前日」），比對前先遮蔽.
 var dayMaskWords = []string{"目前", "提前"}

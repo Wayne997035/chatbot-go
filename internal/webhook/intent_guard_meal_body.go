@@ -38,9 +38,12 @@ func (h *WebhookHandler) askMealOrProfile(ctx context.Context, text string, d *i
 		return false
 	}
 	slog.InfoContext(ctx, "intent guard: meal with body data asked", "intent", d.Intent, "confidence", d.Confidence, reqid.Attr(ctx))
-	d.Intent = intent.LogMeal
 	d.Confidence = intent.ConfidenceLow
-	d.Alt = intent.UpdateProfile
+	if d.Intent == intent.UpdateProfile {
+		d.Alt = intent.LogMeal // [F1211-13] 卡片只替第一個候選存 args：它排第一，模型抓到的數值才會跟著「更新身體資料」按鈕走
+		return true
+	}
+	d.Intent, d.Alt = intent.LogMeal, intent.UpdateProfile
 	return true
 }
 

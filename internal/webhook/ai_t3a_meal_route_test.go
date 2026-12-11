@@ -463,7 +463,8 @@ func TestMealWithBodyGuard(t *testing.T) {
 		if got := lastMessage(t, f.api)["text"]; got != askLiteral {
 			t.Errorf("card text = %q, want %q", got, askLiteral)
 		}
-		if got := quickReplyTexts(t, f.api); !slices.Equal(got, []string{"記成一餐", "更新身體資料", "取消"}) {
+		got := quickReplyTexts(t, f.api) // 模型的第一選擇排第一顆，兩顆都要在
+		if !slices.Equal(got, []string{"記成一餐", "更新身體資料", "取消"}) && !slices.Equal(got, []string{"更新身體資料", "記成一餐", "取消"}) {
 			t.Errorf("buttons = %v", got)
 		}
 	}
@@ -522,6 +523,43 @@ func TestMealWithBodyGuard(t *testing.T) {
 		f := tap(t, "更新身體資料")
 		if len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 || f.profiles.Items["U1"].WeightKG != 50 {
 			t.Errorf("meals=%d estimates=%d profile=%+v, want 0/0 and weight 50", len(f.meals.Items), len(f.ai.reqs), f.profiles.Items["U1"])
+		}
+	})
+	// [F1211-13]：模型抓到的數值就是按鈕要寫的數值，不從原句重讀（審查 SE56-10 的例句）.
+	tapProfile := func(t *testing.T, text, classify string) *aiT3aFixture {
+		t.Helper()
+		f := run(t, text, classify)
+		wantAsk(t, f)
+		f.h.handleTextMessage(context.Background(), "U1", "更新身體資料", "tok")
+		if len(f.api.replies) != 2 || len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 || len(f.qa.asked) != 0 {
+			t.Errorf("%q: replies=%d meals=%d estimates=%d qa=%d, want 2/0/0/0", text, len(f.api.replies), len(f.meals.Items), len(f.ai.reqs), len(f.qa.asked))
+		}
+		return f
+	}
+	t.Run("tap_profile_writes_the_model_values", func(t *testing.T) {
+		for _, c := range []struct {
+			text, args string
+			kg         float64
+			age        int
+		}{
+			{"我弟體重 50 我體重 65 午餐吃了牛肉麵", `{"weight_kg":"65"}`, 65, 0},
+			{"昨天體重 66 今天體重 65 午餐吃了沙拉", `{"weight_kg":"65"}`, 65, 0},
+			{"目標體重60 目前體重65 午餐吃了沙拉", `{"weight_kg":"65"}`, 65, 0},
+			{"體重不是70 是65 午餐吃了沙拉", `{"weight_kg":"65"}`, 65, 0},
+			{"我女 25歲 體重50公斤 午餐吃了牛肉麵", `{"weight_kg":"50","age":"25"}`, 50, 25},
+		} {
+			f := tapProfile(t, c.text, aiT3aClassify(intent.UpdateProfile, false, c.args))
+			if p := f.profiles.Items["U1"]; p.WeightKG != c.kg || p.Age != c.age {
+				t.Errorf("%q: profile=%+v, want weight %v age %d", c.text, p, c.kg, c.age)
+			}
+		}
+	})
+	t.Run("tap_profile_unclear_number_is_not_written", func(t *testing.T) { // 模型沒給數值、原句又有不只一個可能的數字：不猜，請使用者直接傳
+		for _, text := range []string{"我弟體重 50 我體重 65 午餐吃了牛肉麵", "昨天體重 66 今天 65 午餐吃了沙拉", "體重不是70 是65 午餐吃了沙拉"} {
+			f := tapProfile(t, text, aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false))
+			if got := lastMessage(t, f.api)["text"]; len(f.profiles.Items) != 0 || got != "我看不出要更新成多少，請直接傳，例如「體重 65」" {
+				t.Errorf("%q: profiles=%+v reply=%q, want no write and the fixed guide", text, f.profiles.Items, got)
+			}
 		}
 	})
 	t.Run("tap_cancel_writes_nothing", func(t *testing.T) {
