@@ -153,6 +153,7 @@ func (h *WebhookHandler) stepRecordEditWorkoutRule(ctx context.Context, m *textM
 // 讀取失敗時當作沒有（訊息照舊往下走）.
 func (h *WebhookHandler) hasEditableRecords(ctx context.Context, userID, text string) bool {
 	now := h.dailyNow()
+	text = assistant.CleanQuestion(text) // [F1214-46] 與 PlanEdit 同一個函式：判斷和規劃器看到同一份指名日
 	todayStart, tomorrow := nutrition.DayRange(now)
 	if h.anyRecordBetween(ctx, userID, todayStart.AddDate(0, 0, -(editEditableDays-1)), tomorrow) {
 		return true

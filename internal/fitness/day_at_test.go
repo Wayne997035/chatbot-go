@@ -477,3 +477,75 @@ func TestParseDayAtBadFormatAsks(t *testing.T) {
 		t.Errorf("DayCandidatesAt(前幾天) = %v, want it to start at -1", got)
 	}
 }
+
+// [F1214-43] 「上個月N號」「這個月N號」有月份就記那天；「下個月N號」是未來；不存在的日子與「上個月底」反問；單獨「上個月」照舊太舊.
+func TestParseDayAtMonthWordDay(t *testing.T) {
+	jan := time.Date(2027, 1, 5, 12, 0, 0, 0, nutrition.Taipei)
+	runDayAtCases(t, []dayAtCase{
+		{name: "上個月30號", text: "上個月30號跑步", wantOffset: -14, wantStatus: DayOK},
+		{name: "上個月30日", text: "上個月30日跑步", wantOffset: -14, wantStatus: DayOK},
+		{name: "上月30號", text: "上月30號跑步", wantOffset: -14, wantStatus: DayOK},
+		{name: "上個月的30號", text: "上個月的30號跑步", wantOffset: -14, wantStatus: DayOK},
+		{name: "這個月10號", text: "這個月10號跑步", wantOffset: -4, wantStatus: DayOK},
+		{name: "本月10號", text: "本月10號跑步", wantOffset: -4, wantStatus: DayOK},
+		{name: "這個月20號", text: "這個月20號跑步", wantStatus: DayFuture},
+		{name: "下個月10號放句尾", text: "跑步30分鐘 下個月10號", wantStatus: DayFuture},
+		{name: "上個月31號不存在", text: "上個月31號跑步", wantStatus: DayVague},
+		{name: "上個月底", text: "上個月底跑步", wantStatus: DayVague},
+		{name: "上個月29號太舊", text: "上個月29號跑步", wantStatus: DayUnsupported},
+		{name: "上個月1號太舊", text: "上個月1號跑步", wantStatus: DayUnsupported},
+		{name: "單獨上個月", text: "上個月跑步", wantStatus: DayUnsupported},
+		{name: "1 月往前跨年", text: "上個月30號跑步", now: jan, wantOffset: -6, wantStatus: DayOK},
+	})
+}
+
+// [F1214-44] 單獨「N號 / N日」不猜：反問並標記要附日期寫法提示；有月份、「N日前」「前N日」、星期日、超出 1-31 的號碼不受影響.
+func TestParseDayAtBareDayNumberAsks(t *testing.T) {
+	for _, text := range []string{"10號跑步", "10日跑步", "十號跑步"} {
+		t.Run(text, func(t *testing.T) {
+			if _, st := ParseDayAt(text, dayAtMon); st != DayVague {
+				t.Errorf("ParseDayAt(%q) status = %d, want DayVague", text, st)
+			}
+			if !BadDateFormat(text, dayAtMon) {
+				t.Errorf("BadDateFormat(%q) = false, want true", text)
+			}
+			if c := DayCandidatesAt(text, dayAtMon); len(c) == 0 || c[0] != 0 {
+				t.Errorf("DayCandidatesAt(%q) = %v, want 0 first", text, c)
+			}
+		})
+	}
+	runDayAtCases(t, []dayAtCase{
+		{name: "3日前", text: "3日前跑步", wantOffset: -3, wantStatus: DayOK},
+		{name: "12月10日", text: "12月10日跑步", wantOffset: -4, wantStatus: DayOK},
+		{name: "12月10號", text: "12月10號跑步", wantOffset: -4, wantStatus: DayOK},
+		{name: "10號有另一個日期", text: "10號跑步30分鐘 12/10", wantOffset: -4, wantStatus: DayOK},
+		{name: "第5號是序號", text: "午餐吃了牛肉麵第5號", wantStatus: DayNone},
+		{name: "前3日", text: "前3日跑步30分鐘", wantStatus: DayVague, skipOffset: true},
+		{name: "前三日", text: "前三日跑步30分鐘", wantStatus: DayVague, skipOffset: true},
+	})
+	for _, tt := range []struct {
+		text    string
+		want    DayStatus
+		wantBad bool
+	}{
+		{"週日跑步", DayVague, false},
+		{"前3日跑步30分鐘", DayVague, false},
+		{"前三日跑步30分鐘", DayVague, false},
+	} {
+		if _, st := ParseDayAt(tt.text, dayAtMon); st != tt.want || BadDateFormat(tt.text, dayAtMon) != tt.wantBad {
+			t.Errorf("%q: status = %d bad = %v, want %d / %v", tt.text, st, BadDateFormat(tt.text, dayAtMon), tt.want, tt.wantBad)
+		}
+	}
+	if _, st := ParseDayAt("38號鞋 跑步30分鐘", dayAtMon); st == DayVague {
+		t.Errorf("38號鞋: status = DayVague, want not vague (38 is not a day number)")
+	}
+}
+
+// [F1214-31] 「二週前」「兩週前」= 14 天前記得下來，「三週前」太舊（補 A 組自陳零覆蓋）.
+func TestParseDayAtWeeksAgoChinese(t *testing.T) {
+	runDayAtCases(t, []dayAtCase{
+		{name: "二週前", text: "二週前跑步", wantOffset: -14, wantStatus: DayOK},
+		{name: "兩週前", text: "兩週前跑步", wantOffset: -14, wantStatus: DayOK},
+		{name: "三週前", text: "三週前跑步", wantStatus: DayUnsupported},
+	})
+}

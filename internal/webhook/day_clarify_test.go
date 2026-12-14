@@ -229,3 +229,23 @@ func TestDayClarifyBadFormatHint(t *testing.T) {
 		t.Errorf("last-week card text = %q, want plain 是哪一天？", text)
 	}
 }
+
+// [F1214-44] 單獨「10號」不猜：不記、問句加日期寫法提示、按鈕從今天排；按了 12/10 才記那天.
+func TestDayClarifyBareDayNumberHint(t *testing.T) {
+	f := newAiT3eFix(t, aiT3eHigh(intent.LogWorkout))
+	f.now = time.Date(2026, 12, 14, 12, 0, 0, 0, nutrition.Taipei)
+	f.say(t, "10號跑步30分鐘")
+	if len(f.workouts.Items) != 0 {
+		t.Fatalf("workouts = %+v, want 0 before a day is picked", f.workouts.Items)
+	}
+	if text, _ := lastMessage(t, f.api)["text"].(string); text != "是哪一天？日期請寫成 12/10 這樣" {
+		t.Fatalf("card text = %q, want the bad-format hint", text)
+	}
+	if texts := quickReplyTexts(t, f.api); len(texts) == 0 || texts[0] != "12/14" {
+		t.Errorf("texts = %v, want 12/14 first", texts)
+	}
+	f.tapButton("12/10")
+	if len(f.workouts.Items) != 1 || taipeiDay(&f.workouts.Items[0]) != "2026-12-10" {
+		t.Fatalf("workouts = %+v, want 1 on 2026-12-10", f.workouts.Items)
+	}
+}

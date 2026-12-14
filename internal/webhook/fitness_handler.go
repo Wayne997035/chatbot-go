@@ -381,11 +381,41 @@ func (h *WebhookHandler) handlePendingDuration(ctx context.Context, userID, text
 		parsed.Activity = fitness.ActivityByName(state.Workout.Activity)
 	}
 	// [F1214-22] 記到原句說的那天；舊狀態沒有 dayOffset 欄位 = 0（今天）.
-	dayOffset := 0
-	if state.Workout != nil {
-		dayOffset = state.Workout.DayOffset
+	// [F1214-45] 回答裡講了日期也算：原句沒講（0）用回答的；原句講了且不同天 → 一次只能記一天（決策 0fd385ce）.
+	dayOffset, ok := h.durationAnswerDay(ctx, userID, text, replyToken, state)
+	if !ok {
+		return
 	}
 	h.recordWorkout(ctx, userID, replyToken, parsed, workout.SourceText, dayOffset)
+}
+
+// durationAnswerDay [F1214-45] 「多久呢？」回答的日期：回傳要記的 offset；ok = false 表示已回固定句 / 反問卡、不記.
+// 狀態的 DayOffset != 0 ⇔ 原句講了日期（askDuration 的產品呼叫點只有帶日期的原句才傳非 0）.
+func (h *WebhookHandler) durationAnswerDay(ctx context.Context, userID, text, replyToken string, state *conversation.State) (int, bool) {
+	stated, activity := 0, ""
+	if state.Workout != nil {
+		stated, activity = state.Workout.DayOffset, state.Workout.Activity
+	}
+	offset, day := fitness.ParseDayAt(text, h.dailyNow())
+	switch day {
+	case fitness.DayOK:
+		if stated != 0 && offset != stated {
+			h.rejectDay(ctx, replyToken, text, fitness.DayConflict)
+			return 0, false
+		}
+		return offset, true
+	case fitness.DayVague:
+		markRecordSkipAnswer(ctx, skipFollowUp)
+		h.askDayClarify(ctx, &textMessage{userID: userID, text: activity + " " + text, replyToken: replyToken}, intent.LogWorkout)
+		return 0, false
+	case fitness.DayFuture:
+		h.rejectFuture(ctx, replyToken, text)
+		return 0, false
+	case fitness.DayConflict, fitness.DayUnsupported:
+		h.rejectDay(ctx, replyToken, text, day)
+		return 0, false
+	}
+	return stated, true
 }
 
 func (h *WebhookHandler) handlePendingConfirm(ctx context.Context, userID, text, replyToken string, state *conversation.State) {

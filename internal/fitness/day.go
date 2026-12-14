@@ -115,7 +115,12 @@ var (
 	reThisDay     = regexp.MustCompile(`[這这本]個?` + dayWeekWord + dayWeekdayCh)
 	reThisEnd     = regexp.MustCompile(`[這这本]個?[週周]末`)
 	reLastMonth   = regexp.MustCompile(`上個?月`)
-	reVagueWords  = regexp.MustCompile(`前幾天|前几天|前些天|前陣子|前阵子|前兩天|前两天|這幾天|这几天|十幾天前|十几天前|幾天前|几天前`)
+	// [F1214-43] 月份詞 + N 號：上個月 / 這個月 / 下個月；「上個月底」說不清楚.
+	reMonthWordDay = regexp.MustCompile(`(上[個个]?月|[這这][個个]?月|本月|下[個个]?月)\s*的?\s*(\d{1,2}|` + dayZhDay + `)\s*[號号日]`)
+	reLastMonthEnd = regexp.MustCompile(`上[個个]?月底`)
+	// [F1214-44] 單獨的「N號 / N日」.
+	reBareDayNumber = regexp.MustCompile(`(\d{1,2}|` + dayZhDay + `)\s*[號号日]`)
+	reVagueWords    = regexp.MustCompile(`前幾天|前几天|前些天|前陣子|前阵子|前兩天|前两天|這幾天|这几天|十幾天前|十几天前|幾天前|几天前`)
 	// [F1214-35] 「前三天」「前3日」：說不清楚是哪一天，反問.
 	reFrontDays = regexp.MustCompile(`前\s*(?:\d+|[一二兩三四五六七八九十]+)\s*[天日]`)
 	// [F1214-36] 「之前」「以前」不是日期，免得「之前晚餐」被拆出「前晚」.
@@ -422,6 +427,8 @@ func scanDays(text string, now time.Time) dayScan {
 	work := maskDayCompounds(text)
 	work = s.scanBigDayWords(work)
 	work = s.scanCalendarDates(work, today)
+	work = s.scanMonthWordDays(work, today)
+	work = s.scanBareDayNumbers(work)
 	work = s.scanRelativeDays(work, today)
 	work = s.scanVaguePhrases(work)
 	work = s.scanDayWords(work)
@@ -539,6 +546,44 @@ func (s *dayScan) scanBadFormatDates(work string) string {
 		})
 	}
 	return work
+}
+
+// scanMonthWordDays [F1214-43] 「上個月30號」「這個月10號」「下個月10號」：有月份詞就換算那天（上個月 1 月往前跨年）；
+// 下個月是未來（不記）；那個月沒有這天、「上個月底」→ 說不清楚.
+func (s *dayScan) scanMonthWordDays(work string, today time.Time) string {
+	work = replaceDayPass(work, reMonthWordDay, func(m []int) bool {
+		d := zhNumber(work[m[4]:m[5]])
+		first := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC)
+		switch word := work[m[2]:m[3]]; {
+		case strings.HasPrefix(word, "下"):
+			s.future = true
+		case strings.HasPrefix(word, "上"):
+			first = first.AddDate(0, -1, 0)
+			s.addCivil(today, first.Year(), int(first.Month()), d)
+		default:
+			s.addCivil(today, first.Year(), int(first.Month()), d)
+		}
+		return true
+	})
+	return replaceDayPass(work, reLastMonthEnd, func([]int) bool { s.vague = true; return true })
+}
+
+// scanBareDayNumbers [F1214-44] 單獨「10號」「十日」：不猜是哪個月，反問並提示日期寫法（設 badFormat）.
+// 前一字是數字、「月」、「第」（序號）或「前」（「前3日」交給 reFrontDays）、後面是「前 後 后 內 内」（「3日前」交給 reDaysAgo）、號碼不在 1-31（「38號鞋」）都不算.
+func (s *dayScan) scanBareDayNumbers(work string) string {
+	return replaceDayPass(work, reBareDayNumber, func(m []int) bool {
+		if p := runeBefore(work, m[0]); (p >= '0' && p <= '9') || p == '月' || p == '前' || p == '第' { // 「第5號」是序號
+			return false
+		}
+		if strings.ContainsRune("前後后內内", runeAt(work, m[1])) {
+			return false
+		}
+		if d := zhNumber(work[m[2]:m[3]]); d < 1 || d > 31 {
+			return false
+		}
+		s.vague, s.badFormat = true, true
+		return true
+	})
 }
 
 // scanRelativeDays 「N 天前」「N 週前」「上週三」「這週三」「這週末」等相對今天的寫法.
