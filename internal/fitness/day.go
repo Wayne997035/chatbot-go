@@ -105,7 +105,7 @@ var (
 	reWeeksAgo    = regexp.MustCompile(`(\d+|[零一二兩三四五六七八九十百千]+)\s*個?` + dayWeekWord + `前`)
 	reMonthsAgo   = regexp.MustCompile(`(\d+|[零一二兩三四五六七八九十百千半]+)\s*個?月前`)
 	reYearsAgo    = regexp.MustCompile(`半年前|(\d+|[零一二兩三四五六七八九十百千]+)\s*年前|大?前年|去年`)
-	reResidualYr  = regexp.MustCompile(`(?:^|[^0-9])(?:19|20)\d{2}\s*年`)
+	reResidualYr  = regexp.MustCompile(`(?:^|\D)(?:19|20)\d{2}\s*年`)
 	rePrevPrevDay = regexp.MustCompile(`上上個?` + dayWeekWord + dayWeekdayCh)
 	rePrevPrevEnd = regexp.MustCompile(`上上個?` + dayWeekWord + `末`)
 	rePrevPrev    = regexp.MustCompile(`上上個?` + dayWeekWord)
@@ -458,7 +458,13 @@ func (s *dayScan) scanCalendarDates(work string, today time.Time) string {
 		})
 	}
 	work = s.scanBadFormatDates(work)
-	work = replaceDayPass(work, reMonthDayCn, func(m []int) bool {
+	work = s.scanMonthDayCn(work, today)
+	return s.scanSlashDates(work, today)
+}
+
+// scanMonthDayCn 「12月10日」「十二月十日」.
+func (s *dayScan) scanMonthDayCn(work string, today time.Time) string {
+	return replaceDayPass(work, reMonthDayCn, func(m []int) bool {
 		if c := runeAt(work, m[1]); c >= '0' && c <= '9' {
 			return false
 		}
@@ -472,7 +478,11 @@ func (s *dayScan) scanCalendarDates(work string, today time.Time) string {
 		s.addMonthDayWithYearWord(today, work, m, mo, d)
 		return true
 	})
-	work = replaceDayPass(work, reSlashDate, func(m []int) bool {
+}
+
+// scanSlashDates 「12/10」「12／10」.
+func (s *dayScan) scanSlashDates(work string, today time.Time) string {
+	return replaceDayPass(work, reSlashDate, func(m []int) bool {
 		if p := runeBefore(work, m[0]); (p >= '0' && p <= '9') || p == '.' || p == '/' || p == '／' {
 			return false
 		}
@@ -486,7 +496,6 @@ func (s *dayScan) scanCalendarDates(work string, today time.Time) string {
 		s.addMonthDayWithYearWord(today, work, m, mo, d)
 		return true
 	})
-	return work
 }
 
 // badFormatEdge [F1214-42] 亂打寫法的前後一字：前一字是 prev 裡的字（或後一字是 next 裡的字）或數字時，它是更長字串的一部分，不算日期.

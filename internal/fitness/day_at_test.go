@@ -385,9 +385,9 @@ func TestParseDayAtFractionNotDate(t *testing.T) {
 	} {
 		cases = append(cases, dayAtCase{name: "date " + text, text: text, wantOffset: -4, wantStatus: DayOK})
 	}
-	cases = append(cases, dayAtCase{name: "date 11/30串燒配啤酒", text: "11/30串燒配啤酒", wantOffset: -14, wantStatus: DayOK})
 	// 分子 >= 分母的日期（12/9）後面接量詞字：不是分數，照舊是日期.
 	cases = append(cases,
+		dayAtCase{name: "date 11/30串燒配啤酒", text: "11/30串燒配啤酒", wantOffset: -14, wantStatus: DayOK},
 		dayAtCase{name: "date 12/9盤點", text: "12/9盤點", wantOffset: -5, wantStatus: DayOK},
 		dayAtCase{name: "date 12/9串燒配啤酒", text: "12/9串燒配啤酒", wantOffset: -5, wantStatus: DayOK},
 	)
