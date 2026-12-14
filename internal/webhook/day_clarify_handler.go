@@ -21,6 +21,8 @@ const (
 	// dayTooOldMessage 太舊（或沒有可選的日期）的固定句；固定句不含使用者輸入.
 	dayTooOldMessage = "只能補記今天起往前 14 天內的紀錄"
 	dayClarifyPrompt = "是哪一天？"
+	// dayClarifyBadFormatPrompt [F1214-42] 亂打日期寫法（12-10、12.10…）時的問句，附正確寫法；固定句不含使用者輸入.
+	dayClarifyBadFormatPrompt = "是哪一天？日期請寫成 12/10 這樣"
 	// dayClarifyNoStateMessage 狀態後端不可用、存不了反問卡時，請使用者把日期寫進句子.
 	dayClarifyNoStateMessage = "是哪一天？請把日期寫進句子，例如「12/10 跑步 30 分鐘」"
 	// dayClarifyReplyMaxRunes 接得回原句的回覆最長字數（「12月10日」「上週三」這類）.
@@ -76,7 +78,11 @@ func (h *WebhookHandler) askDayClarify(ctx context.Context, m *textMessage, inte
 		return true
 	}
 	slog.Info("day clarify card", "candidates", len(offsets))
-	_ = h.line.ReplyText(ctx, m.replyToken, dayClarifyPrompt, dayClarifyButtons(offsets, now)...)
+	prompt := dayClarifyPrompt
+	if fitness.BadDateFormat(m.text, now) { // [F1214-42] 只有亂打日期寫法才加提示
+		prompt = dayClarifyBadFormatPrompt
+	}
+	_ = h.line.ReplyText(ctx, m.replyToken, prompt, dayClarifyButtons(offsets, now)...)
 	return true
 }
 

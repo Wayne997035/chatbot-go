@@ -368,3 +368,38 @@ func TestPendingDurationOldStateDefaultsToday(t *testing.T) {
 		t.Errorf("workout = %+v (day %s), want 30 min on 2026-12-14", w, taipeiDay(&w))
 	}
 }
+
+// tooOldPhraseRun 在規則與 AI 兩條運動路徑送 text，斷言回固定句、0 筆寫入.
+func tooOldPhraseRun(t *testing.T, text string) {
+	t.Helper()
+	for _, path := range []workoutPath{pathRule, pathAI} {
+		t.Run(string(path)+" "+text, func(t *testing.T) {
+			if path == pathAI {
+				f := newAiT3eFix(t, aiT3eHigh(intent.LogWorkout))
+				f.now = workoutDateNow
+				f.say(t, text)
+				reply, _ := lastMessage(t, f.api)["text"].(string)
+				if reply != workoutTooOldReply || len(f.workouts.Items) != 0 {
+					t.Errorf("reply = %q workouts = %d, want the too-old sentence / 0", reply, len(f.workouts.Items))
+				}
+				return
+			}
+			f := newStrengthFixture(t, strengthSampleAnswer)
+			f.setNow(workoutDateNow)
+			reply := f.send(t, text)
+			if reply != workoutTooOldReply || len(f.workouts.Items) != 0 {
+				t.Errorf("reply = %q workouts = %d, want the too-old sentence / 0", reply, len(f.workouts.Items))
+			}
+		})
+	}
+}
+
+// [F1214-31] 「一個月前」整句沒有其他日期 → 固定句、不寫入.
+func TestWorkoutOldPhraseTooOld(t *testing.T) {
+	tooOldPhraseRun(t, "一個月前跑步30分鐘")
+}
+
+// [F1214-32] 「105天前」整串讀成 105 → 固定句、不寫入（不得讀成 5 天前）.
+func TestWorkoutDaysAgoTooOld(t *testing.T) {
+	tooOldPhraseRun(t, "105天前跑步30分鐘")
+}

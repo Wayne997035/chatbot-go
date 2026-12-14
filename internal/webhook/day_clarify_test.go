@@ -203,3 +203,29 @@ func TestDayClarifyNoStateBackend(t *testing.T) {
 	}
 	aiT3eWantNoWrites(t, f)
 }
+
+// [F1214-42] 亂打日期寫法：不記、問句加提示、按鈕從今天排；按了日期才記；其他反問照舊只問「是哪一天？」.
+func TestDayClarifyBadFormatHint(t *testing.T) {
+	f := newAiT3eFix(t, aiT3eHigh(intent.LogWorkout))
+	f.now = time.Date(2026, 12, 14, 12, 0, 0, 0, nutrition.Taipei)
+	f.say(t, "12-10 跑步30分鐘")
+	if len(f.workouts.Items) != 0 {
+		t.Fatalf("workouts = %+v, want 0 before a day is picked", f.workouts.Items)
+	}
+	if text, _ := lastMessage(t, f.api)["text"].(string); text != "是哪一天？日期請寫成 12/10 這樣" {
+		t.Fatalf("card text = %q, want the bad-format hint", text)
+	}
+	if texts := quickReplyTexts(t, f.api); len(texts) != 13 || texts[0] != "12/14" || texts[12] != "取消" {
+		t.Errorf("texts = %v, want 12/14 first and 取消 last (13 buttons)", texts)
+	}
+	f.tapButton("12/10")
+	if len(f.workouts.Items) != 1 || taipeiDay(&f.workouts.Items[0]) != "2026-12-10" {
+		t.Fatalf("workouts = %+v, want 1 on 2026-12-10", f.workouts.Items)
+	}
+
+	g := newDayClarifyFix(t)
+	dayClarifyAsk(g, "上週跑步30分鐘")
+	if text, _ := lastMessage(t, g.api)["text"].(string); text != "是哪一天？" {
+		t.Errorf("last-week card text = %q, want plain 是哪一天？", text)
+	}
+}
