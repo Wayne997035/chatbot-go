@@ -189,6 +189,8 @@ func TestClearProfile(t *testing.T) {
 		"體重 70 點心吃餅乾":        {WeightKG: 70},
 		"體重 70 走了 8000步":     {WeightKG: 70},
 		"體重 70 午餐 3顆水餃 1碗湯":  {WeightKG: 70},
+		// [F1214-03] SE56-12 的對照：單位對得上的三欄照讀、不被新規則誤擋.
+		"身高 170 體重 65 年齡 30": {WeightKG: 65, HeightCM: 170, Age: 30},
 	} {
 		if got, ok := ClearProfile(text); !ok || got != want {
 			t.Errorf("ClearProfile(%q) = %+v, %v, want %+v", text, got, ok, want)
@@ -199,6 +201,10 @@ func TestClearProfile(t *testing.T) {
 		"體重不是70 是65 午餐吃了沙拉", "體重 早餐50克燕麥 吃了 現在65公斤", "體重 70 昨天 69公斤 午餐吃便當", "午餐吃了沙拉 65公斤 身高170", "我最近瘦到 65公斤", "午餐吃了牛肉麵",
 		"體重 早餐50克燕麥", "體重不是70 午餐吃了便當", "我女 25歲 體重50公斤 午餐吃了牛肉麵", "晚餐吃 70公斤級選手套餐 體重 80",
 		"體重 1000 午餐吃了麵", "體重 120斤 午餐吃了麵", "體重 120 台斤 午餐吃了麵", "體重 150磅 午餐吃了麵", "體重 150 LB 午餐吃了麵", "體重六十五點五 午餐吃了麵", "體重 65公斤半 午餐吃了麵", "昨天體重 66 今天六十五 午餐吃了沙拉", "昨天體重 99 今天一百五 午餐吃了沙拉", "昨天體重 66 今天65一碗沙拉", "昨天體重 66 今天６５兩顆蛋",
+		// [F1214-03] SE56-12：單位不是這個關鍵字的單位（天、分鐘、公分），或國字數字黏在旁邊.
+		"體重 30天瘦了 5公斤 午餐吃了沙拉", "量完體重 30分鐘後吃了早餐", "體重 170公分 午餐吃了沙拉", "上週體重 66 這週三65 午餐吃了沙拉", "體重六十五一碗沙拉",
+		// [F1214-04] SE56-13：兩個性別、或性別夾「不是」.
+		"性別不是男 是女 午餐吃了沙拉", "我兒子性別男 我性別女 體重 50",
 	} {
 		if got, ok := ClearProfile(text); ok {
 			t.Errorf("ClearProfile(%q) = %+v, want not clear", text, got)
@@ -220,5 +226,44 @@ func TestClearProfile(t *testing.T) {
 				t.Errorf("ClearProfile(%q) = %+v, want not clear", text, got)
 			}
 		}
+	}
+}
+
+// TestClearProfileSexOnlyWhenBodyOnly [F1214-02] 按鈕路徑（ClearProfile）的性別與直接路徑（ParseProfile）同一道閘：只在整句都是身體資料、且沒有問號時採用.
+func TestClearProfileSexOnlyWhenBodyOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+		want       ProfileUpdate
+	}{
+		{"negated_by_bie", "別記性別女 體重65 午餐吃了牛肉麵", ProfileUpdate{WeightKG: 65}},
+		{"mixed_with_meal", "身高 170 體重 65 年齡 30 性別 女 午餐吃了牛肉麵", ProfileUpdate{WeightKG: 65, HeightCM: 170, Age: 30}},
+		{"body_only_all_four", "身高 170 體重 65 年齡 30 性別 女", ProfileUpdate{WeightKG: 65, HeightCM: 170, Age: 30, Sex: "female"}},
+		// [F1214-06] 問號（含 ❓ ❔）下性別不採用，數字欄照舊.
+		{"question_mark_ascii", "身高 170 性別女?", ProfileUpdate{HeightCM: 170}},
+		{"question_mark_red", "身高 170 性別女❓", ProfileUpdate{HeightCM: 170}},
+		{"question_mark_white", "身高 170 性別女❔", ProfileUpdate{HeightCM: 170}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := ClearProfile(tc.text)
+			if !ok || got != tc.want {
+				t.Errorf("ClearProfile(%q) = %+v, %v, want %+v, true", tc.text, got, ok, tc.want)
+			}
+		})
+	}
+}
+
+// TestParseProfileClearProfileEmojiQuestionNoSex [F1214-06] 釘住用：問句（含 ❓ ❔ ﹖）下兩條路都不採性別（數字欄照舊）.
+// 裁決 (b)：❓ ❔ ﹖ 不是 profileNoise，isBodyOnly 先為 false，所以 hasQuestionMark 改不改這些列都綠；? ？ 兩列才靠 hasQuestionMark.
+func TestParseProfileClearProfileEmojiQuestionNoSex(t *testing.T) {
+	for _, q := range []string{"❓", "❔", "﹖", "?", "？"} {
+		if u, _ := ParseProfile("性別女" + q); u.Sex != "" {
+			t.Errorf("ParseProfile(性別女%s).Sex = %q, want empty", q, u.Sex)
+		}
+		if u, ok := ClearProfile("身高 170 性別女" + q); !ok || u.Sex != "" || u.HeightCM != 170 {
+			t.Errorf("ClearProfile(身高 170 性別女%s) = %+v, %v, want height 170 and no sex", q, u, ok)
+		}
+	}
+	if u, ok := ClearProfile("身高 170 性別女"); !ok || u.Sex != "female" {
+		t.Errorf("control: ClearProfile(身高 170 性別女) = %+v, %v, want sex female", u, ok)
 	}
 }

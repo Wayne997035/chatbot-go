@@ -164,22 +164,22 @@ func TestFullwidthDigitsThirdPersonVeto(t *testing.T) {
 		want               profile.Profile
 		wantQA             int
 	}{
-		{"friend_digits", "朋友體重６５", `{"weight_kg":65}`, profile.Profile{}, 1},
-		{"friend_kg", "朋友體重６５公斤", `{"weight_kg":65}`, profile.Profile{}, 1},
-		{"friend_decimal", "朋友體重６５．５", `{"weight_kg":65.5}`, profile.Profile{}, 1},
+		{"friend_digits", "朋友體重６５", `{"weight_kg":65}`, profile.Profile{}, 0},
+		{"friend_kg", "朋友體重６５公斤", `{"weight_kg":65}`, profile.Profile{}, 0},
+		{"friend_decimal", "朋友體重６５．５", `{"weight_kg":65.5}`, profile.Profile{}, 0},
 		{"self_digits_control", "我體重６５", `{"weight_kg":65}`, profile.Profile{WeightKG: 65}, 0},
 		{"self_decimal_control", "我體重６５．５", `{"weight_kg":65.5}`, profile.Profile{WeightKG: 65.5}, 0},
 		{"ai_off_self_control", "我體重６５", "", profile.Profile{WeightKG: 65}, 0},
 		// [F1208-75] 數字間的「。・･」摺成小數點：朋友句走第三人否決，自述句寫對 65.5；AI 停用的朋友句不斷言（GTD:d65e7a92）.
-		{"friend_cjk_stop", "朋友體重65。5", `{"weight_kg":65.5}`, profile.Profile{}, 1},
-		{"friend_middle_dot", "朋友體重65・5", `{"weight_kg":65.5}`, profile.Profile{}, 1},
-		{"friend_halfwidth_dot", "朋友體重65･5", `{"weight_kg":65.5}`, profile.Profile{}, 1},
+		{"friend_cjk_stop", "朋友體重65。5", `{"weight_kg":65.5}`, profile.Profile{}, 0},
+		{"friend_middle_dot", "朋友體重65・5", `{"weight_kg":65.5}`, profile.Profile{}, 0},
+		{"friend_halfwidth_dot", "朋友體重65･5", `{"weight_kg":65.5}`, profile.Profile{}, 0},
 		{"self_cjk_stop_control", "我體重65。5", `{"weight_kg":65.5}`, profile.Profile{WeightKG: 65.5}, 0},
 		{"ai_off_self_cjk_stop_control", "我體重65。5", "", profile.Profile{WeightKG: 65.5}, 0},
 		// [F1208-77] 「｡」(U+FF61)同樣摺成小數點後走否決.
-		{"friend_halfwidth_ideo_stop", "朋友體重65｡5", `{"weight_kg":65.5}`, profile.Profile{}, 1},
+		{"friend_halfwidth_ideo_stop", "朋友體重65｡5", `{"weight_kg":65.5}`, profile.Profile{}, 0},
 		// [F1208-81] 朋友句的兩個身體數值不併數：模型回 {65,170} 仍走第三人否決、0 寫入.
-		{"friend_merge_veto", "朋友體重65。170公分", `{"weight_kg":65,"height_cm":170}`, profile.Profile{}, 1},
+		{"friend_merge_veto", "朋友體重65。170公分", `{"weight_kg":65,"height_cm":170}`, profile.Profile{}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			answer := ""
@@ -190,6 +190,12 @@ func TestFullwidthDigitsThirdPersonVeto(t *testing.T) {
 			f.send(t, tc.text)
 			if got := aiT3cProfile(f); got.WeightKG != tc.want.WeightKG || got.HeightCM != 0 || got.Age != 0 || f.qa.count() != tc.wantQA {
 				t.Errorf("profile=%+v qa=%d, want %+v qa=%d", got, f.qa.count(), tc.want, tc.wantQA)
+			}
+			// [F1214-12] 決策 1ea7564e：AI 開、欄位全被否決（朋友句）回固定句、不轉問答（原 wantQA=1）.
+			if tc.answer != "" && tc.want.WeightKG == 0 {
+				if reply, _ := lastMessage(t, f.api)["text"].(string); reply != g1NotYoursReply {
+					t.Errorf("reply = %q, want %q", reply, g1NotYoursReply)
+				}
 			}
 		})
 	}

@@ -170,7 +170,7 @@ func sexHint(ctx context.Context) string {
 }
 
 // profileUpdateArgs [F1208-91] 規則解析出的欄位格式化成 AI 路徑 args 的同一個形狀（數字字串、sex 英文值），給 vetoThirdPersonFields 在原文找數字記號.
-// 已知殘餘（決策 dc4326fb E）：原文寫「70.0」「六十五」時對不到、不否決.
+// [F1214-13] 原文寫「70.0」「六十五」時，第三人比對以數值比、並對正規化後的原文再判一次（thirdPersonNearNormalized），所以也否決（原本是已知殘餘，決策 dc4326fb E）.
 func profileUpdateArgs(u *fitness.ProfileUpdate) map[string]string {
 	args := map[string]string{}
 	if u.WeightKG > 0 {

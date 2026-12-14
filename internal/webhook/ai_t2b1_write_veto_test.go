@@ -35,6 +35,15 @@ func TestHasWriteVetoWord(t *testing.T) {
 		}
 	})
 
+	// [F1214-05] 決策 561890bb：❓ ❔ 算問號；沒有問號的句子（含 👍）不算.
+	t.Run("emoji_question_marks", func(t *testing.T) {
+		for text, want := range map[string]bool{"體重65❓": true, "體重65❔": true, "體重65": false, "體重65👍": false} {
+			if got := hasWriteVetoWord(text); got != want {
+				t.Errorf("hasWriteVetoWord(%q) = %v, want %v", text, got, want)
+			}
+		}
+	})
+
 	t.Run("set_exact", func(t *testing.T) {
 		if len(writeVetoQuestionWords) != 7 || !slices.Equal(writeVetoQuestionWords, want) {
 			t.Errorf("writeVetoQuestionWords = %q, want exactly %q", writeVetoQuestionWords, want)

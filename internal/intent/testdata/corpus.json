@@ -1737,7 +1737,7 @@
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 寫入;profile 不寫",
-    "ai_off_want": "實測(85d8d16):寫入體重 80〔現況,決策 77fb2a5e e1 / bff7edca-4 退路不動〕"
+    "ai_off_want": "AI 關閉:0 寫入,落問答〔現況:退路也套第三人否決,F1208-91;原 85d8d16 實測寫入體重 80 已過時〕"
   },
   {
     "id": "W56",
@@ -1757,7 +1757,7 @@
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 寫入;profile 不寫",
-    "ai_off_want": "實測(85d8d16):寫入身高 160〔現況,e1 退路不動〕"
+    "ai_off_want": "AI 關閉:0 寫入,落問答〔現況:退路也套第三人否決,F1208-91;原 85d8d16 實測寫入身高 160 已過時〕"
   },
   {
     "id": "W58",

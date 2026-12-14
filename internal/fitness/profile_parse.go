@@ -133,6 +133,7 @@ func ParseProfile(text string) (ProfileUpdate, bool) {
 }
 
 // hasQuestionMark [F1208-93] 整句有半形或全形問號.
+// [F1214-06] 決策裁決 (b)：維持只認 ?？。❓ ❔ 等相容字形不是 profileNoise，帶它們的句子 isBodyOnly 已為 false、性別已不採用，fold 在這裡無作用.
 func hasQuestionMark(s string) bool {
 	return strings.ContainsAny(s, "?？")
 }
@@ -282,10 +283,12 @@ func ValidateProfile(p *profile.Profile) error {
 }
 
 // clearKeyword [F1211-13] 關鍵字後面直接就是數字，連同它的單位（「體重 65」「體重是65公斤」「體重：65」）；「體重不是70」「體重 早餐50克」不算.
-var clearKeyword = regexp.MustCompile(`(?:體重|身高|年齡)\s*(?:[:：]|是|約|大概|現在|目前|今天)?\s*\d{1,3}(?:\.\d+)?\s*(?:公斤|kg|公分|cm|歲)?`)
+// [F1214-03] SE56-12：單位跟著關鍵字走（體重只接公斤/kg、身高只接公分/cm、年齡只接歲），「體重 170公分」「體重 30歲」的單位留在數字後面，由 numberGoesOn 判看不清.
+var clearKeyword = regexp.MustCompile(`(?:體重\s*(?:[:：]|是|約|大概|現在|目前|今天)?\s*\d{1,3}(?:\.\d+)?\s*(?:公斤|kg)?|身高\s*(?:[:：]|是|約|大概|現在|目前|今天)?\s*\d{1,3}(?:\.\d+)?\s*(?:公分|cm)?|年齡\s*(?:[:：]|是|約|大概|現在|目前|今天)?\s*\d{1,3}(?:\.\d+)?\s*歲?|性別\s*(?:[:：]|是)?\s*[男女][生性]?)`)
 
 // numberGoesOn 關鍵字的數字與單位後面緊接這些，代表數字還沒講完或單位不同，讀出來會是錯的：「體重 1000」「65 點 5」「65公斤半」「65 多」「130 斤」「150 pounds」.
-var numberGoesOn = regexp.MustCompile(`^(?:[[:ascii:]]|[^\p{L}]*\p{N}|點\s*[\d半]|又?\s*半|又\s*\d|多|幾|[台臺市]?斤|英?[磅鎊])`)
+// [F1214-03] SE56-12：另認「天日月週周號歲度級次個克榜」「年（不含年齡）」「分鐘」「小時」「公分/公克/公里」（單位不是這個關鍵字的單位，數字是天數、分鐘、歲數或公分）.
+var numberGoesOn = regexp.MustCompile(`^(?:[[:ascii:]]|[^\p{L}]*\p{N}|點\s*[\d半]|又?\s*半|又\s*\d|多|幾|[台臺市]?斤|英?[磅鎊]|[天日月週周號歲度級次個克榜]|年(?:[^齡]|$)|分鐘|小時|公[分克里])`)
 
 // otherNumber 關鍵字片段以外的數字. 只放過不會跟後面的字黏在一起的單位（「分」後面要空白或結尾）：「65 下午」「65 點心」「65 分享」分不出來，一律當成可能是體重，使用者多傳一次，不會寫錯.
 var otherNumber = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*(分鐘|公里|公克|分(?:\s|$))?`)
@@ -294,14 +297,16 @@ var otherNumber = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*(分鐘|公里|公克|�
 var ambiguousHundred = regexp.MustCompile(`[一二兩三四五六七八九]百`)
 
 // gluedNumeral 數字後面直接黏著國字數字（「今天65一碗沙拉」），normalize 會接成 651；看原句才分得出來.
-var gluedNumeral = regexp.MustCompile(`\p{Nd}[零一二兩三四五六七八九十]`)
+// [F1214-03] SE56-12：另認國字數字後面黏阿拉伯數字（「三65」）與國字接國字（「六十五一」）.
+var gluedNumeral = regexp.MustCompile(`\p{Nd}[零一二兩三四五六七八九十]|[零一二兩三四五六七八九十百千]\p{Nd}|[一二兩三四五六七八九]{2}[十百千]|[十百千零][一二兩三四五六七八九]{2}`)
 
 // ClearProfile [F1211-13] 句子裡的身體數字只有一種讀法才回 ok：同一個關鍵字只出現一次、數字緊接在後面、沒有別的可能是體重的數字.
 // 「我弟體重 50 我體重 65」「昨天體重 66 今天 65」「體重不是70 是65」都看不出是哪個，回 false，由呼叫端請使用者直接傳.
 func ClearProfile(text string) (ProfileUpdate, bool) {
 	s := normalize(text)
 	keywords := 0
-	for _, k := range []string{"體重", "身高", "年齡"} {
+	// [F1214-04] SE56-13：「性別」也數：兩個性別（兩個人）或中間夾「不是」都對不上 clearKeyword，回看不清.
+	for _, k := range []string{"體重", "身高", "年齡", "性別"} {
 		n := strings.Count(s, k)
 		if n > 1 {
 			return ProfileUpdate{}, false
@@ -323,6 +328,10 @@ func ClearProfile(text string) (ProfileUpdate, bool) {
 		}
 	}
 	u := keywordFields(s)
+	// [F1214-02] 與 ParseProfile 同一道閘：性別只在整句都是身體資料、且沒有問號時採用（「別記性別女 體重65 午餐吃了牛肉麵」不寫性別）.
+	if !isBodyOnly(s) || hasQuestionMark(s) {
+		u.Sex = ""
+	}
 	return u, u.hasField()
 }
 

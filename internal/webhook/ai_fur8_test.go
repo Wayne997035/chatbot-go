@@ -283,12 +283,12 @@ func TestLegacyThirdPersonVeto(t *testing.T) {
 		{"friend_height_my_weight", "朋友身高165，我65公斤", profile.Profile{}, profile.Profile{}},
 		// 對照：自述與混合句只擋他人的欄位.
 		{"control_self_weight", "我體重65", profile.Profile{WeightKG: 65}, profile.Profile{WeightKG: 65}},
-		// [F1208-97] 決策 6756ddbd：退路加右側歸屬，AI 路徑不變
-		{"mixed", "我體重65 朋友體重70", profile.Profile{}, profile.Profile{WeightKG: 65}},
-		// [F1208-97] 決策 6756ddbd：退路加右側歸屬，AI 路徑不變
-		{"row41_control", "體重 70 我男友 30歲", profile.Profile{}, profile.Profile{WeightKG: 70}},
-		{"right_friend", "體重80公斤是我朋友", profile.Profile{}, profile.Profile{WeightKG: 80}},
-		{"right_friend_de", "體重80公斤 是朋友的", profile.Profile{}, profile.Profile{WeightKG: 80}},
+		// [F1214-14] 決策 9e21065f：數字左邊同一子句有自述的我就不看右邊，退路與 AI 路徑都寫自己的 65（原預期退路 0 寫入；決策 6756ddbd 的右側規則加了「我」豁免）.
+		{"mixed", "我體重65 朋友體重70", profile.Profile{WeightKG: 65}, profile.Profile{WeightKG: 65}},
+		// [F1214-07] 決策 1ea7564e：AI 路徑也加右側歸屬（原預期 AI 路徑寫 70 / 80）；右側有第三人詞且左邊沒有自述的我，兩條路都 0 寫入.
+		{"row41_control", "體重 70 我男友 30歲", profile.Profile{}, profile.Profile{}},
+		{"right_friend", "體重80公斤是我朋友", profile.Profile{}, profile.Profile{}},
+		{"right_friend_de", "體重80公斤 是朋友的", profile.Profile{}, profile.Profile{}},
 		// 對照：右側是自述或詞表外的字，兩條路都照寫.
 		{"right_self", "體重80公斤是我的", profile.Profile{WeightKG: 80}, profile.Profile{WeightKG: 80}},
 		{"right_qita", "體重70 其他資料", profile.Profile{WeightKG: 70}, profile.Profile{WeightKG: 70}},
@@ -324,9 +324,9 @@ func TestMixedSportProfileButtonThirdPersonVeto(t *testing.T) {
 	}{
 		{"friend_weight", "朋友 跑步30分鐘 體重70", false, "", ""},
 		{"friend_weight_height", "朋友 跑步30分鐘 體重70 身高170", false, "", ""},
-		// [F1208-97] 決策 6756ddbd：按鈕與退路共用右側歸屬否決（右側有第三人詞，連自述體重也不進按鈕，寧可問的已告知代價）.
-		// 部分被否決：左側否決的朋友身高不進按鈕、自述體重留下（CanonicalText 重組路徑）.
-		{"self_weight_right_friend_height", "我體重65 朋友身高170 跑步30分鐘", false, "", ""},
+		// [F1208-97] 決策 6756ddbd：按鈕與退路共用右側歸屬否決.
+		// [F1214-14] 決策 9e21065f：數字左邊有自述的我就不看右邊，自述體重進按鈕（原預期 false：連自述體重也不進按鈕）；朋友的身高仍被左側否決、不進按鈕.
+		{"self_weight_right_friend_height", "我體重65 朋友身高170 跑步30分鐘", true, profileButton + "|體重 65", "身高"},
 		{"partial_friend_height_self_weight", "朋友身高170 我體重65 跑步30分鐘", true, profileButton + "|體重 65", "身高"},
 		// 對照：自述照出按鈕、按鈕帶體重 70（否決過寬時這列紅）.
 		{"control_self", "跑步30分鐘 體重70", true, profileButton + "|體重 70", ""},

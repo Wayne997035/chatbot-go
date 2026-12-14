@@ -267,3 +267,26 @@ func TestParseTextEstimateMultiMealEdges(t *testing.T) {
 		}
 	})
 }
+
+// TestFoldQuestionMarks [F1214-05] 七個問號相容字形各自換成半形 ?，沒有問號的句子原樣不變.
+func TestFoldQuestionMarks(t *testing.T) {
+	for _, r := range []string{"﹖", "︖", "⁇", "⁈", "⁉", "❓", "❔"} {
+		if got, want := FoldQuestionMarks("體重65"+r), "體重65?"; got != want {
+			t.Errorf("FoldQuestionMarks(%q) = %q, want %q", "體重65"+r, got, want)
+		}
+	}
+	for _, text := range []string{"體重65", "體重65👍", "", "體重65?", "體重65？"} {
+		if got := FoldQuestionMarks(text); got != text {
+			t.Errorf("FoldQuestionMarks(%q) = %q, want unchanged", text, got)
+		}
+	}
+}
+
+// TestLooksLikeQuestionEmojiMarks [F1214-06] AI 關閉的退路用 LooksLikeQuestion：「體重65❓」「體重65﹖」是問句，「體重65」不是.
+func TestLooksLikeQuestionEmojiMarks(t *testing.T) {
+	for text, want := range map[string]bool{"體重65❓": true, "體重65❔": true, "體重65﹖": true, "體重65": false} {
+		if got := LooksLikeQuestion(text); got != want {
+			t.Errorf("LooksLikeQuestion(%q) = %v, want %v", text, got, want)
+		}
+	}
+}

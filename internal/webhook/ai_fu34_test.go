@@ -94,48 +94,49 @@ func TestPurchaseWordMealStillMeal(t *testing.T) {
 // [F1208-61] thirdPersonNear / selfSpeaking / vetoedByWord 註解所寫的子句與豁免規則,由本表各列守(註解本身沒有機械判準).
 // TestThirdPersonProfileVeto [F1208-23][F1208-24] 他人身體資料逐欄否決（AI 開）與退路不動（AI 停用）.
 func TestThirdPersonProfileVeto(t *testing.T) {
+	// [F1214-12] 決策 1ea7564e：欄位全被否決（want 全零）的列問答 0 次、回固定句 F1214-01（原 qa=1 轉問答）；[F1214-07] row41 兩列右側否決也全清.
 	cases := []struct {
 		name, text string
 		args       map[string]string
 		want       profile.Profile
 		qa         int
 	}{
-		{"friend_weight", "朋友體重80公斤", map[string]string{"weight_kg": "80"}, profile.Profile{}, 1},
-		{"mom_height", "媽媽身高160", map[string]string{"height_cm": "160"}, profile.Profile{}, 1},
-		{"bf_age", "我男友 30歲", map[string]string{"age": "30"}, profile.Profile{}, 1},
+		{"friend_weight", "朋友體重80公斤", map[string]string{"weight_kg": "80"}, profile.Profile{}, 0},
+		{"mom_height", "媽媽身高160", map[string]string{"height_cm": "160"}, profile.Profile{}, 0},
+		{"bf_age", "我男友 30歲", map[string]string{"age": "30"}, profile.Profile{}, 0},
 		{"bf_age_and_my_weight", "我男友30歲 我體重60", map[string]string{"age": "30", "weight_kg": "60"}, profile.Profile{WeightKG: 60}, 0},
 		{"bf_age_and_my_weight_args_weight_only", "我男友30歲 我體重60", map[string]string{"weight_kg": "60"}, profile.Profile{WeightKG: 60}, 0},
-		{"row41_weight_only", "體重 70 我男友 30歲", map[string]string{"weight_kg": "70"}, profile.Profile{WeightKG: 70}, 0},
-		{"row41_age_in_args", "體重 70 我男友 30歲", map[string]string{"weight_kg": "70", "age": "30"}, profile.Profile{WeightKG: 70}, 0},
+		{"row41_weight_only", "體重 70 我男友 30歲", map[string]string{"weight_kg": "70"}, profile.Profile{}, 0},
+		{"row41_age_in_args", "體重 70 我男友 30歲", map[string]string{"weight_kg": "70", "age": "30"}, profile.Profile{}, 0},
 		{"my_weight_then_friend_number_self", "我體重80公斤 朋友75", map[string]string{"weight_kg": "80"}, profile.Profile{WeightKG: 80}, 0},
-		{"my_weight_then_friend_number_friend", "我體重80公斤 朋友75", map[string]string{"weight_kg": "75"}, profile.Profile{}, 1},
+		{"my_weight_then_friend_number_friend", "我體重80公斤 朋友75", map[string]string{"weight_kg": "75"}, profile.Profile{}, 0},
 		{"husband_height_then_my_height_self", "老公身高175 我160", map[string]string{"height_cm": "160"}, profile.Profile{HeightCM: 160}, 0},
-		{"husband_height_then_my_height_husband", "老公身高175 我160", map[string]string{"height_cm": "175"}, profile.Profile{}, 1},
+		{"husband_height_then_my_height_husband", "老公身高175 我160", map[string]string{"height_cm": "175"}, profile.Profile{}, 0},
 		{"friend_said_my_weight", "我朋友說我體重 70", map[string]string{"weight_kg": "70"}, profile.Profile{WeightKG: 70}, 0},
 		{"friend_said_my_weight_then_his", "朋友說我體重70,他體重80", map[string]string{"weight_kg": "70"}, profile.Profile{WeightKG: 70}, 0},
 		{"self_weight", "我體重80公斤", map[string]string{"weight_kg": "80"}, profile.Profile{WeightKG: 80}, 0},
 		{"self_age", "我30歲", map[string]string{"age": "30"}, profile.Profile{Age: 30}, 0},
 		{"self_age_then_girlfriend_age", "我30歲 男朋友28歲", map[string]string{"age": "30"}, profile.Profile{Age: 30}, 0},
-		{"coworker_weight", "同事體重90", map[string]string{"weight_kg": "90"}, profile.Profile{}, 1},
+		{"coworker_weight", "同事體重90", map[string]string{"weight_kg": "90"}, profile.Profile{}, 0},
 		// [F1208-31] 短稱謂與「姊姊」.
-		{"mom_short_weight", "我媽體重80公斤", map[string]string{"weight_kg": "80"}, profile.Profile{}, 1},
-		{"dad_short_height", "我爸身高175", map[string]string{"height_cm": "175"}, profile.Profile{}, 1},
-		{"bro_short_age", "我哥 30歲", map[string]string{"age": "30"}, profile.Profile{}, 1},
-		{"sis_double_weight", "姊姊體重50公斤", map[string]string{"weight_kg": "50"}, profile.Profile{}, 1},
-		{"old_mom_age", "我老媽 60歲", map[string]string{"age": "60"}, profile.Profile{}, 1},
-		{"grandma_weight", "阿嬤體重45公斤", map[string]string{"weight_kg": "45"}, profile.Profile{}, 1},
-		{"mom_short_sex", "我媽性別女", map[string]string{"sex": "female"}, profile.Profile{}, 1},
+		{"mom_short_weight", "我媽體重80公斤", map[string]string{"weight_kg": "80"}, profile.Profile{}, 0},
+		{"dad_short_height", "我爸身高175", map[string]string{"height_cm": "175"}, profile.Profile{}, 0},
+		{"bro_short_age", "我哥 30歲", map[string]string{"age": "30"}, profile.Profile{}, 0},
+		{"sis_double_weight", "姊姊體重50公斤", map[string]string{"weight_kg": "50"}, profile.Profile{}, 0},
+		{"old_mom_age", "我老媽 60歲", map[string]string{"age": "60"}, profile.Profile{}, 0},
+		{"grandma_weight", "阿嬤體重45公斤", map[string]string{"weight_kg": "45"}, profile.Profile{}, 0},
+		{"mom_short_sex", "我媽性別女", map[string]string{"sex": "female"}, profile.Profile{}, 0},
 		{"mom_said_my_weight", "我媽說我體重 70", map[string]string{"weight_kg": "70"}, profile.Profile{WeightKG: 70}, 0},
 		{"dad_thinks_my_weight", "我爸覺得我太胖 體重90", map[string]string{"weight_kg": "90"}, profile.Profile{WeightKG: 90}, 0},
 		// [F1208-32] 視窗到子句邊界、「比我」不豁免、往前多看一個子句.
-		{"friend_long_clause_weight", "我朋友昨天去健身房量體重是80公斤", map[string]string{"weight_kg": "80"}, profile.Profile{}, 1},
-		{"friend_prev_clause_weight", "我朋友，體重80公斤", map[string]string{"weight_kg": "80"}, profile.Profile{}, 1},
-		{"friend_told_me_her_weight", "朋友跟我說她體重80", map[string]string{"weight_kg": "80"}, profile.Profile{}, 1},
-		{"friend_heavier_than_me", "朋友比我重 80公斤", map[string]string{"weight_kg": "80"}, profile.Profile{}, 1},
+		{"friend_long_clause_weight", "我朋友昨天去健身房量體重是80公斤", map[string]string{"weight_kg": "80"}, profile.Profile{}, 0},
+		{"friend_prev_clause_weight", "我朋友，體重80公斤", map[string]string{"weight_kg": "80"}, profile.Profile{}, 0},
+		{"friend_told_me_her_weight", "朋友跟我說她體重80", map[string]string{"weight_kg": "80"}, profile.Profile{}, 0},
+		{"friend_heavier_than_me", "朋友比我重 80公斤", map[string]string{"weight_kg": "80"}, profile.Profile{}, 0},
 		{"friend_number_then_my_weight", "朋友75，我體重80", map[string]string{"weight_kg": "80"}, profile.Profile{WeightKG: 80}, 0},
 		// [F1208-33] 代名詞「他」「她」；「其他」「吉他」不算.
-		{"he_pronoun_vetoed", "他 80 公斤", map[string]string{"weight_kg": "80"}, profile.Profile{}, 1},
-		{"she_weight", "她體重50", map[string]string{"weight_kg": "50"}, profile.Profile{}, 1},
+		{"he_pronoun_vetoed", "他 80 公斤", map[string]string{"weight_kg": "80"}, profile.Profile{}, 0},
+		{"she_weight", "她體重50", map[string]string{"weight_kg": "50"}, profile.Profile{}, 0},
 		{"he_said_my_weight", "他說我體重 70", map[string]string{"weight_kg": "70"}, profile.Profile{WeightKG: 70}, 0},
 		{"qita_weight", "其他不變 體重70", map[string]string{"weight_kg": "70"}, profile.Profile{WeightKG: 70}, 0},
 		{"guitar_weight", "吉他課後 體重70", map[string]string{"weight_kg": "70"}, profile.Profile{WeightKG: 70}, 0},
@@ -143,33 +144,33 @@ func TestThirdPersonProfileVeto(t *testing.T) {
 		{"qita_my_sex", "其他資料 我性別女", map[string]string{"sex": "female"}, profile.Profile{Sex: profile.SexFemale}, 0},
 		// [F1208-34] 數字整段比對，不落在更長的數字裡.
 		{"friend_height_my_weight_substring", "朋友身高165，我65公斤", map[string]string{"weight_kg": "65"}, profile.Profile{WeightKG: 65}, 0},
-		{"friend_height_full_number", "朋友身高165，我65公斤", map[string]string{"height_cm": "165"}, profile.Profile{}, 1},
-		{"friend_weight_trailing_dot", "朋友體重80.", map[string]string{"weight_kg": "80"}, profile.Profile{}, 1},
+		{"friend_height_full_number", "朋友身高165，我65公斤", map[string]string{"height_cm": "165"}, profile.Profile{}, 0},
+		{"friend_weight_trailing_dot", "朋友體重80.", map[string]string{"weight_kg": "80"}, profile.Profile{}, 0},
 		// [F1208-62] 小數同樣整段比對：第三人詞＋小數照樣否決，自述的小數照寫.
-		{"friend_weight_decimal", "朋友體重65.5", map[string]string{"weight_kg": "65.5"}, profile.Profile{}, 1},
+		{"friend_weight_decimal", "朋友體重65.5", map[string]string{"weight_kg": "65.5"}, profile.Profile{}, 0},
 		{"self_weight_decimal", "我體重65.5", map[string]string{"weight_kg": "65.5"}, profile.Profile{WeightKG: 65.5}, 0},
 		// [F1208-64] 數字記號切法與 intent 的 numberInText 一致：「65.5.3」切成 65.5 與 3，65.5 貼著第三人詞照樣否決.
-		{"friend_weight_dotted_tail", "朋友體重65.5.3", map[string]string{"weight_kg": "65.5"}, profile.Profile{}, 1},
+		{"friend_weight_dotted_tail", "朋友體重65.5.3", map[string]string{"weight_kg": "65.5"}, profile.Profile{}, 0},
 		// [F1208-102] 尾段「3」是獨立數字記號，貼著第三人詞同樣否決；夾具繞過 Validate（正式路徑 3 公斤會被 ValidateProfile 擋），本列只守否決端.
-		{"friend_weight_dotted_tail_three", "朋友體重65.5.3", map[string]string{"weight_kg": "3"}, profile.Profile{}, 1},
+		{"friend_weight_dotted_tail_three", "朋友體重65.5.3", map[string]string{"weight_kg": "3"}, profile.Profile{}, 0},
 		// [F1208-65] 身高小數同樣逐欄否決.
-		{"friend_height_decimal", "朋友身高158.5", map[string]string{"height_cm": "158.5"}, profile.Profile{}, 1},
+		{"friend_height_decimal", "朋友身高158.5", map[string]string{"height_cm": "158.5"}, profile.Profile{}, 0},
 		// [F1208-36] 清單寫法逐子句往前帶.
-		{"enum_mom_age_third_clause", "我媽身高160，體重55，60歲", map[string]string{"age": "60"}, profile.Profile{}, 1},
-		{"enum_mom_all_three", "我媽身高160，體重55，60歲", map[string]string{"height_cm": "160", "weight_kg": "55", "age": "60"}, profile.Profile{}, 1},
-		{"enum_friend_weight_third_clause", "我朋友阿明，身高180，體重80", map[string]string{"weight_kg": "80"}, profile.Profile{}, 1},
-		{"two_clauses_back", "我朋友，昨天去量，體重80公斤", map[string]string{"weight_kg": "80"}, profile.Profile{}, 1},
-		{"enum_dad_newline_list", "我爸\n身高170\n體重80", map[string]string{"weight_kg": "80"}, profile.Profile{}, 1},
-		{"break_space_break", "我朋友， ，體重80", map[string]string{"weight_kg": "80"}, profile.Profile{}, 1},
-		{"break_tilde_break", "我朋友，～，體重80", map[string]string{"weight_kg": "80"}, profile.Profile{}, 1},
+		{"enum_mom_age_third_clause", "我媽身高160，體重55，60歲", map[string]string{"age": "60"}, profile.Profile{}, 0},
+		{"enum_mom_all_three", "我媽身高160，體重55，60歲", map[string]string{"height_cm": "160", "weight_kg": "55", "age": "60"}, profile.Profile{}, 0},
+		{"enum_friend_weight_third_clause", "我朋友阿明，身高180，體重80", map[string]string{"weight_kg": "80"}, profile.Profile{}, 0},
+		{"two_clauses_back", "我朋友，昨天去量，體重80公斤", map[string]string{"weight_kg": "80"}, profile.Profile{}, 0},
+		{"enum_dad_newline_list", "我爸\n身高170\n體重80", map[string]string{"weight_kg": "80"}, profile.Profile{}, 0},
+		{"break_space_break", "我朋友， ，體重80", map[string]string{"weight_kg": "80"}, profile.Profile{}, 0},
+		{"break_tilde_break", "我朋友，～，體重80", map[string]string{"weight_kg": "80"}, profile.Profile{}, 0},
 		// [F1208-37] 只有「我」是自述；「自己」與「沒我/不像我/比起我」不是.
-		{"reflexive_ziji", "我媽自己量體重55公斤", map[string]string{"weight_kg": "55"}, profile.Profile{}, 1},
-		{"reflexive_ziji_prev_clause", "我爸自己量的，體重80", map[string]string{"weight_kg": "80"}, profile.Profile{}, 1},
-		{"compare_mei_wo", "朋友沒我重，才60公斤", map[string]string{"weight_kg": "60"}, profile.Profile{}, 1},
-		{"compare_bu_xiang_wo", "朋友不像我，體重80", map[string]string{"weight_kg": "80"}, profile.Profile{}, 1},
-		{"compare_biqi_wo", "朋友比起我，體重80", map[string]string{"weight_kg": "80"}, profile.Profile{}, 1},
+		{"reflexive_ziji", "我媽自己量體重55公斤", map[string]string{"weight_kg": "55"}, profile.Profile{}, 0},
+		{"reflexive_ziji_prev_clause", "我爸自己量的，體重80", map[string]string{"weight_kg": "80"}, profile.Profile{}, 0},
+		{"compare_mei_wo", "朋友沒我重，才60公斤", map[string]string{"weight_kg": "60"}, profile.Profile{}, 0},
+		{"compare_bu_xiang_wo", "朋友不像我，體重80", map[string]string{"weight_kg": "80"}, profile.Profile{}, 0},
+		{"compare_biqi_wo", "朋友比起我，體重80", map[string]string{"weight_kg": "80"}, profile.Profile{}, 0},
 		// [F1208-56] 「自己」不算自述：自己所在子句不停止往前帶，仍否決.
-		{"reflexive_ziji_own_clause", "我爸，自己量，體重80", map[string]string{"weight_kg": "80"}, profile.Profile{}, 1},
+		{"reflexive_ziji_own_clause", "我爸，自己量，體重80", map[string]string{"weight_kg": "80"}, profile.Profile{}, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -178,6 +179,11 @@ func TestThirdPersonProfileVeto(t *testing.T) {
 			got := aiT3cProfile(f)
 			if got.WeightKG != tc.want.WeightKG || got.HeightCM != tc.want.HeightCM || got.Age != tc.want.Age || got.Sex != tc.want.Sex || f.qa.count() != tc.qa {
 				t.Errorf("profile=%+v qa=%d, want %+v qa=%d", got, f.qa.count(), tc.want, tc.qa)
+			}
+			if tc.want.WeightKG == 0 && tc.want.HeightCM == 0 && tc.want.Age == 0 && tc.want.Sex == "" {
+				if reply, _ := lastMessage(t, f.api)["text"].(string); reply != g1NotYoursReply {
+					t.Errorf("[F1214-12] reply = %q, want %q", reply, g1NotYoursReply)
+				}
 			}
 		})
 	}
@@ -245,8 +251,12 @@ func TestThirdPersonProfileClarifyPath(t *testing.T) {
 				return
 			}
 			aiT3eWantNoWrites(t, f)
-			if len(f.qa.asked) != 1 {
-				t.Errorf("qa asked = %d, want 1", len(f.qa.asked))
+			// [F1214-12] 決策 1ea7564e：全被否決回固定句、不轉問答（原預期 qa asked = 1）.
+			if len(f.qa.asked) != 0 {
+				t.Errorf("qa asked = %d, want 0", len(f.qa.asked))
+			}
+			if reply, _ := lastMessage(t, f.api)["text"].(string); reply != g1NotYoursReply {
+				t.Errorf("reply = %q, want %q", reply, g1NotYoursReply)
 			}
 		})
 	}

@@ -134,9 +134,18 @@ var questionHints = []string{
 	"好不好", "要不要", "推薦", "推荐", "多少", "幾卡", "幾大卡", "几卡", "會不會", "会不会", "是否", "哪", "該不該", "该不该", "應不應該",
 }
 
+// questionMarkForms [F1214-05] 問號的相容字形（U+FE56 ﹖、U+FE16 ︖、U+2047 ⁇、U+2048 ⁈、U+2049 ⁉、U+2753 ❓、U+2754 ❔）換成半形 ?：唯一一份定義.
+var questionMarkForms = strings.NewReplacer("﹖", "?", "︖", "?", "⁇", "?", "⁈", "?", "⁉", "?", "❓", "?", "❔", "?")
+
+// FoldQuestionMarks [F1214-05] 把問號的相容字形換成半形 ?，再拿去比對問句字詞；webhook 的寫入否決、fitness 的性別閘、LooksLikeQuestion 都呼叫它（決策 561890bb）.
+func FoldQuestionMarks(text string) string {
+	return questionMarkForms.Replace(text)
+}
+
 // LooksLikeQuestion 是否像在問問題.
+// [F1214-06] 先過 FoldQuestionMarks：「體重65❓」「體重65﹖」也算問句（AI 關閉的退路不寫入）.
 func LooksLikeQuestion(text string) bool {
-	return containsAny(text, questionHints)
+	return containsAny(FoldQuestionMarks(text), questionHints)
 }
 
 // planWords 「事情還沒發生」的字面標記（願望、意圖、未來時間、假設）.

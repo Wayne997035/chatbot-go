@@ -3,6 +3,7 @@ package webhook
 import (
 	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/intent"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -32,11 +33,31 @@ func thirdPersonNear(text, num string) bool {
 		return false
 	}
 	for _, sp := range intent.NumberSpans(text) {
-		if text[sp[0]:sp[1]] == num && thirdPersonBefore(text[:sp[0]]) {
+		if sameNumber(text[sp[0]:sp[1]], num) && thirdPersonBefore(text[:sp[0]]) {
 			return true
 		}
 	}
 	return false
+}
+
+// sameNumber [F1214-13] 原文切出的數字記號 tok 與 num 是同一個數值：字串相等，或兩邊都 ParseFloat 成功且數值相等（「65.0」等於「65」）.
+func sameNumber(tok, num string) bool {
+	if tok == num {
+		return true
+	}
+	a, errA := strconv.ParseFloat(tok, 64)
+	b, errB := strconv.ParseFloat(num, 64)
+	return errA == nil && errB == nil && a == b
+}
+
+// thirdPersonNearNormalized [F1214-13] 對原文判一次，判不出再對 fitness.NormalizeNumbers(text)（全形轉半形、中文數字轉阿拉伯數字）判一次：「朋友體重六十五」也否決.
+func thirdPersonNearNormalized(text, num string) bool {
+	return thirdPersonNear(text, num) || thirdPersonNear(fitness.NormalizeNumbers(text), num)
+}
+
+// thirdPersonAfterNormalized [F1214-13] 同 thirdPersonNearNormalized，右側版.
+func thirdPersonAfterNormalized(text, num string) bool {
+	return thirdPersonAfter(text, num) || thirdPersonAfter(fitness.NormalizeNumbers(text), num)
 }
 
 // lastThirdPersonWordEnd [F1208-33] s 裡第三人詞 w 最後一次有效出現的結尾位移；沒有回 -1.
@@ -129,16 +150,16 @@ func thirdPersonBefore(prefix string) bool {
 // sex 沒有數字可貼，原文任何位置有第三人詞就否決該欄.
 func vetoThirdPersonFields(text string, args map[string]string, u *fitness.ProfileUpdate) int {
 	n := 0
-	if v, ok := args["weight_kg"]; ok && thirdPersonNear(text, v) {
+	if v, ok := args["weight_kg"]; ok && thirdPersonNearNormalized(text, v) {
 		u.WeightKG = 0
 		n++
 	}
 	// [F1208-65] 身高帶小數（158.5）同樣否決.
-	if v, ok := args["height_cm"]; ok && thirdPersonNear(text, v) {
+	if v, ok := args["height_cm"]; ok && thirdPersonNearNormalized(text, v) {
 		u.HeightCM = 0
 		n++
 	}
-	if v, ok := args["age"]; ok && thirdPersonNear(text, v) {
+	if v, ok := args["age"]; ok && thirdPersonNearNormalized(text, v) {
 		u.Age = 0
 		n++
 	}
@@ -149,14 +170,23 @@ func vetoThirdPersonFields(text string, args map[string]string, u *fitness.Profi
 	return n
 }
 
-// thirdPersonAfter [F1208-97] 決策 6756ddbd：num 在原文每一次以完整數字記號出現時，右邊到子句邊界為止的原文有第三人詞就回 true
-// （「體重80公斤是我朋友」）；不設「我」豁免，寧可問；只給 vetoLegacyProfile（AI 停用的退路與混合句按鈕）用，AI 路徑不用.
+// thirdPersonAfter [F1208-97][F1214-14] 決策 6756ddbd：num 在原文每一次以完整數字記號出現時，右邊到子句邊界為止的原文有第三人詞就回 true
+// （「體重80公斤是我朋友」）；決策 9e21065f：數字左邊到子句邊界那一段 selfSpeaking 為 true 就不看右邊；AI 開關兩條路共用（vetoLegacyProfile、routeUpdateProfile）.
 func thirdPersonAfter(text, num string) bool {
 	if num == "" {
 		return false
 	}
 	for _, sp := range intent.NumberSpans(text) {
-		if text[sp[0]:sp[1]] != num {
+		if !sameNumber(text[sp[0]:sp[1]], num) {
+			continue
+		}
+		// [F1214-14] 決策 9e21065f：數字左邊到子句邊界那一段有自述的「我」就不看右邊（「我體重80公斤 朋友75」「我30歲 男朋友28歲」照寫）.
+		left := text[:sp[0]]
+		if i := strings.LastIndexAny(left, thirdPersonClauseBreaks); i >= 0 {
+			_, w := utf8.DecodeRuneInString(left[i:])
+			left = left[i+w:]
+		}
+		if selfSpeaking(left) {
 			continue
 		}
 		right := text[sp[1]:]
@@ -174,15 +204,15 @@ func thirdPersonAfter(text, num string) bool {
 // 回清掉的欄位數（已被 vetoThirdPersonFields 左側否決的欄位不重算）；性別欄不在此處理.
 func vetoRightAttributedFields(text string, args map[string]string, u *fitness.ProfileUpdate) int {
 	n := 0
-	if u.WeightKG != 0 && thirdPersonAfter(text, args["weight_kg"]) {
+	if u.WeightKG != 0 && thirdPersonAfterNormalized(text, args["weight_kg"]) {
 		u.WeightKG = 0
 		n++
 	}
-	if u.HeightCM != 0 && thirdPersonAfter(text, args["height_cm"]) {
+	if u.HeightCM != 0 && thirdPersonAfterNormalized(text, args["height_cm"]) {
 		u.HeightCM = 0
 		n++
 	}
-	if u.Age != 0 && thirdPersonAfter(text, args["age"]) {
+	if u.Age != 0 && thirdPersonAfterNormalized(text, args["age"]) {
 		u.Age = 0
 		n++
 	}
