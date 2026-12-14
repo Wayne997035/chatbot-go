@@ -149,12 +149,30 @@ func (h *WebhookHandler) stepRecordEditWorkoutRule(ctx context.Context, m *textM
 }
 
 // hasEditableRecords [F33-22] 近 7 天有沒有可改的紀錄；沒有就不花 AI 次數（也不改變原本的行為）.
+// [F1214-29] 近 7 天沒有時，再看句子裡指名的、窗口之外（最遠 14 天前）的日子有沒有紀錄；沒指名日期 → 行為不變.
 // 讀取失敗時當作沒有（訊息照舊往下走）.
-func (h *WebhookHandler) hasEditableRecords(ctx context.Context, userID string) bool {
-	todayStart, tomorrow := nutrition.DayRange(h.dailyNow())
-	from := todayStart.AddDate(0, 0, -(editEditableDays - 1))
+func (h *WebhookHandler) hasEditableRecords(ctx context.Context, userID, text string) bool {
+	now := h.dailyNow()
+	todayStart, tomorrow := nutrition.DayRange(now)
+	if h.anyRecordBetween(ctx, userID, todayStart.AddDate(0, 0, -(editEditableDays-1)), tomorrow) {
+		return true
+	}
+	for _, off := range fitness.ExplicitDaysAt(text, now) {
+		if off >= -(editEditableDays - 1) {
+			continue // 已在上面查過的近 7 天窗口內
+		}
+		day := todayStart.AddDate(0, 0, off)
+		if h.anyRecordBetween(ctx, userID, day, day.AddDate(0, 0, 1)) {
+			return true
+		}
+	}
+	return false
+}
+
+// anyRecordBetween [from, to) 內這個人有沒有任何餐點或運動紀錄；讀取失敗當作沒有.
+func (h *WebhookHandler) anyRecordBetween(ctx context.Context, userID string, from, to time.Time) bool {
 	if h.mealRepo != nil {
-		ms, err := h.mealRepo.FindByUserBetween(ctx, userID, from, tomorrow)
+		ms, err := h.mealRepo.FindByUserBetween(ctx, userID, from, to)
 		if err != nil {
 			slog.Warn("record edit read meals", "error", redact.Error(err))
 		} else if len(ms) > 0 {
@@ -162,7 +180,7 @@ func (h *WebhookHandler) hasEditableRecords(ctx context.Context, userID string) 
 		}
 	}
 	if h.workoutRepo != nil {
-		ws, err := h.workoutRepo.FindByUserBetween(ctx, userID, from, tomorrow)
+		ws, err := h.workoutRepo.FindByUserBetween(ctx, userID, from, to)
 		if err != nil {
 			slog.Warn("record edit read workouts", "error", redact.Error(err))
 		} else if len(ws) > 0 {
@@ -184,7 +202,7 @@ func (h *WebhookHandler) runRecordEdit(ctx context.Context, m *textMessage) bool
 		return false
 	}
 	m.editTried = true // 無論結果如何，同一則訊息不再叫第二次規劃器
-	if !h.hasEditableRecords(ctx, m.userID) {
+	if !h.hasEditableRecords(ctx, m.userID, m.text) {
 		return false
 	}
 	timeout := editTimeoutMax // ctx 沒有期限時視為剩餘時間無限大

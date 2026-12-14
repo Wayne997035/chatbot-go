@@ -114,7 +114,7 @@ func (a *Assistant) PlanEdit(ctx context.Context, userID, text string) (*recorde
 		return &recordedit.Outcome{Kind: recordedit.OutcomeNone, Reason: "empty message"}, nil
 	}
 	now := a.now()
-	recs, err := a.editRecords(ctx, userID, now)
+	recs, err := a.editRecords(ctx, userID, now, text)
 	if err != nil {
 		slog.Warn("assistant plan edit read records", "error", redact.Error(err))
 		return &recordedit.Outcome{Kind: recordedit.OutcomeNone, Reason: "records unavailable"}, nil
@@ -146,7 +146,9 @@ func (a *Assistant) PlanEdit(ctx context.Context, userID, text string) (*recorde
 }
 
 // editRecords 近 7 天的餐點（最新 12 筆）與運動（最新 8 筆）；只留 UserID 等於 userID 的紀錄（讀取端已過濾，這裡再擋一次）.
-func (a *Assistant) editRecords(ctx context.Context, userID string, now time.Time) (*editRecords, error) {
+// [F1214-28] 句子裡指名了近 7 天窗口之外（最遠 14 天前）的日子時，另外讀那一天（每天同樣的筆數上限、同樣只留本人），
+// 以紀錄 ID 去重併在後面（由新到舊，與窗口內的排序方向相同）；沒指名日期 → 與只讀 7 天完全相同.
+func (a *Assistant) editRecords(ctx context.Context, userID string, now time.Time, text string) (*editRecords, error) {
 	recs := &editRecords{}
 	todayStart, tomorrow := nutrition.DayRange(now)
 	from := todayStart.AddDate(0, 0, -(statsDays - 1))
@@ -163,7 +165,54 @@ func (a *Assistant) editRecords(ctx context.Context, userID string, now time.Tim
 			return nil, err
 		}
 	}
+	offs := fitness.ExplicitDaysAt(text, now) // 由舊到新；由新到舊逐日補讀
+	for i := len(offs) - 1; i >= 0; i-- {
+		if offs[i] >= -(statsDays - 1) {
+			continue // 已在近 7 天窗口內
+		}
+		if err := a.addNamedDay(ctx, recs, userID, todayStart.AddDate(0, 0, offs[i])); err != nil {
+			return nil, err
+		}
+	}
 	return recs, nil
+}
+
+// addNamedDay [F1214-28] 讀 [dayStart, 隔天 00:00) 的餐與運動併入編號表（ID 已在表內的略過）.
+func (a *Assistant) addNamedDay(ctx context.Context, recs *editRecords, userID string, dayStart time.Time) error {
+	dayEnd := dayStart.AddDate(0, 0, 1)
+	if a.meals != nil {
+		ms, ferr := a.meals.FindByUserBetween(ctx, userID, dayStart, dayEnd)
+		day, err := ownOrErr(ms, ferr, "meals", userID, editMealRows, mealKey)
+		if err != nil {
+			return err
+		}
+		have := map[string]bool{}
+		for i := range recs.meals {
+			have[recs.meals[i].ID] = true
+		}
+		for i := range day {
+			if day[i].ID == "" || !have[day[i].ID] {
+				recs.meals = append(recs.meals, day[i])
+			}
+		}
+	}
+	if a.workouts != nil {
+		ws, ferr := a.workouts.FindByUserBetween(ctx, userID, dayStart, dayEnd)
+		day, err := ownOrErr(ws, ferr, "workouts", userID, editWorkoutRows, workoutKey)
+		if err != nil {
+			return err
+		}
+		have := map[string]bool{}
+		for i := range recs.workouts {
+			have[recs.workouts[i].ID] = true
+		}
+		for i := range day {
+			if day[i].ID == "" || !have[day[i].ID] {
+				recs.workouts = append(recs.workouts, day[i])
+			}
+		}
+	}
+	return nil
 }
 
 func mealKey(m *meal.Meal) (string, time.Time)          { return m.UserID, m.EatenAt }
