@@ -499,3 +499,83 @@ func TestMixedSportButtonNeverCarriesSex(t *testing.T) {
 		})
 	}
 }
+
+// TestMixedSportProfileButtonThirdPersonVetoAI [F1214-38] 決策 1ea7564e：AI 路徑（log_workout / update_profile / log_meal 改寫）的混合句反問卡，
+// 「更新身體資料」按鈕也先過第三人否決；每列都斷言問句在（證明真的走到 askMixedSport、不是落退路）.
+func TestMixedSportProfileButtonThirdPersonVetoAI(t *testing.T) {
+	const profileButton = "更新身體資料"
+	for _, sc := range []struct{ name, answer string }{
+		{"log_workout", `{"intent":"log_workout","confidence":"high","alt":"","also_ask":false,"args":{}}`},
+		{"update_profile", aiT3cProfileAnswer(`{"weight_kg":70}`)},
+		{"log_meal", `{"intent":"log_meal","confidence":"high","alt":"","also_ask":false,"args":{}}`},
+	} {
+		for _, tc := range []struct {
+			name, text string
+			wantButton bool
+		}{
+			{"friend", "朋友 跑步30分鐘 體重70", false},
+			{"mother", "我媽 跑步30分鐘 體重70", false},
+			{"control_self", "跑步30分鐘 體重70", true},
+		} {
+			t.Run(sc.name+"/"+tc.name, func(t *testing.T) {
+				f := fur5Fixture(t, sc.answer)
+				turn := f.send(t, tc.text)
+				all := fmt.Sprint(turn.Replies)
+				if !strings.Contains(all, workoutOrProfileAskMessage) {
+					t.Fatalf("replies = %+v, want the ask card question %q", turn.Replies, workoutOrProfileAskMessage)
+				}
+				if !strings.Contains(all, labelRecordWorkout) {
+					t.Errorf("replies = %+v, want the %q button kept", turn.Replies, labelRecordWorkout)
+				}
+				if got := strings.Contains(all, profileButton); got != tc.wantButton {
+					t.Errorf("has %q button = %v, want %v; replies = %+v", profileButton, got, tc.wantButton, turn.Replies)
+				}
+				if tc.wantButton && !strings.Contains(all, profileButton+"|體重 70") {
+					t.Errorf("replies = %+v, want a button carrying %q", turn.Replies, profileButton+"|體重 70")
+				}
+				if got := fur8Body(f); got != (profile.Profile{}) {
+					t.Errorf("the ask card must write nothing, profile = %+v", got)
+				}
+			})
+		}
+	}
+}
+
+// TestLegacyThirdPersonVetoSimplified [F1214-40] 簡體寫法的第三人詞也否決：AI 開、手寫 args（不經 fur8ProfileArgs 的靜默 return）.
+func TestLegacyThirdPersonVetoSimplified(t *testing.T) {
+	for _, tc := range []struct {
+		name, text, args string
+		wantOn           profile.Profile
+		wantNotYours     bool
+	}{
+		{"mother", "我妈体重60公斤", `{"weight_kg":60}`, profile.Profile{}, true},
+		{"daughter", "女儿体重40", `{"weight_kg":40}`, profile.Profile{}, true},
+		{"boss", "我老板体重80", `{"weight_kg":80}`, profile.Profile{}, true},
+		{"classmate", "我同学体重60公斤", `{"weight_kg":60}`, profile.Profile{}, true},
+		{"control_self_traditional", "我體重60公斤", `{"weight_kg":60}`, profile.Profile{WeightKG: 60}, false},
+		{"control_self_simplified", "我体重60公斤", `{"weight_kg":60}`, profile.Profile{WeightKG: 60}, false},
+	} {
+		t.Run("ai_on/"+tc.name, func(t *testing.T) {
+			f := fur5Fixture(t, aiT3cProfileAnswer(tc.args))
+			turn := f.send(t, tc.text)
+			if got := fur8Body(f); got != tc.wantOn {
+				t.Errorf("AI on %q: profile = %+v, want %+v", tc.text, got, tc.wantOn)
+			}
+			if got := strings.Contains(fur8AllText(&turn), profileNotYoursMessage); got != tc.wantNotYours {
+				t.Errorf("AI on %q: has not-yours message = %v, want %v; replies = %+v", tc.text, got, tc.wantNotYours, turn.Replies)
+			}
+		})
+		// AI 關：ParseProfile 不認簡體「体重」，簡體列（含自述對照）本來就 0 寫入；繁體自述對照寫 60.
+		t.Run("ai_off/"+tc.name, func(t *testing.T) {
+			want := profile.Profile{}
+			if tc.name == "control_self_traditional" {
+				want = tc.wantOn
+			}
+			f := fur5Fixture(t, "")
+			f.send(t, tc.text)
+			if got := fur8Body(f); got != want {
+				t.Errorf("AI off %q: profile = %+v, want %+v", tc.text, got, want)
+			}
+		})
+	}
+}

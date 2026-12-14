@@ -274,3 +274,34 @@ func TestMealDayOKIgnoresAITooOld(t *testing.T) {
 		t.Fatalf("meals = %+v, want 1 record on 12/10", f.meals.Items)
 	}
 }
+
+// TestMealMultiMealTooOldWithProgramDay [F1214-39] 決策 42151119：程式認得出日期時，AI 原始回 ≥2 餐且任一餐太舊 → 整則不記；
+// 判別式用合併前的原始餐數（TextEstimate.RawMeals），合併後只剩 1 餐也算；單餐照舊讓程式日期覆蓋.
+func TestMealMultiMealTooOldWithProgramDay(t *testing.T) {
+	tooOld := func(t *testing.T, f *mealFixture, reply string) {
+		t.Helper()
+		if reply != dayTooOldMessage || len(f.meals.Items) != 0 {
+			t.Errorf("reply = %q, meals = %+v, want the too-old sentence and 0 records", reply, f.meals.Items)
+		}
+	}
+	t.Run("distinct_meals", func(t *testing.T) {
+		f := newMealDateFixture(t, multiJ(mealJ("lunch", -1, foodJ("牛肉麵", 650)), mealJ("dinner", -20, foodJ("火鍋", 900))))
+		tooOld(t, f, f.sayAs(t, "U-mm-1", "昨天午餐吃了牛肉麵，上個月吃了火鍋"))
+	})
+	t.Run("merged_same_meal", func(t *testing.T) {
+		f := newMealDateFixture(t, multiJ(mealJ("lunch", 0, foodJ("牛肉麵", 650)), mealJ("lunch", -20, foodJ("火鍋", 900))))
+		tooOld(t, f, f.sayAs(t, "U-mm-2", "昨天午餐吃了牛肉麵，上個月午餐吃了火鍋"))
+	})
+	t.Run("clarify_answer", func(t *testing.T) {
+		f := newMealDateFixture(t, bentoClarifyDay0, multiJ(mealJ("lunch", -1, foodJ("雞腿便當", 700)), mealJ("dinner", -20, foodJ("火鍋", 900))))
+		f.sayAs(t, "U-mm-3", "昨天 吃了便當")
+		tooOld(t, f, f.sayAs(t, "U-mm-3", "雞腿便當，上個月吃了火鍋"))
+	})
+	t.Run("single_meal_control", func(t *testing.T) {
+		f := newMealDateFixture(t, oneMealAnswer("breakfast", -30))
+		f.sayAs(t, "U-mm-4", "12/10 早餐吃了蛋餅")
+		if len(f.meals.Items) != 1 || dayOfMeal(&f.meals.Items[0]) != "2026-12-10" {
+			t.Fatalf("meals = %+v, want 1 record on 12/10", f.meals.Items)
+		}
+	})
+}

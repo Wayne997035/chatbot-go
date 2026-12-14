@@ -42,7 +42,8 @@ func (h *WebhookHandler) askMixedSport(ctx context.Context, m *textMessage) bool
 		return false
 	}
 	markRecordSkipAnswer(ctx, skipFollowUp)
-	return h.askWorkoutOrProfile(ctx, m.replyToken, workoutText, profileText)
+	// [F1214-38] 按鈕文字先過第三人否決（與 AI 關閉的退路共用 mixedProfileText）：按鈕送出的是新訊息，原文的第三人詞已不在，只能在這裡擋.
+	return h.askWorkoutOrProfile(ctx, m.replyToken, workoutText, mixedProfileText(ctx, m.text, profileText))
 }
 
 // recordWorkoutIntent [F1204-12] log_workout 的記錄函式：回 false = 沒處理也沒回覆（交問答）.

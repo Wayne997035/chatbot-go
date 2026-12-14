@@ -270,7 +270,7 @@ func TestParseTextEstimateMultiMealEdges(t *testing.T) {
 
 // TestFoldQuestionMarks [F1214-05] 七個問號相容字形各自換成半形 ?，沒有問號的句子原樣不變.
 func TestFoldQuestionMarks(t *testing.T) {
-	for _, r := range []string{"﹖", "︖", "⁇", "⁈", "⁉", "❓", "❔"} {
+	for _, r := range []string{"﹖", "︖", "⁇", "⁈", "⁉", "❓", "❔", "‽", "¿", "؟"} {
 		if got, want := FoldQuestionMarks("體重65"+r), "體重65?"; got != want {
 			t.Errorf("FoldQuestionMarks(%q) = %q, want %q", "體重65"+r, got, want)
 		}
@@ -288,5 +288,36 @@ func TestLooksLikeQuestionEmojiMarks(t *testing.T) {
 		if got := LooksLikeQuestion(text); got != want {
 			t.Errorf("LooksLikeQuestion(%q) = %v, want %v", text, got, want)
 		}
+	}
+}
+
+// TestParseTextEstimateRawMeals [F1214-39] RawMeals = 合併前、至少有一樣有效食物的 AI 原始餐數；合併同餐後的 len(Meals) 分不出原本幾餐.
+func TestParseTextEstimateRawMeals(t *testing.T) {
+	food := func(name string) string { return `{"name":"` + name + `","calories":100}` }
+	meal := func(typ string, day int, foods ...string) string {
+		return `{"meal_type":"` + typ + `","day_offset":` + strconv.Itoa(day) + `,"foods":[` + strings.Join(foods, ",") + `]}`
+	}
+	wrap := func(meals ...string) string { return `{"is_food":true,"meals":[` + strings.Join(meals, ",") + `]}` }
+	for _, tc := range []struct {
+		name       string
+		raw        string
+		wantMeals  int
+		wantRaw    int
+		wantTooOld bool
+	}{
+		{"same_meal_one_too_old", wrap(meal("lunch", 0, food("a")), meal("lunch", -20, food("b"))), 1, 2, true},
+		{"empty_meal_not_counted", wrap(meal("lunch", 0, food("a")), meal("dinner", 0, `{"name":"","calories":0}`)), 1, 1, false},
+		{"single_meal", wrap(meal("lunch", 0, food("a"))), 1, 1, false},
+		{"distinct_meals", wrap(meal("lunch", -1, food("a")), meal("dinner", -2, food("b"))), 2, 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := parseTextEstimate(tc.raw, true)
+			if e == nil {
+				t.Fatal("got nil estimate")
+			}
+			if len(e.Meals) != tc.wantMeals || e.RawMeals != tc.wantRaw || e.DayTooOld != tc.wantTooOld {
+				t.Errorf("len(Meals) = %d, RawMeals = %d, DayTooOld = %v; want %d, %d, %v", len(e.Meals), e.RawMeals, e.DayTooOld, tc.wantMeals, tc.wantRaw, tc.wantTooOld)
+			}
+		})
 	}
 }

@@ -64,6 +64,10 @@ func TestLegacyQuestionMarkNoWrite(t *testing.T) {
 		{"ascii_question", "體重65?", profile.Profile{}},
 		{"control_plain", "體重65", profile.Profile{WeightKG: 65}},
 		{"control_thumbs_up", "體重65👍", profile.Profile{WeightKG: 65}},
+		// [F1214-41] 決策 068a7f48：‽ ¿ ؟ 也是問號相容字形.
+		{"interrobang_question", "體重65‽", profile.Profile{}},
+		{"inverted_question", "體重65¿", profile.Profile{}},
+		{"arabic_question", "體重65؟", profile.Profile{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := fur5Fixture(t, "")

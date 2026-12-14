@@ -134,8 +134,8 @@ var questionHints = []string{
 	"好不好", "要不要", "推薦", "推荐", "多少", "幾卡", "幾大卡", "几卡", "會不會", "会不会", "是否", "哪", "該不該", "该不该", "應不應該",
 }
 
-// questionMarkForms [F1214-05] 問號的相容字形（U+FE56 ﹖、U+FE16 ︖、U+2047 ⁇、U+2048 ⁈、U+2049 ⁉、U+2753 ❓、U+2754 ❔）換成半形 ?：唯一一份定義.
-var questionMarkForms = strings.NewReplacer("﹖", "?", "︖", "?", "⁇", "?", "⁈", "?", "⁉", "?", "❓", "?", "❔", "?")
+// questionMarkForms [F1214-05][F1214-41] 問號的相容字形（U+FE56 ﹖、U+FE16 ︖、U+2047 ⁇、U+2048 ⁈、U+2049 ⁉、U+2753 ❓、U+2754 ❔、U+203D ‽、U+00BF ¿、U+061F ؟）換成半形 ?：唯一一份定義.
+var questionMarkForms = strings.NewReplacer("﹖", "?", "︖", "?", "⁇", "?", "⁈", "?", "⁉", "?", "❓", "?", "❔", "?", "‽", "?", "¿", "?", "؟", "?")
 
 // FoldQuestionMarks [F1214-05] 把問號的相容字形換成半形 ?，再拿去比對問句字詞；webhook 的寫入否決、fitness 的性別閘、LooksLikeQuestion 都呼叫它（決策 561890bb）.
 func FoldQuestionMarks(text string) string {
@@ -262,6 +262,9 @@ type TextEstimate struct {
 	// DayTooOld [F1214-25] AI 給的 day_offset 有任一餐 < -14（Meals 照常保留、該餐 DayOffset 先放 0）；
 	// 程式認得出日期時忽略它，只有程式沒認出日期時 handler 才據此回太舊固定句、不記.
 	DayTooOld bool
+	// RawMeals [F1214-39] AI 原始回的餐中至少有一樣有效食物的筆數（合併同餐、截斷之前計）；只在多餐回傳設，快取命中與 Clarify 為 0.
+	// 合併後的 len(Meals) 分不出「午餐 0 + 午餐 -20」原本是兩餐（太舊那餐 DayOffset 先放 0 再合併），handler 用它判斷多餐裡有一餐太舊.
+	RawMeals int
 }
 
 // [F34-80] 兩條 snack_only 規則句（逐字照規格）；字串拆成幾段相接只為了每行不超過 lll 上限，內容不變.
@@ -333,6 +336,7 @@ func (a *Analyzer) EstimateText(ctx context.Context, text string, allowClarify b
 		key = currentEstimateKey(allowClarify, text)
 		if est, layer := a.cache.lookup(ctx, key, text); est != nil {
 			applyStatedMealType(text, est)
+			est.RawMeals = len(est.Meals) // [F1214-39] 快取只存單餐（cacheSkipReason），命中時 RawMeals 與第一次單餐結果一致（TestEstimateCacheHitSkipsAI 比深度相等）
 			a.cache.record(allowClarify, layer, false, "")
 			return est, nil
 		}
@@ -495,7 +499,7 @@ func parseTextEstimate(text string, allowClarify bool) *TextEstimate {
 		dropped = len(meals) - maxMealsPerText
 		meals = meals[:maxMealsPerText]
 	}
-	return &TextEstimate{IsFood: true, Meals: meals, Dropped: dropped, DayTooOld: anyTooOld(raws)}
+	return &TextEstimate{IsFood: true, Meals: meals, Dropped: dropped, DayTooOld: anyTooOld(raws), RawMeals: countRawMeals(raws)}
 }
 
 func cleanMealType(s string) MealType {
@@ -566,6 +570,20 @@ func dayOffset(v float64) (d int, tooOld bool) {
 		return 0, false
 	}
 	return d, false
+}
+
+// countRawMeals [F1214-39] 至少有一樣有效食物（cleanFood 通過）的原始餐數；不合併、不截斷.
+func countRawMeals(raws []rawMeal) int {
+	n := 0
+	for i := range raws {
+		for j := range raws[i].Foods {
+			if _, ok := cleanFood(&raws[i].Foods[j]); ok {
+				n++
+				break
+			}
+		}
+	}
+	return n
 }
 
 // anyTooOld 任一餐的 day_offset 超過 14 天前（含之後會被丟棄或截斷的餐）.

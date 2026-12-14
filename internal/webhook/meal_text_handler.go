@@ -245,6 +245,11 @@ func (h *WebhookHandler) handleTextMeal(ctx context.Context, userID, text, reply
 		return true
 	}
 	if programDay {
+		// [F1214-39] 多餐（AI 原始 ≥2 餐）有一餐太舊 → 整則不記（決策 42151119）；單餐照舊讓程式日期覆蓋.
+		if est.DayTooOld && est.RawMeals > 1 {
+			h.replyMealTooOld(ctx, replyToken)
+			return true
+		}
 		applyMealDay(est, dayOffset) // [F1214-24] 覆蓋 AI（含快取命中），並忽略 est.DayTooOld
 	} else if est.DayTooOld {
 		h.replyMealTooOld(ctx, replyToken)
@@ -379,6 +384,11 @@ func (h *WebhookHandler) answerMealClarify(ctx context.Context, userID, text, re
 		return true
 	}
 	if programDay {
+		// [F1214-39] 同上：多餐有一餐太舊整則不記.
+		if est.DayTooOld && est.RawMeals > 1 {
+			h.replyMealTooOld(ctx, replyToken)
+			return true
+		}
 		applyMealDay(est, dayOffset) // 多餐也套、不論 AI 回什麼、忽略 est.DayTooOld
 	} else if est.DayTooOld {
 		h.replyMealTooOld(ctx, replyToken)
