@@ -348,7 +348,10 @@ func (h *WebhookHandler) askDuration(ctx context.Context, userID, replyToken, ac
 		_ = h.line.ReplyText(ctx, replyToken, "請一次輸入運動與時間，例如「"+activity+" 30分鐘」")
 		return
 	}
-	state := &conversation.State{Type: conversation.TypeWorkoutDuration, Workout: &conversation.PendingWorkout{Activity: activity, DayOffset: dayOffset}}
+	state := &conversation.State{
+		Type:    conversation.TypeWorkoutDuration,
+		Workout: &conversation.PendingWorkout{Activity: activity, DayOffset: dayOffset},
+	}
 	err := h.convManager.Set(ctx, userID, state)
 	// [F291-03] 寫入之後才發現使用者已刪除資料：整份對話狀態清掉（寫入回錯也複查，可能已落地）.
 	if h.guardAfterWrite(ctx, userID, replyToken, h.undoState(userID)) {

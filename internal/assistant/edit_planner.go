@@ -181,38 +181,56 @@ func (a *Assistant) editRecords(ctx context.Context, userID string, now time.Tim
 func (a *Assistant) addNamedDay(ctx context.Context, recs *editRecords, userID string, dayStart time.Time) error {
 	dayEnd := dayStart.AddDate(0, 0, 1)
 	if a.meals != nil {
-		ms, ferr := a.meals.FindByUserBetween(ctx, userID, dayStart, dayEnd)
-		day, err := ownOrErr(ms, ferr, "meals", userID, editMealRows, mealKey)
-		if err != nil {
+		spec := namedDaySpec[meal.Meal]{label: "meals", n: editMealRows, key: mealKey, id: mealID}
+		if err := mergeNamedDay(ctx, a.meals.FindByUserBetween, spec, userID, dayStart, dayEnd, &recs.meals); err != nil {
 			return err
 		}
-		have := map[string]bool{}
-		for i := range recs.meals {
-			have[recs.meals[i].ID] = true
-		}
-		for i := range day {
-			if day[i].ID == "" || !have[day[i].ID] {
-				recs.meals = append(recs.meals, day[i])
-			}
-		}
 	}
-	if a.workouts != nil {
-		ws, ferr := a.workouts.FindByUserBetween(ctx, userID, dayStart, dayEnd)
-		day, err := ownOrErr(ws, ferr, "workouts", userID, editWorkoutRows, workoutKey)
-		if err != nil {
-			return err
-		}
-		have := map[string]bool{}
-		for i := range recs.workouts {
-			have[recs.workouts[i].ID] = true
-		}
-		for i := range day {
-			if day[i].ID == "" || !have[day[i].ID] {
-				recs.workouts = append(recs.workouts, day[i])
-			}
-		}
+	if a.workouts == nil {
+		return nil
 	}
+	spec := namedDaySpec[workout.Workout]{label: "workouts", n: editWorkoutRows, key: workoutKey, id: workoutID}
+	return mergeNamedDay(ctx, a.workouts.FindByUserBetween, spec, userID, dayStart, dayEnd, &recs.workouts)
+}
+
+func mealID(m *meal.Meal) string          { return m.ID }
+func workoutID(w *workout.Workout) string { return w.ID }
+
+// namedDaySpec mergeNamedDay 的參數：哪一種紀錄、怎麼認人、怎麼認 ID、要讀哪一段時間.
+type namedDaySpec[T any] struct {
+	label string
+	n     int
+	key   func(*T) (string, time.Time)
+	id    func(*T) string
+}
+
+// mergeNamedDay 讀 [from, to) 的紀錄（只留本人、最多 n 筆）併到 *existing；讀取失敗回包裝後的錯誤、*existing 不動.
+func mergeNamedDay[T any](
+	ctx context.Context,
+	find func(ctx context.Context, userID string, from, to time.Time) ([]T, error),
+	sp namedDaySpec[T], userID string, from, to time.Time, existing *[]T,
+) error {
+	list, ferr := find(ctx, userID, from, to)
+	day, err := ownOrErr(list, ferr, sp.label, userID, sp.n, sp.key)
+	if err != nil {
+		return err
+	}
+	*existing = mergeNewByID(*existing, day, sp.id)
 	return nil
+}
+
+// mergeNewByID 把 day 裡 ID 為空、或 ID 還沒出現在 existing 的紀錄接到 existing 後面.
+func mergeNewByID[T any](existing, day []T, id func(*T) string) []T {
+	have := map[string]bool{}
+	for i := range existing {
+		have[id(&existing[i])] = true
+	}
+	for i := range day {
+		if k := id(&day[i]); k == "" || !have[k] {
+			existing = append(existing, day[i])
+		}
+	}
+	return existing
 }
 
 func mealKey(m *meal.Meal) (string, time.Time)          { return m.UserID, m.EatenAt }

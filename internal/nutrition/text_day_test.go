@@ -109,11 +109,19 @@ func TestTextPromptDayRule(t *testing.T) {
 	// 換成 UTC 的時鐘也要以台北換算：UTC 12/13 20:00 = 台北 12/14（週一）04:00.
 	utc := capturePrompt(t, time.Date(2026, 12, 13, 20, 0, 0, 0, time.UTC), false)
 	if !strings.Contains(utc, "【今天】2026-12-14（週一，台北時間）") {
-		t.Errorf("date must be converted to Taipei: %q", utc[strings.Index(utc, "【今天】"):])
+		i := strings.Index(utc, "【今天】")
+		if i < 0 {
+			t.Fatalf("【今天】 missing: %q", utc)
+		}
+		t.Errorf("date must be converted to Taipei: %q", utc[i:])
 	}
 	// 週日也要對（week 起點不靠 Go 的 Weekday 順序之外的東西）.
 	if sun := capturePrompt(t, time.Date(2026, 12, 13, 12, 0, 0, 0, Taipei), true); !strings.Contains(sun, "【今天】2026-12-13（週日，台北時間）") {
-		t.Errorf("sunday: %q", sun[strings.Index(sun, "【今天】"):])
+		i := strings.Index(sun, "【今天】")
+		if i < 0 {
+			t.Fatalf("【今天】 missing: %q", sun)
+		}
+		t.Errorf("sunday: %q", sun[i:])
 	}
 }
 

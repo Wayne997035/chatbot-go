@@ -23,8 +23,8 @@ func newDayClarifyFix(t *testing.T) *aiT3eFix {
 }
 
 // dayClarifyAsk 直接出卡（呼叫端接線在運動/飲食單）.
-func dayClarifyAsk(f *aiT3eFix, text, intentName string) bool {
-	return f.h.askDayClarify(context.Background(), &textMessage{userID: "U1", text: text, replyToken: "tok"}, intentName)
+func dayClarifyAsk(f *aiT3eFix, text string) bool {
+	return f.h.askDayClarify(context.Background(), &textMessage{userID: "U1", text: text, replyToken: "tok"}, intent.LogWorkout)
 }
 
 func dayClarifyWantNoState(t *testing.T, f *aiT3eFix) {
@@ -36,7 +36,7 @@ func dayClarifyWantNoState(t *testing.T, f *aiT3eFix) {
 
 func TestDayClarifyCardWeek(t *testing.T) {
 	f := newDayClarifyFix(t)
-	if !dayClarifyAsk(f, dayClarifyWorkoutText, intent.LogWorkout) {
+	if !dayClarifyAsk(f, dayClarifyWorkoutText) {
 		t.Fatal("askDayClarify = false, want true (message handled)")
 	}
 	if text, _ := lastMessage(t, f.api)["text"].(string); text != "是哪一天？" {
@@ -60,7 +60,7 @@ func TestDayClarifyCardWeek(t *testing.T) {
 
 func TestDayClarifyCardCapsAt13(t *testing.T) {
 	f := newDayClarifyFix(t)
-	dayClarifyAsk(f, "前幾天跑步 30分鐘", intent.LogWorkout)
+	dayClarifyAsk(f, "前幾天跑步 30分鐘")
 	labels := quickReplyLabels(t, f.api)
 	if len(labels) != 13 {
 		t.Fatalf("buttons = %d (%v), want 13 (12 dates + cancel)", len(labels), labels)
@@ -78,7 +78,7 @@ func TestDayClarifyCardCapsAt13(t *testing.T) {
 
 func TestDayClarifyCardBareWeekday(t *testing.T) {
 	f := newDayClarifyFix(t)
-	dayClarifyAsk(f, "週一跑步 30分鐘", intent.LogWorkout)
+	dayClarifyAsk(f, "週一跑步 30分鐘")
 	want := []string{"12/14(一)", "12/7(一)", "11/30(一)", "取消"}
 	if got := quickReplyLabels(t, f.api); !slices.Equal(got, want) {
 		t.Errorf("labels = %v, want %v", got, want)
@@ -87,7 +87,7 @@ func TestDayClarifyCardBareWeekday(t *testing.T) {
 
 func TestDayClarifyTooOldWhenNoCandidate(t *testing.T) {
 	f := newDayClarifyFix(t)
-	dayClarifyAsk(f, "11/20 跑步 30分鐘", intent.LogWorkout)
+	dayClarifyAsk(f, "11/20 跑步 30分鐘")
 	if text, _ := lastMessage(t, f.api)["text"].(string); text != dayTooOldMessage || dayTooOldMessage != "只能補記今天起往前 14 天內的紀錄" {
 		t.Errorf("reply = %q, want the too-old fixed sentence", text)
 	}
@@ -98,7 +98,7 @@ func TestDayClarifyTooOldWhenNoCandidate(t *testing.T) {
 func TestDayClarifyUserTypesInstead(t *testing.T) {
 	t.Run("cancel", func(t *testing.T) {
 		f := newDayClarifyFix(t)
-		dayClarifyAsk(f, dayClarifyWorkoutText, intent.LogWorkout)
+		dayClarifyAsk(f, dayClarifyWorkoutText)
 		f.tapButton("取消")
 		if text, _ := lastMessage(t, f.api)["text"].(string); text != "已取消" {
 			t.Errorf("reply = %q, want 已取消", text)
@@ -108,7 +108,7 @@ func TestDayClarifyUserTypesInstead(t *testing.T) {
 	})
 	t.Run("new topic is a new message", func(t *testing.T) {
 		f := newDayClarifyFix(t)
-		dayClarifyAsk(f, dayClarifyWorkoutText, intent.LogWorkout)
+		dayClarifyAsk(f, dayClarifyWorkoutText)
 		st := aiT3eState(t, f.h)
 		got := f.h.answerDayClarify(context.Background(), &textMessage{userID: "U1", text: "今天吃什麼", replyToken: "tok", state: st})
 		if got {
@@ -120,7 +120,7 @@ func TestDayClarifyUserTypesInstead(t *testing.T) {
 	for _, c := range []struct{ reply, day string }{{"昨天", "2026-12-13"}, {"今天", "2026-12-14"}} {
 		t.Run("types "+c.reply, func(t *testing.T) {
 			f := newDayClarifyFix(t)
-			dayClarifyAsk(f, dayClarifyWorkoutText, intent.LogWorkout)
+			dayClarifyAsk(f, dayClarifyWorkoutText)
 			before := len(f.api.replies)
 			f.tapButton(c.reply)
 			if len(f.workouts.Items) != 1 || taipeiDay(&f.workouts.Items[0]) != c.day {
@@ -141,7 +141,7 @@ func TestDayClarifyPickReplaysJoinedText(t *testing.T) {
 	t.Run("pick a date", func(t *testing.T) {
 		spy := aiT3eSpy(t, intent.LogWorkout, true)
 		f := newDayClarifyFix(t)
-		dayClarifyAsk(f, dayClarifyWorkoutText, intent.LogWorkout)
+		dayClarifyAsk(f, dayClarifyWorkoutText)
 		f.tapButton("12/10")
 		if spy.n() != 1 || spy.texts[0] != "上週跑步 30分鐘 12/10" || spy.decisions[0].Intent != intent.LogWorkout {
 			t.Fatalf("spy calls = %d texts = %q decisions = %+v, want 1 call with the joined text and log_workout", spy.n(), spy.texts, spy.decisions)
@@ -154,7 +154,7 @@ func TestDayClarifyPickReplaysJoinedText(t *testing.T) {
 	t.Run("new topic does not replay", func(t *testing.T) {
 		spy := aiT3eSpy(t, intent.LogWorkout, true)
 		f := newDayClarifyFix(t)
-		dayClarifyAsk(f, dayClarifyWorkoutText, intent.LogWorkout)
+		dayClarifyAsk(f, dayClarifyWorkoutText)
 		st := aiT3eState(t, f.h)
 		if f.h.answerDayClarify(context.Background(), &textMessage{userID: "U1", text: "今天吃什麼", replyToken: "tok", state: st}) {
 			t.Error("answerDayClarify = true for a new topic, want false")
@@ -167,7 +167,7 @@ func TestDayClarifyPickReplaysJoinedText(t *testing.T) {
 
 func TestDayClarifyClearedByNonText(t *testing.T) {
 	f := newDayClarifyFix(t)
-	dayClarifyAsk(f, dayClarifyWorkoutText, intent.LogWorkout)
+	dayClarifyAsk(f, dayClarifyWorkoutText)
 	f.h.handleMessage(context.Background(), nonTextEvent("sticker"))
 	dayClarifyWantNoState(t, f)
 	f.tapButton("12/10")
@@ -182,7 +182,7 @@ func TestDayClarifyExpired(t *testing.T) {
 	spy := aiT3eSpy(t, intent.LogWorkout, true)
 	f := newDayClarifyFix(t)
 	f.h.convManager = conversation.NewMemoryManagerWithClock(func() time.Time { return start.Add(time.Duration(elapsed.Load())) })
-	dayClarifyAsk(f, dayClarifyWorkoutText, intent.LogWorkout)
+	dayClarifyAsk(f, dayClarifyWorkoutText)
 	elapsed.Store(int64(5*time.Minute + time.Second))
 	f.tapButton("12/10")
 	if len(f.workouts.Items) != 0 || spy.n() != 0 {
@@ -193,7 +193,7 @@ func TestDayClarifyExpired(t *testing.T) {
 func TestDayClarifyNoStateBackend(t *testing.T) {
 	f := newDayClarifyFix(t)
 	f.h.convManager = nil
-	dayClarifyAsk(f, dayClarifyWorkoutText, intent.LogWorkout)
+	dayClarifyAsk(f, dayClarifyWorkoutText)
 	want := "是哪一天？請把日期寫進句子，例如「12/10 跑步 30 分鐘」"
 	if text, _ := lastMessage(t, f.api)["text"].(string); text != want {
 		t.Errorf("reply = %q, want %q", text, want)

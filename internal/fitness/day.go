@@ -1,13 +1,12 @@
 package fitness
 
 import (
+	"chatbot-go/internal/nutrition"
 	"regexp"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"chatbot-go/internal/nutrition"
 )
 
 // DayStatus [F1203-33] ParseDay 的判定結果.
@@ -93,7 +92,7 @@ var (
 	reMonthDayCn  = regexp.MustCompile(`(\d{1,2}|` + dayZhMonth + `)月(\d{1,2}|` + dayZhDay + `)[日號号]?`)
 	reSlashDate   = regexp.MustCompile(`(\d{1,2})/(\d{1,2})`)
 	reDaysAgo     = regexp.MustCompile(`(\d{1,2}|[一二兩三四五六七八九十]{1,3})\s*天前`)
-	reWeeksAgo    = regexp.MustCompile(`(一|1|兩|2)\s*個?` + dayWeekWord + `前`)
+	reWeeksAgo    = regexp.MustCompile(`([一1兩2])\s*個?` + dayWeekWord + `前`)
 	rePrevPrevDay = regexp.MustCompile(`上上個?` + dayWeekWord + dayWeekdayCh)
 	rePrevPrevEnd = regexp.MustCompile(`上上個?` + dayWeekWord + `末`)
 	rePrevPrev    = regexp.MustCompile(`上上個?` + dayWeekWord)
@@ -101,11 +100,11 @@ var (
 	reLastEnd     = regexp.MustCompile(`上個?` + dayWeekWord + `末`)
 	reLast        = regexp.MustCompile(`上個?` + dayWeekWord)
 	reThisDay     = regexp.MustCompile(`[這这本]個?` + dayWeekWord + dayWeekdayCh)
-	reThisEnd     = regexp.MustCompile(`[這这本]個?(?:週|周)末`)
+	reThisEnd     = regexp.MustCompile(`[這这本]個?[週周]末`)
 	reLastMonth   = regexp.MustCompile(`上個?月`)
 	reVagueWords  = regexp.MustCompile(`前幾天|前几天|前些天|前陣子|前阵子|前兩天|前两天|這幾天|这几天|幾天前|几天前`)
 	reBareDay     = regexp.MustCompile(dayWeekWord + dayWeekdayCh)
-	reBareEnd     = regexp.MustCompile(`(?:週|周)末`)
+	reBareEnd     = regexp.MustCompile(`[週周]末`)
 )
 
 // slashUnits 「M/D」後面接這些字時是分數或比值（1/2 碗、10/3 組），不是日期.
@@ -159,39 +158,14 @@ func weekdayFromCh(s string) int {
 // zhNumber 解析 1-99 的阿拉伯或中文數字（十、十二、二十一、兩）；認不得回 -1.
 func zhNumber(s string) int {
 	digit := map[rune]int{'一': 1, '二': 2, '兩': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9}
-	n := 0
-	ascii := true
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			ascii = false
-			break
-		}
-		n = n*10 + int(r-'0')
-	}
-	if ascii && s != "" {
+	if n, ok := asciiNumber(s); ok {
 		return n
 	}
 	rs := []rune(s)
 	for i, r := range rs {
-		if r != '十' {
-			continue
+		if r == '十' {
+			return zhTens(rs, i, digit)
 		}
-		tens, ones := 1, 0
-		if i > 0 {
-			t, ok := digit[rs[0]]
-			if !ok || i != 1 {
-				return -1
-			}
-			tens = t
-		}
-		if i+1 < len(rs) {
-			o, ok := digit[rs[i+1]]
-			if !ok || i+2 != len(rs) {
-				return -1
-			}
-			ones = o
-		}
-		return tens*10 + ones
 	}
 	if len(rs) == 1 {
 		if v, ok := digit[rs[0]]; ok {
@@ -199,6 +173,38 @@ func zhNumber(s string) int {
 		}
 	}
 	return -1
+}
+
+// asciiNumber 整串都是阿拉伯數字（且非空）時回傳它的值.
+func asciiNumber(s string) (int, bool) {
+	n := 0
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+		n = n*10 + int(r-'0')
+	}
+	return n, s != ""
+}
+
+// zhTens 解析以第 i 個字（十）為中心的 10-99：十、十二、二十、二十一；認不得回 -1.
+func zhTens(rs []rune, i int, digit map[rune]int) int {
+	tens, ones := 1, 0
+	if i > 0 {
+		t, ok := digit[rs[0]]
+		if !ok || i != 1 {
+			return -1
+		}
+		tens = t
+	}
+	if i+1 < len(rs) {
+		o, ok := digit[rs[i+1]]
+		if !ok || i+2 != len(rs) {
+			return -1
+		}
+		ones = o
+	}
+	return tens*10 + ones
 }
 
 func replaceDayPass(work string, re *regexp.Regexp, consume func(m []int) bool) string {
@@ -273,36 +279,43 @@ func (s *dayScan) addOffset(off int) {
 }
 
 // addCivil 把日曆日換成 offset；日期不存在 → 沒說清楚.
-func (s *dayScan) addCivil(today time.Time, y, mo, d int) bool {
+func (s *dayScan) addCivil(today time.Time, y, mo, d int) {
 	t := time.Date(y, time.Month(mo), d, 0, 0, 0, 0, time.UTC)
 	if int(t.Month()) != mo || t.Day() != d {
 		s.vague = true
-		return false
+		return
 	}
 	s.addOffset(dayDiff(t, today))
-	return true
 }
 
 // addMonthDay 缺年份：取不晚於今天的最近一次.
-func (s *dayScan) addMonthDay(today time.Time, mo, d int) bool {
+func (s *dayScan) addMonthDay(today time.Time, mo, d int) {
 	for y := today.Year(); y >= today.Year()-4; y-- {
 		t := time.Date(y, time.Month(mo), d, 0, 0, 0, 0, time.UTC)
 		if int(t.Month()) == mo && t.Day() == d && !t.After(today) {
 			s.dates = append(s.dates, dayDiff(t, today))
-			return true
+			return
 		}
 	}
 	s.vague = true
-	return false
 }
 
 // scanDays 掃出一句話裡所有跟日期有關的寫法.
 func scanDays(text string, now time.Time) dayScan {
 	var s dayScan
 	today := civilDay(now)
-	todayIdx := weekdayIdx(today)
 	work := maskDayCompounds(text)
+	work = s.scanBigDayWords(work)
+	work = s.scanCalendarDates(work, today)
+	work = s.scanRelativeDays(work, today)
+	work = s.scanDayWords(work)
+	work = s.scanVagueDays(work)
+	s.residual = work
+	return s
+}
 
+// scanBigDayWords 「大前天」「大後天」先處理，免得被「前天」「後天」吃掉.
+func (s *dayScan) scanBigDayWords(work string) string {
 	// 日期字：「大前天」「大後天」先處理，免得被「前天」「後天」吃掉.
 	for _, w := range []string{"大前天", "大後天"} {
 		if n := strings.Count(work, w); n > 0 {
@@ -314,14 +327,17 @@ func scanDays(text string, now time.Time) dayScan {
 			work = strings.ReplaceAll(work, w, dayMark)
 		}
 	}
-	work = replaceDayPass(work, reYMDSlash, func(m []int) bool {
-		s.addCivil(today, zhNumber(work[m[2]:m[3]]), zhNumber(work[m[4]:m[5]]), zhNumber(work[m[6]:m[7]]))
-		return true
-	})
-	work = replaceDayPass(work, reYMDCn, func(m []int) bool {
-		s.addCivil(today, zhNumber(work[m[2]:m[3]]), zhNumber(work[m[4]:m[5]]), zhNumber(work[m[6]:m[7]]))
-		return true
-	})
+	return work
+}
+
+// scanCalendarDates 年月日、月日、M/D 這幾種明確日曆寫法，依序比對.
+func (s *dayScan) scanCalendarDates(work string, today time.Time) string {
+	for _, re := range []*regexp.Regexp{reYMDSlash, reYMDCn} {
+		work = replaceDayPass(work, re, func(m []int) bool {
+			s.addCivil(today, zhNumber(work[m[2]:m[3]]), zhNumber(work[m[4]:m[5]]), zhNumber(work[m[6]:m[7]]))
+			return true
+		})
+	}
 	work = replaceDayPass(work, reMonthDayCn, func(m []int) bool {
 		if c := runeAt(work, m[1]); c >= '0' && c <= '9' {
 			return false
@@ -343,7 +359,12 @@ func scanDays(text string, now time.Time) dayScan {
 		s.addMonthDay(today, zhNumber(work[m[2]:m[3]]), zhNumber(work[m[4]:m[5]]))
 		return true
 	})
+	return work
+}
 
+// scanRelativeDays 「N 天前」「N 週前」「上週三」「這週三」「這週末」等相對今天的寫法.
+func (s *dayScan) scanRelativeDays(work string, today time.Time) string {
+	todayIdx := weekdayIdx(today)
 	work = replaceDayPass(work, reDaysAgo, func(m []int) bool {
 		n := zhNumber(work[m[2]:m[3]])
 		if n <= 0 {
@@ -389,8 +410,12 @@ func scanDays(text string, now time.Time) dayScan {
 		}
 		return true
 	})
-	// [F1214-15] 日期字（今天/昨天/前天/前晚…）放在所有明確寫法之後比對：
-	// 「三天前晚餐」的「前晚」才不會搶在 N 天前之前被當成前天.
+	return work
+}
+
+// scanDayWords [F1214-15] 日期字（今天/昨天/前天/前晚…）放在所有明確寫法之後比對：
+// 「三天前晚餐」的「前晚」才不會搶在 N 天前之前被當成前天.
+func (s *dayScan) scanDayWords(work string) string {
 	for _, g := range dayWordGroups {
 		for _, w := range g.words {
 			if !strings.Contains(work, w) {
@@ -404,7 +429,11 @@ func scanDays(text string, now time.Time) dayScan {
 			work = strings.ReplaceAll(work, w, dayMark)
 		}
 	}
+	return work
+}
 
+// scanVagueDays 上個月、前幾天、單獨星期字這些說不清楚哪一天的寫法.
+func (s *dayScan) scanVagueDays(work string) string {
 	work = replaceDayPass(work, reLastMonth, func([]int) bool { s.weakOld = true; return false })
 	work = replaceDayPass(work, reVagueWords, func([]int) bool { s.vague = true; return false })
 	work = replaceDayPass(work, reBareDay, func(m []int) bool {
@@ -422,8 +451,7 @@ func scanDays(text string, now time.Time) dayScan {
 		s.vague, s.bareWkend = true, true
 		return true
 	})
-	s.residual = work
-	return s
+	return work
 }
 
 func distinctInts(in []int) []int {
@@ -439,7 +467,7 @@ func distinctInts(in []int) []int {
 }
 
 // decide 把掃描結果收斂成 (offset, status)；優先序：多個日期 > 單一日期 > 未來 > 太舊(上個月) > 沒說清楚 > 無.
-func (s dayScan) decide(text string) (int, DayStatus) {
+func (s *dayScan) decide(text string) (int, DayStatus) {
 	dates := distinctInts(s.dates)
 	switch {
 	case len(dates) > 1, len(dates) == 1 && s.future:
@@ -468,7 +496,8 @@ func ParseDayAt(text string, now time.Time) (offset int, status DayStatus) {
 	if nextPeriodHead.MatchString(text) {
 		return 0, DayFuture
 	}
-	return scanDays(text, now).decide(text)
+	s := scanDays(text, now)
+	return s.decide(text)
 }
 
 // ExplicitDaysAt [F1214-16] 句中所有明確日期的 distinct offset（只留 -14..0），由舊到新.
@@ -484,8 +513,13 @@ func ExplicitDaysAt(text string, now time.Time) []int {
 }
 
 func sortInts(in []int) {
+	insertionSort(in, func(a, b int) bool { return a < b })
+}
+
+// insertionSort 穩定插入排序；before(a, b) 為真表示 a 應排在 b 前面.
+func insertionSort(in []int, before func(a, b int) bool) {
 	for i := 1; i < len(in); i++ {
-		for j := i; j > 0 && in[j] < in[j-1]; j-- {
+		for j := i; j > 0 && before(in[j], in[j-1]); j-- {
 			in[j], in[j-1] = in[j-1], in[j]
 		}
 	}
@@ -514,38 +548,8 @@ func DayCandidatesAt(text string, now time.Time) []int {
 		return nil
 	}
 	todayIdx := weekdayIdx(civilDay(now))
-	var week, other []int
-	addWeek := func(back int, from, to int) {
-		monday := -todayIdx - 7*back
-		for d := from; d <= to; d++ {
-			if o := monday + d; o >= -DayWindow && o <= -1 {
-				week = append(week, o)
-			}
-		}
-	}
-	if s.lastWeek {
-		addWeek(1, 0, 6)
-	}
-	if s.lastWkend {
-		addWeek(1, 5, 6)
-	}
-	if s.prevWeek {
-		addWeek(2, 0, 6)
-	}
-	if s.prevWkend {
-		addWeek(2, 5, 6)
-	}
-	for o := 0; o >= -DayWindow; o-- {
-		idx := ((todayIdx+o)%7 + 7) % 7
-		for _, w := range s.weekdays {
-			if idx == w {
-				other = append(other, o)
-			}
-		}
-		if (s.bareWkend || s.thisWkend && o > -todayIdx-1) && idx >= 5 {
-			other = append(other, o)
-		}
-	}
+	week := s.weekCandidates(todayIdx)
+	other := s.otherCandidates(todayIdx)
 	var out []int
 	switch {
 	case len(other) > 0:
@@ -554,7 +558,7 @@ func DayCandidatesAt(text string, now time.Time) []int {
 	case len(week) > 0:
 		out = distinctInts(week)
 		sortInts(out)
-	case s.lastWeek || s.lastWkend || s.prevWeek || s.prevWkend || len(s.weekdays) > 0 || s.bareWkend || s.thisWkend:
+	case s.hasWeekHint():
 		return nil
 	default:
 		for o := -1; o >= -12; o-- {
@@ -567,10 +571,54 @@ func DayCandidatesAt(text string, now time.Time) []int {
 	return out
 }
 
-func sortIntsDesc(in []int) {
-	for i := 1; i < len(in); i++ {
-		for j := i; j > 0 && in[j] > in[j-1]; j-- {
-			in[j], in[j-1] = in[j-1], in[j]
+// weekCandidates 上週 / 上週末 / 上上週 / 上上週末 對應的候選 offset（只留 -DayWindow..-1）.
+func (s *dayScan) weekCandidates(todayIdx int) []int {
+	var week []int
+	addWeek := func(back, from int) { // 區間一律到週日（6）
+		monday := -todayIdx - 7*back
+		for d := from; d <= 6; d++ {
+			if o := monday + d; o >= -DayWindow && o <= -1 {
+				week = append(week, o)
+			}
 		}
 	}
+	if s.lastWeek {
+		addWeek(1, 0)
+	}
+	if s.lastWkend {
+		addWeek(1, 5)
+	}
+	if s.prevWeek {
+		addWeek(2, 0)
+	}
+	if s.prevWkend {
+		addWeek(2, 5)
+	}
+	return week
+}
+
+// otherCandidates 單獨星期字與（本週）週末在 14 天窗口內的候選 offset，由近到遠.
+func (s *dayScan) otherCandidates(todayIdx int) []int {
+	var other []int
+	for o := 0; o >= -DayWindow; o-- {
+		idx := ((todayIdx+o)%7 + 7) % 7
+		for _, w := range s.weekdays {
+			if idx == w {
+				other = append(other, o)
+			}
+		}
+		if (s.bareWkend || s.thisWkend && o >= -todayIdx) && idx >= 5 {
+			other = append(other, o)
+		}
+	}
+	return other
+}
+
+// hasWeekHint 句子裡有任何週別 / 星期 / 週末的線索（有線索但算不出候選就不出卡）.
+func (s *dayScan) hasWeekHint() bool {
+	return s.lastWeek || s.lastWkend || s.prevWeek || s.prevWkend || len(s.weekdays) > 0 || s.bareWkend || s.thisWkend
+}
+
+func sortIntsDesc(in []int) {
+	insertionSort(in, func(a, b int) bool { return a > b })
 }

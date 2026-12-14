@@ -1,11 +1,10 @@
 package fitness
 
 import (
+	"chatbot-go/internal/nutrition"
 	"reflect"
 	"testing"
 	"time"
-
-	"chatbot-go/internal/nutrition"
 )
 
 // dayAtMon 規格 AC 表的固定今天：2026-12-14（週一）12:00 台北.

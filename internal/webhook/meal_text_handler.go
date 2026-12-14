@@ -250,6 +250,13 @@ func (h *WebhookHandler) handleTextMeal(ctx context.Context, userID, text, reply
 		h.replyMealTooOld(ctx, replyToken)
 		return true
 	}
+	return h.routeTextEstimate(ctx, userID, text, replyToken, explicit, est)
+}
+
+// routeTextEstimate 依估算結果分流：非食物 / 要追問 / 直接記；回傳 true 表示已處理.
+func (h *WebhookHandler) routeTextEstimate(
+	ctx context.Context, userID, text, replyToken string, explicit bool, est *nutrition.TextEstimate,
+) bool {
 	switch {
 	case !est.IsFood && explicit:
 		markRecordSkipAnswer(ctx, skipNotFood) // [F1204-21] 判非食物：記錄又問只回這一句

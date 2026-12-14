@@ -181,7 +181,9 @@ func (h *WebhookHandler) recordPhotoMeal(
 		UserID: userID, EatenAt: eatenAt, Items: a.Foods, Total: a.Total, Advice: a.Advice,
 		Source: source, MealType: string(mealType), Note: note, Place: a.Place, CreateTime: now,
 	}
-	h.saveMeal(ctx, userID, replyToken, m, "🍱 已記錄"+recordedGap(dayPrefix(eatenAt, now))+dayPrefix(eatenAt, now)+mealType.LabelAt(eatenAt)+nutrition.Disclaimer) // [F35-01]
+	// [F35-01]
+	h.saveMeal(ctx, userID, replyToken, m,
+		"🍱 已記錄"+recordedGap(dayPrefix(eatenAt, now))+dayPrefix(eatenAt, now)+mealType.LabelAt(eatenAt)+nutrition.Disclaimer)
 }
 
 // mergePhoto 用照片重新估算剛打字記錄的那一餐（不新增一筆）. 使用者自己給的店家優先於照片辨識.

@@ -5,6 +5,7 @@ import (
 	"chatbot-go/internal/storage/database/meal"
 	"chatbot-go/internal/storage/database/workout"
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,7 +39,7 @@ const wantNoDatePrompt = "現在：2026-12-14 12:00 台灣時間\n【紀錄編�
 // [F1214-28] 沒講日期：送給 AI 的 prompt 與改碼前逐字相同（只看近 7 天、不含 12/03 那筆）.
 func TestEditPlannerNoDateKeepsSevenDays(t *testing.T) {
 	// 只放 3 筆近期運動：表沒滿，若窗口被放寬到 14 天，12/03 那筆就會擠進來.
-	runs := append(recentRuns()[:3], namedDayRun("old", "U1", 3, 8))
+	runs := slices.Concat(recentRuns()[:3], []workout.Workout{namedDayRun("old", "U1", 3, 8)})
 	c := &fakeCompleter{answers: []string{`{"op":"none"}`}}
 	a, _ := plannerAssistant(c, nil, runs, false)
 	a.now = namedDayNow
