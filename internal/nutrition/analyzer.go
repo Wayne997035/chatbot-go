@@ -9,6 +9,7 @@ import (
 	"errors"
 	"math"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -55,6 +56,15 @@ type Analyzer struct {
 	completer Completer
 	// cache [F37-41] 記餐文字估算快取；nil 表示不快取.
 	cache *EstimateCache
+	// now [F1214-26] 可注入時鐘（預設 time.Now）：只用在文字估算 prompt 的【今天】那行.
+	now func() time.Time
+}
+
+func (a *Analyzer) clock() time.Time {
+	if a.now == nil {
+		return time.Now()
+	}
+	return a.now()
 }
 
 // WithEstimateCache [F37-41] 掛上記餐文字估算快取（跨使用者共用）；nil 接收者或 nil 快取都安全.
@@ -76,7 +86,7 @@ func NewAnalyzer(completer Completer) *Analyzer {
 	if completer == nil {
 		return nil
 	}
-	return &Analyzer{completer: completer}
+	return &Analyzer{completer: completer, now: time.Now}
 }
 
 const imagePrompt = `你是台灣的營養師兼運動紀錄助理。先判斷這張圖片屬於哪一類：

@@ -350,3 +350,57 @@ func TestLiveSnackRule(t *testing.T) {
 func liveResolved(got []MealEstimate, want MealType, inferred bool) bool {
 	return len(got) == 1 && got[0].MealType == want && got[0].Inferred == inferred
 }
+
+// TestLiveMealDay [F1214-27] 飲食的 AI 後備日期：時鐘釘 2026-12-14（週一）12:00，每句跑 3 次，整體通過率 ≥ 90%.
+// 判定只看 DayOffset / DayTooOld 欄位，不對文字計關鍵字. 正式流程裡程式認得出的日期由 webhook 覆蓋，這裡只量 AI 後備.
+func TestLiveMealDay(t *testing.T) {
+	an := liveAnalyzer(t)
+	mon := time.Date(2026, 12, 14, 12, 0, 0, 0, Taipei)
+	sun := time.Date(2026, 12, 13, 12, 0, 0, 0, Taipei)
+	day := func(want int) func(e *TextEstimate) bool {
+		return func(e *TextEstimate) bool { return e.IsFood && !e.DayTooOld && liveDaysAre(e, want) }
+	}
+	cases := []struct {
+		text string
+		now  time.Time
+		ok   func(e *TextEstimate) bool
+	}{
+		{"今天早餐吃了蛋餅", mon, day(0)},
+		{"昨天中午吃了便當", mon, day(-1)},
+		{"前天晚餐吃了火鍋", mon, day(-2)},
+		{"大前天晚餐吃了拉麵", mon, day(-3)},
+		{"上週三午餐吃了牛肉麵", mon, day(-5)},
+		{"上個星期五晚餐吃了火鍋", mon, day(-3)},
+		{"上週日晚餐吃了水餃", mon, day(-1)},
+		{"12/10 早餐吃了蛋餅", mon, day(-4)},
+		{"12月10日午餐吃了便當", mon, day(-4)},
+		{"12/1 晚餐吃了炒飯", mon, day(-13)},
+		{"11/30 午餐吃了便當", mon, day(-14)},
+		{"11/29 午餐吃了便當", mon, func(e *TextEstimate) bool { return e.IsFood && e.DayTooOld }},
+		{"昨天中午吃了便當，12/10 晚上吃了火鍋", mon, func(e *TextEstimate) bool { return e.IsFood && !e.DayTooOld && liveDaysAre(e, -1, -4) }},
+		{"上週吃了火鍋", mon, day(0)},
+		{"前幾天吃了蛋餅", mon, day(0)},
+		{"上週三午餐吃了牛肉麵", sun, day(-11)}, // 週日時鐘：驗「週一為始」的週界
+	}
+	passed, total := 0, 0
+	for _, c := range cases {
+		an.now = func() time.Time { return c.now }
+		for run := 1; run <= 3; run++ {
+			total++
+			livePace()
+			est, err := an.EstimateText(context.Background(), c.text, false)
+			if err != nil {
+				t.Errorf("紅：%q 第 %d 次：%v", c.text, run, err)
+				continue
+			}
+			ok := c.ok(est)
+			if ok {
+				passed++
+			}
+			t.Logf("%q（%s）第 %d 次 ok=%v tooOld=%v meals=%d", c.text, c.now.Format("01/02"), run, ok, est.DayTooOld, len(est.Meals))
+		}
+	}
+	if passed*10 < total*9 {
+		t.Errorf("紅：通過率 %d/%d 低於 90%%", passed, total)
+	}
+}

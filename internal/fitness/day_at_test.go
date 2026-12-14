@@ -81,6 +81,12 @@ func TestParseDayAtDaysAgoAndChineseDates(t *testing.T) {
 		{name: "幾天前 is vague", text: "幾天前跑步", wantOffset: 0, wantStatus: DayVague},
 		{name: "十幾天前 is vague", text: "十幾天前跑步", wantOffset: 0, wantStatus: DayVague},
 		{name: "十二月三十二日 does not exist", text: "十二月三十二日跑步", wantOffset: 0, wantStatus: DayVague},
+		// 「天前」緊接「晚」時，「前晚」不得搶在 N 天前之前被當成前天（[F1214-15] 明確日期先於日期字）.
+		{name: "三天前晚餐", text: "三天前晚餐吃了火鍋", wantOffset: -3, wantStatus: DayOK},
+		{name: "三天前晚上", text: "三天前晚上跑步 30分鐘", wantOffset: -3, wantStatus: DayOK},
+		{name: "五天前晚餐", text: "五天前晚餐吃了火鍋", wantOffset: -5, wantStatus: DayOK},
+		{name: "前晚 still is the day before yesterday", text: "前晚吃了火鍋", wantOffset: -2, wantStatus: DayOK},
+		{name: "昨晚 still is yesterday", text: "昨晚跑步 30分鐘", wantOffset: -1, wantStatus: DayOK},
 	})
 }
 
@@ -196,6 +202,7 @@ func TestExplicitDaysAt(t *testing.T) {
 		{"older than 14 days", "11/20 跑步", nil},
 		{"this week future", "這週三跑步", nil},
 		{"this week today", "這週一跑步", []int{0}},
+		{"days ago before 晚餐", "把三天前晚餐刪掉", []int{-3}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

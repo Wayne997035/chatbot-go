@@ -314,20 +314,6 @@ func scanDays(text string, now time.Time) dayScan {
 			work = strings.ReplaceAll(work, w, dayMark)
 		}
 	}
-	for _, g := range dayWordGroups {
-		for _, w := range g.words {
-			if !strings.Contains(work, w) {
-				continue
-			}
-			if g.future {
-				s.future = true
-			} else {
-				s.dates = append(s.dates, g.offset)
-			}
-			work = strings.ReplaceAll(work, w, dayMark)
-		}
-	}
-
 	work = replaceDayPass(work, reYMDSlash, func(m []int) bool {
 		s.addCivil(today, zhNumber(work[m[2]:m[3]]), zhNumber(work[m[4]:m[5]]), zhNumber(work[m[6]:m[7]]))
 		return true
@@ -403,6 +389,22 @@ func scanDays(text string, now time.Time) dayScan {
 		}
 		return true
 	})
+	// [F1214-15] 日期字（今天/昨天/前天/前晚…）放在所有明確寫法之後比對：
+	// 「三天前晚餐」的「前晚」才不會搶在 N 天前之前被當成前天.
+	for _, g := range dayWordGroups {
+		for _, w := range g.words {
+			if !strings.Contains(work, w) {
+				continue
+			}
+			if g.future {
+				s.future = true
+			} else {
+				s.dates = append(s.dates, g.offset)
+			}
+			work = strings.ReplaceAll(work, w, dayMark)
+		}
+	}
+
 	work = replaceDayPass(work, reLastMonth, func([]int) bool { s.weakOld = true; return false })
 	work = replaceDayPass(work, reVagueWords, func([]int) bool { s.vague = true; return false })
 	work = replaceDayPass(work, reBareDay, func(m []int) bool {

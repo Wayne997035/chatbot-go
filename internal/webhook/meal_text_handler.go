@@ -5,6 +5,7 @@ import (
 	"chatbot-go/internal/assistant"
 	"chatbot-go/internal/conversation"
 	"chatbot-go/internal/fitness"
+	"chatbot-go/internal/intent"
 	"chatbot-go/internal/models"
 	"chatbot-go/internal/nutrition"
 	"chatbot-go/internal/recentmeal"
@@ -165,6 +166,47 @@ func cutAnyPrefix(text string, prefixes []string) (string, bool) {
 	return "", false
 }
 
+// mealDayConflictMessage [F1214-23] 一則飲食訊息有兩個不同日期：固定句（不含使用者輸入）、不叫 AI、不記.
+const mealDayConflictMessage = "一次只能記一天的飲食，請分開傳，例如「昨天 午餐吃了便當」"
+
+// mealDayGate [F1214-23] 飲食的日期由程式決定（59f65aa5）：句中說得出哪天 → (offset, true)，AI 之後必須被覆蓋；
+// 沒說清楚（DayVague）→ 出「是哪一天？」卡；兩個日期、太舊 → 固定句；三者 handled = true，都不叫 AI、不扣估算額度、不記.
+// DayNone / DayFuture：(0, false, false)，照舊用 AI 的 day_offset 當後備.
+func (h *WebhookHandler) mealDayGate(ctx context.Context, userID, text, replyToken string) (offset int, programDay, handled bool) {
+	off, status := fitness.ParseDayAt(text, h.dailyNow())
+	switch status {
+	case fitness.DayOK:
+		return off, true, false
+	case fitness.DayVague:
+		markRecordSkipAnswer(ctx, skipFollowUp)
+		h.askDayClarify(ctx, &textMessage{userID: userID, text: text, replyToken: replyToken}, intent.LogMeal)
+		return 0, false, true
+	case fitness.DayConflict:
+		markRecordSkipAnswer(ctx, skipFollowUp)
+		_ = h.line.ReplyText(ctx, replyToken, mealDayConflictMessage)
+		return 0, false, true
+	case fitness.DayUnsupported:
+		markRecordSkipAnswer(ctx, skipFollowUp)
+		_ = h.line.ReplyText(ctx, replyToken, dayTooOldMessage)
+		return 0, false, true
+	}
+	return 0, false, false
+}
+
+// applyMealDay [F1214-24] 程式決定的日期覆蓋 AI 給的每一餐（與追問用的頂層）day_offset，不論 AI 回什麼；快取命中的結果也一樣.
+func applyMealDay(est *nutrition.TextEstimate, offset int) {
+	est.DayOffset = offset
+	for i := range est.Meals {
+		est.Meals[i].DayOffset = offset
+	}
+}
+
+// replyMealTooOld [F1214-25] AI 後備的日期超過 14 天前：整則不記.
+func (h *WebhookHandler) replyMealTooOld(ctx context.Context, replyToken string) {
+	markRecordSkipAnswer(ctx, skipFollowUp)
+	_ = h.line.ReplyText(ctx, replyToken, dayTooOldMessage)
+}
+
 // handleTextMeal 打字記餐. explicit 表示使用者明確要記錄（「記錄：」）；否則只處理像在描述吃了什麼的句子.
 // 回傳 true 表示已處理.
 func (h *WebhookHandler) handleTextMeal(ctx context.Context, userID, text, replyToken string, explicit bool) bool {
@@ -189,12 +231,23 @@ func (h *WebhookHandler) handleTextMeal(ctx context.Context, userID, text, reply
 	if h.replyIfResend(ctx, userID, text, replyToken) {
 		return true
 	}
+	// [F1214-23] 日期由程式決定：沒說清楚 / 兩個日期 / 太舊都在 AI 與估算額度之前處理掉.
+	dayOffset, programDay, handled := h.mealDayGate(ctx, userID, text, replyToken)
+	if handled {
+		return true
+	}
 	// [F36-01] 這則訊息問答前的 AI 額度用完：靜默跳過（回 false 往下走），不先扣 mealtext 每日計數、不回「目前無法估算」.
 	if !ai.CanSpend(ctx, false) {
 		return false
 	}
 	est, ok := h.estimateText(ctx, userID, text, replyToken, true)
 	if !ok {
+		return true
+	}
+	if programDay {
+		applyMealDay(est, dayOffset) // [F1214-24] 覆蓋 AI（含快取命中），並忽略 est.DayTooOld
+	} else if est.DayTooOld {
+		h.replyMealTooOld(ctx, replyToken)
 		return true
 	}
 	switch {
@@ -309,8 +362,19 @@ func (h *WebhookHandler) answerMealClarify(ctx context.Context, userID, text, re
 		return false
 	}
 	combined := p.Text + "（補充：" + text + "）"
+	// [F1214-24] 判別鍵只看合併後句子的 ParseDayAt（PendingMeal 沒有日期來源旗標）.
+	dayOffset, programDay, handled := h.mealDayGate(ctx, userID, combined, replyToken)
+	if handled {
+		return true
+	}
 	est, ok := h.estimateText(ctx, userID, combined, replyToken, false)
 	if !ok {
+		return true
+	}
+	if programDay {
+		applyMealDay(est, dayOffset) // 多餐也套、不論 AI 回什麼、忽略 est.DayTooOld
+	} else if est.DayTooOld {
+		h.replyMealTooOld(ctx, replyToken)
 		return true
 	}
 	if !est.IsFood {
@@ -322,7 +386,7 @@ func (h *WebhookHandler) answerMealClarify(ctx context.Context, userID, text, re
 		if est.Meals[0].MealType == "" {
 			est.Meals[0].MealType = nutrition.MealType(p.MealType)
 		}
-		if est.Meals[0].DayOffset == 0 {
+		if !programDay && est.Meals[0].DayOffset == 0 {
 			est.Meals[0].DayOffset = p.DayOffset
 		}
 	}

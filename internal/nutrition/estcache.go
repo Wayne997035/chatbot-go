@@ -52,6 +52,7 @@ const (
 	skipDayOffset = "day_offset"
 	skipTooLong   = "too_long"
 	skipOversize  = "oversize"
+	skipTooOld    = "too_old"
 )
 
 // cachedFood 快取值裡的一樣食物：只有這六欄.
@@ -105,7 +106,7 @@ type EstimateCache struct {
 	now       func() time.Time
 }
 
-var skipReasons = []string{skipAIError, skipNotFood, skipClarify, skipMultiMeal, skipDayOffset, skipTooLong, skipOversize}
+var skipReasons = []string{skipAIError, skipNotFood, skipClarify, skipMultiMeal, skipDayOffset, skipTooLong, skipOversize, skipTooOld}
 
 // NewEstimateCache 建立快取；client 為 nil（沒有 Redis）時只用本機層.
 // 參數必須是具體的 *redis.Client：nil 指標在函式內以 == nil 判斷，不經 interface.
@@ -197,6 +198,8 @@ func cacheSkipReason(text string, est *TextEstimate) string {
 		return skipNotFood
 	case est.Clarify != nil:
 		return skipClarify
+	case est.DayTooOld: // 必須在 len(est.Meals) 判斷之前：太舊的多餐也要記成 too_old
+		return skipTooOld
 	case len(est.Meals) != 1 || est.Dropped > 0:
 		return skipMultiMeal
 	case est.Meals[0].DayOffset != 0:

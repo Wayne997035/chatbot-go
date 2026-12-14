@@ -56,7 +56,13 @@ const (
  {"meal_type":"dinner","foods":[{"name":"牛肉麵","calories":650}]}]}`
 	estYesterday = `{"is_food":true,"meals":[{"meal_type":"","day_offset":-1,"foods":[{"name":"雞排","calories":630}]}]}`
 	estNotFood   = `{"is_food":false}`
-	estSixMeals  = `{"is_food":true,"meals":[
+	// estTooOld 單餐、AI 回 -15：DayOffset 被放 0 但 DayTooOld = true（沒有 skipTooOld 就會被當今天的一餐存進快取）.
+	estTooOld = `{"is_food":true,"meals":[{"meal_type":"","day_offset":-15,"foods":[{"name":"火鍋","calories":900}]}]}`
+	// estTooOldTwo 兩餐其中一餐太舊：原因必須是 too_old，不是 multi_meal（skipTooOld 判斷在餐數之前）.
+	estTooOldTwo = `{"is_food":true,"meals":[
+ {"meal_type":"lunch","day_offset":-1,"foods":[{"name":"便當","calories":700}]},
+ {"meal_type":"dinner","day_offset":-20,"foods":[{"name":"牛肉麵","calories":650}]}]}`
+	estSixMeals = `{"is_food":true,"meals":[
  {"meal_type":"breakfast","foods":[{"name":"蛋餅","calories":300}]},
  {"meal_type":"lunch","foods":[{"name":"便當","calories":700}]},
  {"meal_type":"snack","foods":[{"name":"餅乾","calories":200}]},
@@ -141,6 +147,8 @@ func TestEstimateCacheNotStored(t *testing.T) {
 		{"six meals dropped", estSixMeals, "吃了很多", skipMultiMeal},
 		{"day offset", estYesterday, "昨天吃了雞排", skipDayOffset},
 		{"not food", estNotFood, "吃了閉門羹", skipNotFood},
+		{"day too old", estTooOld, "那次聚餐吃了火鍋", skipTooOld},
+		{"day too old in a multi meal", estTooOldTwo, "昨天午餐便當 很久以前晚餐牛肉麵", skipTooOld},
 		{"81 runes", estTeaAnswer, strings.Repeat("奶", 81), skipTooLong},
 		{"21 foods", estManyFoodsAnswer(t, maxCacheFoods+1), "辦桌吃了很多菜", skipOversize},
 		{"ai unavailable", "", "珍珠奶茶", skipAIError},
@@ -573,5 +581,39 @@ func TestEstimateCacheCountersAndLogs(t *testing.T) {
 		if rec["result"] != wantResult[i] || rec["skip"] != wantSkip[i] || rec["stored"] != wantStored[i] || rec["clarify_mode"] != steps[i].allow {
 			t.Errorf("line %d = %v", i, rec)
 		}
+	}
+}
+
+// [F1214-25] AC-17：太舊的估算不進快取（Skips[too_old] 要真的計到），一般句子照常進（防 skip 過寬）.
+func TestEstimateCacheSkipsTooOld(t *testing.T) {
+	cache := NewEstimateCache(nil)
+	old := &estCountCompleter{answers: []string{estTooOld}}
+	a := NewAnalyzer(old).WithEstimateCache(cache)
+	est, err := a.EstimateText(context.Background(), "那次聚餐吃了火鍋", true)
+	if err != nil || est == nil || !est.DayTooOld || len(est.Meals) != 1 {
+		t.Fatalf("est=%+v err=%v, want a TooOld estimate that keeps its meal", est, err)
+	}
+	if _, ok := cache.local.Get(currentEstimateKey(true, "那次聚餐吃了火鍋")); ok {
+		t.Fatal("a TooOld estimate must not be cached")
+	}
+	if got := cache.Stats().Skips[skipTooOld]; got != 1 {
+		t.Fatalf("Skips[%s] = %d, want 1 (all: %v)", skipTooOld, got, cache.Stats().Skips)
+	}
+	if got := skipTooOld; got != "too_old" {
+		t.Fatalf("skip reason = %q, want too_old", got)
+	}
+
+	ok := &estCountCompleter{answers: []string{estTeaAnswer}}
+	b := NewAnalyzer(ok).WithEstimateCache(cache)
+	for i := 0; i < 2; i++ {
+		if _, err := b.EstimateText(context.Background(), "今天午餐吃了便當", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ok.count() != 1 {
+		t.Fatalf("calls = %d, want 1: a normal sentence must still be cached", ok.count())
+	}
+	if got := cache.Stats().Skips[skipTooOld]; got != 1 {
+		t.Fatalf("Skips[%s] = %d after a normal sentence, want still 1", skipTooOld, got)
 	}
 }

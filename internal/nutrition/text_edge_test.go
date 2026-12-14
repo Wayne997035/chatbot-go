@@ -149,7 +149,7 @@ func FuzzParseTextEstimate(f *testing.F) {
 		if e == nil || !e.IsFood {
 			return
 		}
-		if e.DayOffset < -2 || e.DayOffset > 0 {
+		if e.DayOffset < -14 || e.DayOffset > 0 {
 			t.Fatalf("day offset %d", e.DayOffset)
 		}
 		if e.Clarify != nil {
@@ -163,7 +163,7 @@ func FuzzParseTextEstimate(f *testing.F) {
 			t.Fatalf("a usable estimate has 1..%d meals, got %d", maxMealsPerText, len(e.Meals))
 		}
 		for _, m := range e.Meals {
-			if m.DayOffset < -2 || m.DayOffset > 0 {
+			if m.DayOffset < -14 || m.DayOffset > 0 {
 				t.Fatalf("meal day offset %d", m.DayOffset)
 			}
 			if m.MealType != "" && !m.MealType.Valid() {
@@ -219,8 +219,8 @@ func TestParseTextEstimateMultiMealEdges(t *testing.T) {
 			t.Errorf("got %+v", e)
 		}
 	})
-	t.Run("day offset -7 becomes today", func(t *testing.T) {
-		e := parseTextEstimate(wrap(meal("lunch", -7, food("便當"))), true)
+	t.Run("future day offset becomes today", func(t *testing.T) {
+		e := parseTextEstimate(wrap(meal("lunch", 1, food("便當"))), true)
 		if e == nil || len(e.Meals) != 1 || e.Meals[0].DayOffset != 0 {
 			t.Errorf("got %+v", e)
 		}
