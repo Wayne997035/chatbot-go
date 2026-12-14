@@ -165,9 +165,9 @@ func (h *WebhookHandler) replyWeatherQuery(ctx context.Context, userID, text, re
 	if h.geocoder != nil {
 		switch mode {
 		case geocodeExtracted:
-			// [F1207-01] 地名帶身體數值（「體重70公斤」「65公斤」）不外送第三方地名服務、也不寫地名快取；
+			// [F1207-01][F1208-89] 決策 9843a45c：地名含任何數字字元（「體重70」「一百多斤」「九份」）不外送第三方地名服務、也不寫地名快取（geocode3: 唯一寫入點在 Geocode 內，沒呼叫就不寫）；
 			// 回 false = 交回呼叫端既有出口（intentWeatherQuery 回 false → 問答）.
-			if fitness.HasBodyData(text) {
+			if fitness.HasNumeral(text) {
 				return false
 			}
 			return h.handleGeocodingFallback(ctx, userID, text, replyToken)
@@ -529,7 +529,7 @@ func isDigitOnly(s string) bool {
 	return true
 }
 
-// asciiDigits 把全形數字 ０-９ 轉成半形；呼叫前已確認 s 只含數字.
+// asciiDigits 把全形數字 ０-９ 轉成半形，其他字元原樣保留（foldFullwidthNumber 也用它 [F1208-70]）.
 func asciiDigits(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= '０' && r <= '９' {
@@ -617,6 +617,7 @@ func findClarifyCandidate(text string, candidates []conversation.CandidateLocati
 
 	// 嘗試數字選擇
 	// [F37-04] 全形數字（「２」）只在整串都是數字時轉成半形再交給 Atoi；Atoi 本身接受的範圍（例如「+2」）不變.
+	// [F1208-76] 入口 router.go 的 handleTextMessage 已用 foldFullwidthNumber 摺成半形，production 走到這裡永遠是半形；全形分支只剩直接呼叫的單元測試可達，不是第二道防線.
 	numText := text
 	if isDigitOnly(text) {
 		numText = asciiDigits(text)

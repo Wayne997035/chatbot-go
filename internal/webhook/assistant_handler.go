@@ -77,7 +77,7 @@ func (h *WebhookHandler) answer(ctx context.Context, userID, question, replyToke
 func (h *WebhookHandler) answerWith(ctx context.Context, userID, question, replyToken string, hints assistant.Hints) {
 	if h.assistant == nil {
 		// [F38-04] AI 關閉的固定句：查不到請改打所在鄉鎮區或傳送位置（F38-10）；整句由 TestNoAssistantFallbackNamesDirectPlacesAndWeatherWord 釘住.
-		_ = h.line.ReplyText(ctx, replyToken, "找不到「"+question+"」的天氣資料，請改打所在鄉鎮區（如：大安區）或直接傳送位置", weatherQuickReplies()...)
+		_ = h.line.ReplyText(ctx, replyToken, "找不到「"+question+"」的天氣資料，請改打所在鄉鎮區（如：大安區）或直接傳送位置"+sexHint(ctx), weatherQuickReplies()...)
 		return
 	}
 	limit := h.limits.question() // [F1203-24]
@@ -102,7 +102,7 @@ func (h *WebhookHandler) answerWith(ctx context.Context, userID, question, reply
 		h.replyErasedAfterWrite(ctx, replyToken, undoErr)
 		return
 	}
-	_ = h.line.ReplyText(ctx, replyToken, reply.Text, h.answerQuickReplies(question, reply)...)
+	_ = h.line.ReplyText(ctx, replyToken, reply.Text+sexHint(ctx), h.answerQuickReplies(question, reply)...) // [F1208-95] 性別被拒寫時附設定提示
 }
 
 // answerQuickReplies 只說了一樣食物（「牛肉麵」）時多一個「記成一餐」，點了就直接記錄.

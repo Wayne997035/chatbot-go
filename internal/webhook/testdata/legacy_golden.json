@@ -7648,7 +7648,7 @@
             [
               {
                 "kind": "text",
-                "text": "已更新！\n👤 身體資料\n體重：70 公斤\n身高：未設定\n年齡：未設定\n性別：未設定\n輸入「體重 70 身高 170 30歲 男」一次設定，或只改其中一項",
+                "text": "助理的回答",
                 "quick_replies": [
                   "message|今日統計|今日統計",
                   "message|本週統計|本週統計",
@@ -7661,17 +7661,17 @@
       ],
       "workout_writes": 0,
       "meal_writes": 0,
-      "profile_changed": true,
-      "profile_after": "weight=70 height=0 age=0 sex=",
+      "profile_changed": false,
+      "profile_after": "",
       "geocoder_calls": [],
-      "qa_calls": 0,
+      "qa_calls": 1,
       "strength_ai_calls": 0,
       "estimate_calls": 0,
       "workouts": [],
       "meals": [],
       "pending_state": ""
     },
-    "override": ""
+    "override": "d65e7a92"
   },
   {
     "id": "W42",
@@ -11617,6 +11617,406 @@
       "strength_ai_calls": 0,
       "estimate_calls": 0,
       "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "override": ""
+  },
+  {
+    "id": "W53",
+    "text": "我買到20公斤啞鈴 10下",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "做了幾組、每組幾下呢？例如「3組10下」「5組」；不記請回「不用了」",
+                "quick_replies": [
+                  "message|3組10下|3組10下",
+                  "message|5組5下|5組5下",
+                  "message|不用了|不用了"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 0,
+      "strength_ai_calls": 1,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": "strength_sets"
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "做了幾組、每組幾下呢？例如「3組10下」「5組」；不記請回「不用了」",
+                "quick_replies": [
+                  "message|3組10下|3組10下",
+                  "message|5組5下|5組5下",
+                  "message|不用了|不用了"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 0,
+      "strength_ai_calls": 1,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": "strength_sets"
+    },
+    "override": ""
+  },
+  {
+    "id": "W54",
+    "text": "我買了20公斤啞鈴 10下",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "🍜 已記錄午餐（文字估算，拍照會更準）\n• 紅燒牛肉麵 1碗：650 大卡\n  蛋白質 32g｜碳水 80g｜脂肪 20g\n合計：650 大卡｜蛋白質 32g｜碳水 80g｜脂肪 20g\n建議：湯頭偏鹹，記得多喝水\n今日累計：650 大卡（1 餐）",
+                "quick_replies": [
+                  "camera|補照片",
+                  "message|在哪吃的|在哪吃的",
+                  "message|取消這筆|取消這筆",
+                  "message|今日飲食|今日飲食"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 1,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 0,
+      "strength_ai_calls": 0,
+      "estimate_calls": 1,
+      "workouts": [],
+      "meals": [
+        "lunch|650 kcal|text"
+      ],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "🍜 已記錄午餐（文字估算，拍照會更準）\n• 紅燒牛肉麵 1碗：650 大卡\n  蛋白質 32g｜碳水 80g｜脂肪 20g\n合計：650 大卡｜蛋白質 32g｜碳水 80g｜脂肪 20g\n建議：湯頭偏鹹，記得多喝水\n今日累計：650 大卡（1 餐）",
+                "quick_replies": [
+                  "camera|補照片",
+                  "message|在哪吃的|在哪吃的",
+                  "message|取消這筆|取消這筆",
+                  "message|今日飲食|今日飲食"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 1,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 0,
+      "strength_ai_calls": 0,
+      "estimate_calls": 1,
+      "workouts": [],
+      "meals": [
+        "lunch|650 kcal|text"
+      ],
+      "pending_state": ""
+    },
+    "override": ""
+  },
+  {
+    "id": "W55",
+    "text": "朋友體重80公斤",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "已更新！\n👤 身體資料\n體重：80 公斤\n身高：未設定\n年齡：未設定\n性別：未設定\n輸入「體重 70 身高 170 30歲 男」一次設定，或只改其中一項",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": true,
+      "profile_after": "weight=80 height=0 age=0 sex=",
+      "geocoder_calls": [],
+      "qa_calls": 0,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "override": "d65e7a92"
+  },
+  {
+    "id": "W56",
+    "text": "我男友 30歲",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "override": ""
+  },
+  {
+    "id": "W57",
+    "text": "媽媽身高160",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "已更新！\n👤 身體資料\n體重：未設定\n身高：160 公分\n年齡：未設定\n性別：未設定\n輸入「體重 70 身高 170 30歲 男」一次設定，或只改其中一項",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": true,
+      "profile_after": "weight=0 height=160 age=0 sex=",
+      "geocoder_calls": [],
+      "qa_calls": 0,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "override": "d65e7a92"
+  },
+  {
+    "id": "W58",
+    "text": "我買到啞鈴 然後做了 3組10下",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "✅ 已記錄：重訓 3 分鐘\nAI 暫時無法分析，先依組數記 3 分鐘\n依組數估算：3 組 × 1 分鐘（每組含休息） ＝ 3 分鐘\n消耗約 15 大卡（以 60 公斤估算，輸入「體重 70」可更準確）\n今日運動共消耗 15 大卡",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|刪除這筆|刪除上一筆運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 1,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 0,
+      "strength_ai_calls": 1,
+      "estimate_calls": 0,
+      "workouts": [
+        "重訓|3.0 min|15.0 kcal|text|day-0"
+      ],
+      "meals": [],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "✅ 已記錄：重訓 3 分鐘\nAI 暫時無法分析，先依組數記 3 分鐘\n依組數估算：3 組 × 1 分鐘（每組含休息） ＝ 3 分鐘\n消耗約 15 大卡（以 60 公斤估算，輸入「體重 70」可更準確）\n今日運動共消耗 15 大卡",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|刪除這筆|刪除上一筆運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 1,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 0,
+      "strength_ai_calls": 1,
+      "estimate_calls": 0,
+      "workouts": [
+        "重訓|3.0 min|15.0 kcal|text|day-0"
+      ],
       "meals": [],
       "pending_state": ""
     },

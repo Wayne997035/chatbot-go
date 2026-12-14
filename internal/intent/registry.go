@@ -184,6 +184,12 @@ func validFood(val, text string) bool {
 // asciiNumber 原文裡以阿拉伯數字寫的數字記號（整數或小數）；Go RE2 的 \d 只比 ASCII 0-9.
 var asciiNumber = regexp.MustCompile(`\d+(?:\.\d+)?`)
 
+// NumberSpans [F1208-64] 原文裡每個阿拉伯數字記號的 [起, 迄) byte 位移，與 numberInText 同一套切法；
+// 否決端（webhook 的 thirdPersonNear）用它找數字出現位置，兩端對數字邊界只有一份定義.
+func NumberSpans(text string) [][]int {
+	return asciiNumber.FindAllStringIndex(text, -1)
+}
+
 // numberInText val 必須和原文中某個完整的阿拉伯數字記號一模一樣（「65」不能取自「165」或「65.5」）.
 func numberInText(val, text string) bool {
 	return slices.Contains(asciiNumber.FindAllString(text, -1), val)

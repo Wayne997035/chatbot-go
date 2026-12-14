@@ -669,8 +669,8 @@ func TestMealWithBodyGuard(t *testing.T) {
 		if err := json.Unmarshal(raw, &rows); err != nil {
 			t.Fatalf("parse corpus: %v", err)
 		}
-		if len(rows) != 171 {
-			t.Fatalf("corpus rows = %d, want 171", len(rows))
+		if len(rows) != 177 {
+			t.Fatalf("corpus rows = %d, want 177", len(rows))
 		}
 		h := &WebhookHandler{}
 		var hits []string

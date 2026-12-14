@@ -49,7 +49,8 @@ func (h *WebhookHandler) askMixedSport(ctx context.Context, m *textMessage) bool
 // 否決與日期固定句都在這裡，所以記錄又問時它們一樣經 composeAlsoAsk 的擷取、接得到問答.
 func (h *WebhookHandler) recordWorkoutIntent(ctx context.Context, m *textMessage) bool {
 	// 規則 6：AI 判 log_workout 但句子像記餐 → 不寫、不改道.
-	if nutrition.LooksLikeMealLog(m.text) {
+	// [F1208-29] 先去掉購買詞再判：「買了」不單獨讓真運動紀錄被當記餐（決策 a7703994）；只動 AI 路徑.
+	if nutrition.LooksLikeMealLog(stripPurchaseWords(m.text)) {
 		return false
 	}
 	offset, stop, handled := h.dayRoute(ctx, m, fitness.LooksLikeStrength(m.text), fitness.LooksLikeWorkout(m.text))
@@ -74,6 +75,10 @@ func (h *WebhookHandler) recordWorkoutIntent(ctx context.Context, m *textMessage
 			h.askDuration(ctx, m.userID, m.replyToken, parsed.Activity.Name)
 			return true
 		}
+	}
+	// [F1208-21][F1208-22] 購買句（購買詞、無動作詞、無組數）不是運動紀錄：不進重訓流程、不回問組數，落問答（決策 5f885e9c）.
+	if isPurchaseNotRecord(m.text) {
+		return false
 	}
 	if h.strengthStep(ctx, m) {
 		return true

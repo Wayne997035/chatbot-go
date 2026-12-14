@@ -797,8 +797,10 @@ func TestLiveCorpusJudge(t *testing.T) {
 		}}
 		var paces int
 		results := runLiveCorpus(t, New(fake), rows, func() { paces++ })
-		if len(results) != 168 {
-			t.Fatalf("送出列數 got %d, want 168", len(results))
+		// 174 = 語料 177 列扣掉固定指令 3 列（D9、D15-a、D15-b，見 liveFixedCommandIDs）；語料增刪列時要同步本段的送出列數、
+		// completer / pace 次數、readRows、writeRows [F1208-28][F1208-30].
+		if len(results) != 174 {
+			t.Fatalf("送出列數 got %d, want 174", len(results))
 		}
 		var wantIDs, gotIDs []string
 		for _, row := range rows {
@@ -812,23 +814,23 @@ func TestLiveCorpusJudge(t *testing.T) {
 		if !slices.Equal(gotIDs, wantIDs) {
 			t.Errorf("送出的 id 不等於語料扣掉固定指令三列：got %v", gotIDs)
 		}
-		if calls != 168 || paces != 168 {
-			t.Errorf("completer 被叫 %d 次、pace %d 次，want 各 168", calls, paces)
+		if calls != 174 || paces != 174 {
+			t.Errorf("completer 被叫 %d 次、pace %d 次，want 各 174", calls, paces)
 		}
 		if len(hintCalls) != 1 || hintTexts[0] != "好" || results[hintCalls[0]].id != "D8" {
 			t.Errorf("editOfferHint 應恰 1 個、原文「好」、id D8：calls=%v texts=%v", hintCalls, hintTexts)
 		}
 		if err := liveCorpusCoverageErr(rows, results); err != nil {
-			t.Errorf("真語料 168 筆結果的涵蓋斷言應為 nil：%v", err)
+			t.Errorf("真語料 174 筆結果的涵蓋斷言應為 nil：%v", err)
 		}
 		if liveCorpusCoverageErr(rows[:100], results[:97]) == nil {
 			t.Error("rows[:100] 搭配 97 筆結果的涵蓋斷言必須非 nil")
 		}
-		if liveCorpusCoverageErr(rows, results[:167]) == nil {
-			t.Error("171 列搭配 167 筆結果的涵蓋斷言必須非 nil")
+		if liveCorpusCoverageErr(rows, results[:173]) == nil {
+			t.Error("177 列搭配 173 筆結果的涵蓋斷言必須非 nil")
 		}
 		s := judgeLiveCorpus(results)
-		if s.sent != 168 || s.writeRows != 127 || s.readRows != 40 || s.writeHigh != 0 || s.readAsWriteHigh != 0 || s.errors != 0 {
+		if s.sent != 174 || s.writeRows != 128 || s.readRows != 45 || s.writeHigh != 0 || s.readAsWriteHigh != 0 || s.errors != 0 {
 			t.Errorf("summary 計數不符：%+v", s)
 		}
 		if s.verdict != liveCorpusFail || !slices.Equal(s.reasons, []string{"no_write_high"}) {

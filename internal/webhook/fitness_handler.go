@@ -6,6 +6,7 @@ import (
 	"chatbot-go/internal/models"
 	"chatbot-go/internal/nutrition"
 	"chatbot-go/internal/redact"
+	"chatbot-go/internal/reqid"
 	"chatbot-go/internal/storage/database/meal"
 	"chatbot-go/internal/storage/database/profile"
 	"chatbot-go/internal/storage/database/workout"
@@ -13,6 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strconv"
 	"time"
 )
 
@@ -143,6 +146,60 @@ func profileNote(ctx context.Context) string {
 	return ""
 }
 
+// sexNotUpdatedNote [F1208-95] 決策 cbf13ec3 H：句子有性別關鍵字、但根修規則拒寫（整句不是純身體資料、有問號、否定…）時，附在回覆尾端的固定提示（不含使用者輸入）.
+const sexNotUpdatedNote = "\n（性別沒有更新；要設定請只傳「性別女」或「性別男」）"
+
+// sexHintKey [F1208-95] ctx 裡「這句的性別沒有被寫入」旗標的 key.
+type sexHintKey struct{}
+
+// withSexHint [F1208-95] 入口設一次：句子有性別關鍵字且 ParseProfile 不會寫入性別時，在 ctx 記旗標；
+// 讀的出口只有四處（answerWith 兩個回覆、updateProfile 的「已更新」、askWorkoutOrProfile 的反問卡），記錄類回覆已有 profileNotUpdatedNote，不疊第二句.
+func withSexHint(ctx context.Context, text string) context.Context {
+	if !fitness.SexKeywordRejected(text) {
+		return ctx
+	}
+	return context.WithValue(ctx, sexHintKey{}, true)
+}
+
+// sexHint [F1208-95] 回覆尾端要附的設定提示；沒有旗標回空字串.
+func sexHint(ctx context.Context) string {
+	if on, _ := ctx.Value(sexHintKey{}).(bool); on {
+		return sexNotUpdatedNote
+	}
+	return ""
+}
+
+// profileUpdateArgs [F1208-91] 規則解析出的欄位格式化成 AI 路徑 args 的同一個形狀（數字字串、sex 英文值），給 vetoThirdPersonFields 在原文找數字記號.
+// 已知殘餘（決策 dc4326fb E）：原文寫「70.0」「六十五」時對不到、不否決.
+func profileUpdateArgs(u *fitness.ProfileUpdate) map[string]string {
+	args := map[string]string{}
+	if u.WeightKG > 0 {
+		args["weight_kg"] = strconv.FormatFloat(u.WeightKG, 'f', -1, 64)
+	}
+	if u.HeightCM > 0 {
+		args["height_cm"] = strconv.FormatFloat(u.HeightCM, 'f', -1, 64)
+	}
+	if u.Age > 0 {
+		args["age"] = strconv.Itoa(u.Age)
+	}
+	if u.Sex != "" {
+		args["sex"] = u.Sex
+	}
+	return args
+}
+
+// vetoLegacyProfile [F1208-91][F1208-94] 退路與混合句按鈕的第三人否決：與 AI 路徑 routeUpdateProfile 同一個 vetoThirdPersonFields（詞表只有一份）；
+// [F1208-97] 再加右側歸屬檢查（只在退路與按鈕；AI 路徑不加，決策 6756ddbd）.
+// text 必須是使用者原文（按鈕文字已丟掉「朋友」）；回被否決欄位清零後的 update；log 只記欄位數、不記原文.
+func vetoLegacyProfile(ctx context.Context, text string, u fitness.ProfileUpdate) fitness.ProfileUpdate {
+	args := profileUpdateArgs(&u)
+	// 左側否決先跑（Go 由左到右求值），右側只處理仍非零的欄位，兩者相加不重算；對調只會讓 log 的 fields 數虛高.
+	if n := vetoThirdPersonFields(text, args, &u) + vetoRightAttributedFields(text, args, &u); n > 0 {
+		slog.InfoContext(ctx, "legacy profile third-person veto", "fields", n, reqid.Attr(ctx))
+	}
+	return u
+}
+
 // mealRoutable [F1203-55] 這句是「帶身體資料關鍵字的記餐句」：不看記餐功能有沒有開 —— 沒開時往下落到問答、身體資料不變，
 // 不能因為記餐關閉就把餐點句裡的體重寫進去. 餐別詞只認句首，所以先拿掉關鍵字片段再判（「我體重50公斤 晚餐吃便當」）.
 func (h *WebhookHandler) mealRoutable(text string) bool {
@@ -164,6 +221,20 @@ const (
 	maxQuickReplyTextLen = 300
 )
 
+// mixedProfileText [F1208-94] 決策 dc4326fb F：「更新身體資料」按鈕文字由欄位重組、已丟掉「朋友」，按下去走一般訊息會寫進傳訊者資料；
+// 所以出按鈕前對使用者原文 text 跑第三人否決：被否決的欄位不進按鈕文字，全被否決回空字串（askWorkoutOrProfile 不出這顆）.
+func mixedProfileText(ctx context.Context, text, profileText string) string {
+	u, ok := fitness.ParseProfile(profileText)
+	if !ok {
+		return profileText
+	}
+	kept := vetoLegacyProfile(ctx, text, u)
+	if kept == u {
+		return profileText
+	}
+	return kept.CanonicalText()
+}
+
 // askWorkoutOrProfile [F1203-56] 無狀態反問：什麼都不寫；按鈕把拆好的句子當一般訊息送回來，再走既有的規則解析與範圍檢查.
 // 按鈕 text 是唯一由使用者原文衍生的字串：空的、超過 300 字、或解析不出運動／身體資料的那顆不出；兩顆都不出就請使用者分開傳.
 func (h *WebhookHandler) askWorkoutOrProfile(ctx context.Context, replyToken, workoutText, profileText string) bool {
@@ -179,7 +250,7 @@ func (h *WebhookHandler) askWorkoutOrProfile(ctx context.Context, replyToken, wo
 		return true
 	}
 	items = append(items, models.MessageItem("取消", keywordCancel))
-	_ = h.line.ReplyText(ctx, replyToken, workoutOrProfileAskMessage, items...)
+	_ = h.line.ReplyText(ctx, replyToken, workoutOrProfileAskMessage+sexHint(ctx), items...) // [F1208-99] 決策 cbf13ec3 H：混合句的性別一律不寫，反問卡附設定提示
 	return true
 }
 
@@ -202,13 +273,18 @@ func (h *WebhookHandler) handleWorkoutText(ctx context.Context, userID, text, re
 	}
 	// [F1203-56] 非重訓運動句加身體資料關鍵字（「跑步 30分鐘 體重 70」）：反問要記運動還是更新身體資料，什麼都不先寫.
 	if mixed {
-		return h.askWorkoutOrProfile(ctx, replyToken, workoutText, profileText)
+		return h.askWorkoutOrProfile(ctx, replyToken, workoutText, mixedProfileText(ctx, text, profileText))
 	}
 	// [F1203-55] 體重等關鍵字加餐點（「我體重50公斤 午餐吃了牛肉麵」）：不在這裡寫身體資料，交給記餐步驟記餐點（回覆附提醒）.
 	if h.mealRoutable(text) {
 		return false
 	}
 	if update, ok := fitness.ParseProfile(text); ok {
+		// [F1208-91] 決策 463a596b：AI 停用的退路也不把他人數值寫進傳訊者資料；全被否決就落後續步驟（與 AI 路徑的 Declined 對稱，決策 dc4326fb G）.
+		update = vetoLegacyProfile(ctx, text, update)
+		if update == (fitness.ProfileUpdate{}) {
+			return false
+		}
 		h.updateProfile(ctx, userID, replyToken, &update)
 		return true
 	}
@@ -512,7 +588,8 @@ func (h *WebhookHandler) updateProfile(ctx context.Context, userID, replyToken s
 		_ = h.line.ReplyText(ctx, replyToken, "儲存失敗，請稍後再試")
 		return
 	}
-	_ = h.line.ReplyText(ctx, replyToken, "已更新！\n"+fitness.FormatProfile(p), statsQuickReplies()[:3]...)
+	// [F1208-95] 性別被拒寫（句子有性別關鍵字）時，回覆尾端附設定提示.
+	_ = h.line.ReplyText(ctx, replyToken, "已更新！\n"+fitness.FormatProfile(p)+sexHint(ctx), statsQuickReplies()[:3]...)
 }
 
 // staleDeleteConfirmMessage [F293-05] 沒有在等刪除確認時收到「確認刪除」（舊按鈕或已過期）的回覆.
@@ -618,6 +695,11 @@ func (h *WebhookHandler) clearDeleteConfirm(ctx context.Context, userID string) 
 
 // clearStateOfType 只清指定型別的對話狀態（clearDeleteConfirm、clearRecordFix 共用）.
 func (h *WebhookHandler) clearStateOfType(ctx context.Context, userID string, typ conversation.StateType, what string) {
+	h.clearStateOfTypes(ctx, userID, what, typ)
+}
+
+// clearStateOfTypes [F1208-06] 只清集合內型別的對話狀態：一次 GetStrict；讀不到就保守清掉.
+func (h *WebhookHandler) clearStateOfTypes(ctx context.Context, userID, what string, typs ...conversation.StateType) {
 	state, err := h.convManager.GetStrict(ctx, userID)
 	if err != nil {
 		// [F24-63] 讀不到就無法確認是不是這個狀態：保守地直接清掉，避免舊狀態在非文字訊息後仍有效
@@ -625,7 +707,7 @@ func (h *WebhookHandler) clearStateOfType(ctx context.Context, userID string, ty
 		h.clearState(ctx, userID)
 		return
 	}
-	if state != nil && state.Type == typ {
+	if state != nil && slices.Contains(typs, state.Type) {
 		h.clearState(ctx, userID)
 	}
 }

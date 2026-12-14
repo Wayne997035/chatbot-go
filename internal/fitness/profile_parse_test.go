@@ -116,7 +116,8 @@ func TestSplitMixedSport(t *testing.T) {
 		{"row51 sport with height", "跑步 30分鐘 身高 175 30歲", "跑步 30分鐘 30歲", "身高 175", true},
 		{"weight with unit is removed whole", "跑步 30分鐘 體重 70公斤", "跑步 30分鐘", "體重 70", true},
 		{"keyword first", "體重 70.5 公斤 跑步 30分鐘", "跑步 30分鐘", "體重 70.5", true},
-		{"several keywords in canonical order", "性別 女 年齡 30 身高 160 體重 55 跑步 30分鐘", "跑步 30分鐘", "體重 55 身高 160 年齡 30 性別 女", true},
+		// [F1208-96] 決策 9d19e813：混合句按鈕不帶性別
+		{"several keywords in canonical order", "性別 女 年齡 30 身高 160 體重 55 跑步 30分鐘", "跑步 30分鐘", "體重 55 身高 160 年齡 30", true},
 		{"three-way sentence", "體重 70 公斤 吃了牛肉麵 跑步 30分鐘", "吃了牛肉麵 跑步 30分鐘", "體重 70", true},
 		{"lift sentence is not mixed (row14)", "今天深蹲 60公斤 5下 體重 70", "", "", false},
 		{"lift sentence keyword first (row20)", "體重 70 公斤 今天臥推 50公斤 5下", "", "", false},
@@ -170,34 +171,7 @@ func TestStripProfileKeywords(t *testing.T) {
 	}
 }
 
-// [F1203-56] SE-R2-01：「不得外送第三方」的判斷，單位型身體數字也算（重訓重量也會命中，不能拿來判斷是不是身體資料設定）；單獨男/女不算.
-func TestHasBodyData(t *testing.T) {
-	cases := []struct {
-		text string
-		want bool
-	}{
-		{"65公斤嗎", true},
-		{"65kg嗎", true},
-		{"175公分嗎", true},
-		{"30歲嗎", true},
-		{"體重70嗎", true},
-		{"性別女", true},
-		{"深蹲 60公斤", true}, // 重訓重量也命中：此函式只給「不外送」判斷用
-		{"女王頭", false},
-		{"中山", false},
-		{"台北101", false},
-		{"跑步 30分鐘", false},
-		{"體重 999", false}, // 超出範圍不算
-		{"", false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.text, func(t *testing.T) {
-			if got := HasBodyData(tc.text); got != tc.want {
-				t.Errorf("HasBodyData(%q) = %v, want %v", tc.text, got, tc.want)
-			}
-		})
-	}
-}
+// [F1208-92] 決策 cbf13ec3：單位型身體數字的「不得外送」列舉守門整個刪除（原本的測試表隨函式刪）；改看輸出端的數字字元，見 TestHasNumeral.
 
 // TestClearProfile [F1211-13] 只有一種讀法才算明確；看不出是哪個數字一律不算（審查 SE56-10 的例句）.
 func TestClearProfile(t *testing.T) {

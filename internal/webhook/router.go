@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -39,11 +40,16 @@ var messageHandlers = map[string]func(h *WebhookHandler, ctx context.Context, ev
 	},
 }
 
+// nonTextClearedStates [F1208-03][F1208-04] 非文字訊息要清掉的對話狀態：等組數的回答、反問卡（只對緊接著的文字有效）.
+// 刻意不含 Meal*（等店家的答案可以是位置、追問餐點的答案可以是照片）與 LocationClarify（規格驗收 2c 定案保留）.
+var nonTextClearedStates = []conversation.StateType{conversation.TypeStrengthSets, conversation.TypeIntentClarify}
+
 func (h *WebhookHandler) handleMessage(ctx context.Context, event *models.Event) {
 	// [F24-06] 刪除確認只對緊接著的文字回覆有效；其他訊息類型（照片、貼圖、位置…）視為取消
 	if event.Message.Type != lineMessageTypeText {
 		h.clearDeleteConfirm(ctx, event.Source.UserID)
 		h.clearRecordFix(ctx, event.Source.UserID) // [F34-64] 武裝只對緊接著的文字有效
+		h.clearStateOfTypes(ctx, event.Source.UserID, "non-text interrupt", nonTextClearedStates...)
 	}
 	if handle, ok := messageHandlers[event.Message.Type]; ok {
 		handle(h, ctx, event)
@@ -166,7 +172,9 @@ func logTextHandled(ctx context.Context, step string) {
 func (h *WebhookHandler) handleTextMessage(ctx context.Context, userID, text, replyToken string) {
 	// [F36-01] 冪等：經 handleEventSafely 來的已有額度，直呼本函式的測試也受管.
 	ctx = ai.EnsureBudget(ctx)
-	text = strings.ReplaceAll(strings.TrimSpace(text), "臺", "台")
+	// [F1208-70] 全形數字與全形小數點先轉半形：AI 路徑、numberInText、第三人否決與退路看到同一份文字.
+	text = foldFullwidthNumber(strings.ReplaceAll(strings.TrimSpace(text), "臺", "台"))
+	ctx = withSexHint(ctx, text) // [F1208-95] 性別關鍵字被拒寫的旗標，入口設一次、回覆出口讀
 
 	// 只有空白（例如只打了換行）
 	if text == "" {
@@ -387,4 +395,12 @@ func (h *WebhookHandler) handleBareLogKeyword(ctx context.Context, _, text, repl
 	}
 	_ = h.line.ReplyText(ctx, replyToken, bareLogGuide, foodQuickReplies()[:2]...)
 	return true
+}
+
+// reDecimalMark [F1208-75][F1208-77][F1208-81] 數字夾著「。」「｡」「・」「･」且後面剛好一位數字、再後面不是數字或已到結尾，才當小數點（注音中文模式按「.」常打成「。」）；非重疊替換，「1。2。3」只摺第一個.
+var reDecimalMark = regexp.MustCompile(`(\d)[。｡・･](\d)(\D|$)`)
+
+// foldFullwidthNumber [F1208-70][F1208-75] 全形數字（０-９）與全形小數點（．）轉半形，再把「數字＋。｡・･＋單一位數字」摺成小數點（多位數不摺，避免兩個數字被併成一個）；其他字元原樣保留.
+func foldFullwidthNumber(s string) string {
+	return reDecimalMark.ReplaceAllString(strings.ReplaceAll(asciiDigits(s), "．", "."), "$1.$2$3")
 }

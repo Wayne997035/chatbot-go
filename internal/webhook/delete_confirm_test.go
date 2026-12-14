@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"chatbot-go/internal/conversation"
+	"chatbot-go/internal/intent"
 	"chatbot-go/internal/models"
 	"context"
 	"strings"
@@ -89,4 +90,70 @@ func TestStaleDeleteConfirmRepliesExpired(t *testing.T) {
 func TestDeleteConfirmButtonSendsConfirmDelete(t *testing.T) {
 	f := newEraseFixture(t, noodleText)
 	mustContain(t, f.say(t, keywordDeleteData), `"text":"確認刪除"`)
+}
+
+// nonTextTypes [F1208-03] 非文字訊息類型（與 TestNonTextMessageClearsDeleteConfirm 同一組）.
+var nonTextTypes = []string{"sticker", "image", "location", "video", "audio", "file", "unknown-type"}
+
+// [F1208-03] 回問組數之後傳了非文字訊息：等組數的狀態清掉，之後回「3組10下」是新訊息、交分類器、不接舊原句.
+func TestNonTextClearsStrengthSets(t *testing.T) {
+	for _, msgType := range nonTextTypes {
+		t.Run(msgType, func(t *testing.T) {
+			const ask = "我今天深蹲60公斤"
+			f, fc := wpStrengthIntentFixture(t, wpStrengthLogWorkout, wpStrengthSquatAnswer)
+			wpStrengthWantAsked(t, f, f.send(t, ask), ask)
+			asked := fc.calls
+			fc.res = intent.Decision{Intent: intent.None, Confidence: intent.ConfidenceHigh}
+
+			f.h.handleMessage(context.Background(), nonTextEvent(msgType))
+			wpStrengthWantNoPending(t, f)
+
+			f.send(t, "3組10下")
+			if fc.calls-asked != 1 || len(f.workouts.Items) != 0 || len(f.qa.asked) != 1 {
+				t.Errorf("classifier calls=%d workouts=%+v qa=%d, want 1/0/1 (the old pending sentence must not be picked up)", fc.calls-asked, f.workouts.Items, len(f.qa.asked))
+			}
+		})
+	}
+}
+
+// [F1208-04] 反問卡之後傳了非文字訊息：卡的狀態清掉，之後打舊卡的按鈕字不寫入.
+func TestNonTextClearsIntentClarify(t *testing.T) {
+	for _, msgType := range nonTextTypes {
+		t.Run(msgType, func(t *testing.T) {
+			f := newAiT3eFix(t, &intent.Decision{Intent: intent.None, Confidence: intent.ConfidenceHigh})
+			const text = "深蹲 60公斤 3組10下"
+			aiT3eSetCard(t, f.h, text, map[string]string{}, intent.LogWorkout)
+			aiT3eWantState(t, f, text, intent.LogWorkout)
+
+			f.h.handleMessage(context.Background(), nonTextEvent(msgType))
+			aiT3eWantNoState(t, f)
+
+			f.tapButton("記成運動")
+			aiT3eWantNoWrites(t, f)
+		})
+	}
+}
+
+// [F1208-05] 非文字訊息不清等店家、追問餐點、地點澄清（MealPlace + location 是答案本身，由 TestNonTextKeepsOtherStates 守）.
+func TestNonTextKeepsMealAndLocationStates(t *testing.T) {
+	states := []conversation.StateType{conversation.TypeMealPlace, conversation.TypeMealClarify, conversation.TypeLocationClarify}
+	for _, typ := range states {
+		for _, msgType := range nonTextTypes {
+			if typ == conversation.TypeMealPlace && msgType == "location" {
+				continue
+			}
+			t.Run(string(typ)+"/"+msgType, func(t *testing.T) {
+				f := newStrengthFixture(t)
+				st := &conversation.State{Type: typ}
+				if err := f.h.convManager.Set(context.Background(), "U1", st); err != nil {
+					t.Fatal(err)
+				}
+				f.h.handleMessage(context.Background(), nonTextEvent(msgType))
+				got := wpStrengthState(t, f)
+				if got == nil || got.Type != typ {
+					t.Errorf("state = %+v, want %s kept", got, typ)
+				}
+			})
+		}
+	}
 }

@@ -186,6 +186,7 @@ func (h *WebhookHandler) intentWeatherQuery(ctx context.Context, m *textMessage,
 	if n < minPlaceQueryRunes || n > maxPlaceQueryRunes || !strings.Contains(m.text, place) {
 		return false
 	}
+	// [F1208-89] 決策 dc4326fb C：本地鄉鎮清單（三峽、五股、八里、萬華）照舊允許含數字字元的地名；外送由 replyWeatherQuery 的 geocodeExtracted 單點用 HasNumeral 把關.
 	// [F30-66][F38-03] 只有 AI 抽出（且是原文子字串）的地名才送地名服務；用 geocodeExtracted（唯一且非公車站直接回天氣）；單打短句原文一律不送地名服務 [F1204-09].
 	return h.replyWeatherQuery(ctx, m.userID, place, m.replyToken, geocodeExtracted)
 }

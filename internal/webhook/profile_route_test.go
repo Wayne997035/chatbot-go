@@ -76,7 +76,6 @@ func TestBodyDataSentencesStillUpdateProfile(t *testing.T) {
 		{"row24 age and sex", "我 30歲 男", profile.Profile{Age: 30, Sex: profile.SexMale}},
 		{"row25 sex keyword", "性別 女", profile.Profile{Sex: profile.SexFemale}},
 		{"row40 weight and height", "我 65公斤 175公分", profile.Profile{WeightKG: 65, HeightCM: 175}},
-		{"row41 keyword plus chatter", "體重 70 我男友 30歲", profile.Profile{WeightKG: 70}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

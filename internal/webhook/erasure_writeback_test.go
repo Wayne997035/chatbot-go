@@ -441,3 +441,55 @@ func TestFixThisStateClearedWhenErasedDuringSet(t *testing.T) {
 		t.Errorf("control: reply = %s, conv:U1 = %v", reply, fake2.has("conv:U1"))
 	}
 }
+
+// [F1208-06] clearStateOfTypes 讀不到對話狀態：保守清掉（同 F24-63）.
+func TestClearStateOfTypesOnReadError(t *testing.T) {
+	rec := &warnRecorder{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(rec))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	h := NewWebhookHandler(nil, nil, nil, nil, conversation.NewManager(unreachableRedis(t)))
+
+	h.clearStateOfTypes(context.Background(), "U1", "test", conversation.TypeStrengthSets, conversation.TypeIntentClarify)
+
+	if got := rec.count("clear conversation state"); got != 1 {
+		t.Errorf("clear conversation state logged %d times, want 1 (clearState must run when the state cannot be read)", got)
+	}
+}
+
+// [F1208-06] clearStateOfTypes 讀得到時只清集合內的型別.
+func TestClearStateOfTypesByType(t *testing.T) {
+	tests := []struct {
+		name      string
+		typ       conversation.StateType
+		wantClear bool
+	}{
+		{"strength_sets_cleared", conversation.TypeStrengthSets, true},
+		{"intent_clarify_cleared", conversation.TypeIntentClarify, true},
+		{"meal_place_kept", conversation.TypeMealPlace, false},
+		{"meal_clarify_kept", conversation.TypeMealClarify, false},
+		{"location_clarify_kept", conversation.TypeLocationClarify, false},
+		{"record_fix_kept", conversation.TypeRecordFix, false},
+		{"no_state_no_error", "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			h := NewWebhookHandler(nil, nil, nil, nil, conversation.NewMemoryManager())
+			if tt.typ != "" {
+				if err := h.convManager.Set(ctx, "U1", &conversation.State{Type: tt.typ}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h.clearStateOfTypes(ctx, "U1", "test", conversation.TypeStrengthSets, conversation.TypeIntentClarify)
+			st, err := h.convManager.Get(ctx, "U1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cleared := st == nil; cleared != tt.wantClear {
+				t.Errorf("state after clear = %+v, wantClear=%v", st, tt.wantClear)
+			}
+		})
+	}
+}

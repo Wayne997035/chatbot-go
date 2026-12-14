@@ -17,6 +17,7 @@ func TestWeatherPlaceWithBodyDataNotGeocoded(t *testing.T) {
 	}{
 		{"weight with unit", "體重70公斤天氣", "體重70公斤", 0},
 		{"kilograms question", "65公斤嗎 天氣", "65公斤", 0},
+		{"square kg glyph", "70㎏天氣", "70㎏", 0},
 		{"control: normal place", "陽明山天氣", "陽明山", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -122,6 +123,7 @@ func TestClassifyCacheSkipsBodyData(t *testing.T) {
 	}{
 		{"weight with unit not cached", "體重70公斤天氣", "體重70公斤", 2, 0},
 		{"kilograms question not cached", "65公斤嗎 天氣", "65公斤", 2, 0},
+		{"square kg glyph not cached", "70㎏天氣", "70㎏", 2, 0},
 		{"control: normal place cached", "陽明山天氣", "陽明山", 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

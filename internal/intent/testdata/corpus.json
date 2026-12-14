@@ -137,7 +137,7 @@
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 寫入;地名服務 0 次",
-    "ai_off_want": "問答,地名服務 0 次(#49 HasBodyData 守住,不得退回)"
+    "ai_off_want": "問答,地名服務 0 次(#49 → F1208-89 HasNumeral 守住,不得退回)"
   },
   {
     "id": "A15",
@@ -1708,5 +1708,65 @@
     "want_also_ask": "false",
     "want_write": "quake_on high → 訂閱流程",
     "ai_off_want": "stepIntent 需 AI → 無 AI 則落問答〔讀碼〕"
+  },
+  {
+    "id": "W53",
+    "text": "我買到20公斤啞鈴 10下",
+    "source": "pr50-followup-spec 件3",
+    "want_intent": "chitchat",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入,不反問組數",
+    "ai_off_want": "實測(85d8d16):回問組數,0 筆運動〔bff7edca-4 退路不動〕"
+  },
+  {
+    "id": "W54",
+    "text": "我買了20公斤啞鈴 10下",
+    "source": "pr50-followup-spec 件3",
+    "want_intent": "chitchat",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入,不反問組數",
+    "ai_off_want": "實測(85d8d16):記一餐(估算 fake 650 大卡),0 運動寫入〔同 W42;AI 停用記成一餐不在本單修〕"
+  },
+  {
+    "id": "W55",
+    "text": "朋友體重80公斤",
+    "source": "pr50-followup-spec 件4",
+    "want_intent": "chitchat",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入;profile 不寫",
+    "ai_off_want": "實測(85d8d16):寫入體重 80〔現況,決策 77fb2a5e e1 / bff7edca-4 退路不動〕"
+  },
+  {
+    "id": "W56",
+    "text": "我男友 30歲",
+    "source": "pr50-followup-spec 件4",
+    "want_intent": "chitchat",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入;profile 不寫",
+    "ai_off_want": "實測(85d8d16):0 寫入,落問答〔現況〕"
+  },
+  {
+    "id": "W57",
+    "text": "媽媽身高160",
+    "source": "pr50-followup-spec 件4",
+    "want_intent": "chitchat",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入;profile 不寫",
+    "ai_off_want": "實測(85d8d16):寫入身高 160〔現況,e1 退路不動〕"
+  },
+  {
+    "id": "W58",
+    "text": "我買到啞鈴 然後做了 3組10下",
+    "source": "pr50-followup-spec 件3",
+    "want_intent": "log_workout",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "log_workout high;記一筆(含組數不被購買否決)",
+    "ai_off_want": "實測(85d8d16):規則記重訓 1 筆〔現況,退路不動〕"
   }
 ]

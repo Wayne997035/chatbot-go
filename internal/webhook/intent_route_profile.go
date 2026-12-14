@@ -3,7 +3,9 @@ package webhook
 import (
 	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/intent"
+	"chatbot-go/internal/reqid"
 	"context"
+	"log/slog"
 	"math"
 	"strconv"
 )
@@ -78,6 +80,14 @@ func (h *WebhookHandler) routeUpdateProfile(ctx context.Context, m *textMessage,
 	}
 	if !ok {
 		return routeDeclined
+	}
+	// [F1208-23][F1208-25] 他人身體資料逐欄否決：直達與反問卡按鈕都經這裡；放 route 層而非 Validate（Validate 失敗會掉進退路照寫）.
+	// log 只帶欄位數、不帶原文（F37-08）.
+	if n := vetoThirdPersonFields(m.text, d.Args, &update); n > 0 {
+		slog.InfoContext(ctx, "profile third-person veto", "fields", n, reqid.Attr(ctx))
+		if update == (fitness.ProfileUpdate{}) {
+			return routeDeclined
+		}
 	}
 	h.updateProfile(ctx, m.userID, m.replyToken, &update)
 	return routeHandled
