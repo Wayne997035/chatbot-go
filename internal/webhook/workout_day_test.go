@@ -25,7 +25,7 @@ func firstLine(s string) string {
 	return first
 }
 
-// [F1203-34] 規格 A16：規則路徑「昨天跑步 30 分鐘」記在昨天、首行標「昨天的」.
+// [F1203-34][F1214-17] 規格 A16：規則路徑「昨天跑步 30 分鐘」記在昨天、首行標日期「12/2 的」.
 func TestRuleWorkoutBackdatedYesterday(t *testing.T) {
 	f := newStrengthFixture(t)
 	f.setNow(time.Date(2026, 12, 3, 18, 10, 0, 0, nutrition.Taipei))
@@ -36,8 +36,8 @@ func TestRuleWorkoutBackdatedYesterday(t *testing.T) {
 	if w.Activity != "跑步" || w.DurationMin != 30 || taipeiDay(&w) != "2026-12-02" {
 		t.Errorf("workout = %+v (day %s), want 跑步 30 分 on 2026-12-02", w, taipeiDay(&w))
 	}
-	if got := firstLine(reply); got != "✅ 已記錄：昨天的跑步 30 分鐘" {
-		t.Errorf("first line = %q, want 昨天的 label", got)
+	if got := firstLine(reply); got != "✅ 已記錄：12/2 的跑步 30 分鐘" {
+		t.Errorf("first line = %q, want 12/2 date label", got)
 	}
 }
 
@@ -47,8 +47,8 @@ func TestStrengthAIBackdatedDayBeforeYesterday(t *testing.T) {
 	tests := []struct {
 		name, text, wantDay, wantLabel string
 	}{
-		{"day before yesterday", "前天" + strengthSample, "2026-12-01", "前天的"},
-		{"user original sentence with yesterday", userOriginal, "2026-12-02", "昨天的"},
+		{"day before yesterday", "前天" + strengthSample, "2026-12-01", "12/1 的"},
+		{"user original sentence with yesterday", userOriginal, "2026-12-02", "12/2 的"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -80,8 +80,8 @@ func TestStrengthFallbackBackdated(t *testing.T) {
 		t.Errorf("workout = %+v (day %s), want a fallback record on 2026-12-02", w, taipeiDay(&w))
 	}
 	mustContainAll(t, reply, "AI 暫時無法分析，先依組數記 9.5 分鐘", "依組數估算")
-	if got := firstLine(reply); got != "✅ 已記錄：昨天的重訓 9.5 分鐘" {
-		t.Errorf("first line = %q, want 昨天的 label", got)
+	if got := firstLine(reply); got != "✅ 已記錄：12/2 的重訓 9.5 分鐘" {
+		t.Errorf("first line = %q, want 12/2 date label", got)
 	}
 }
 

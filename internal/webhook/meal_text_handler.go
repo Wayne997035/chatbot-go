@@ -374,7 +374,7 @@ func (h *WebhookHandler) saveTextMeals(ctx context.Context, userID, replyToken, 
 	})
 	fp := nutrition.TextFingerprint(text)
 	if len(entries) == 1 {
-		header := "🍜 已記錄" + entries[0].label + "（文字估算，拍照會更準）"
+		header := "🍜 已記錄" + recordedGap(entries[0].label) + entries[0].label + "（文字估算，拍照會更準）"
 		h.saveMealFP(ctx, userID, replyToken, entries[0].m, header, fp)
 		return
 	}
@@ -460,7 +460,11 @@ func batchReply(entries []textMealEntry, failed []bool, compact bool) string {
 		}
 		blocks[i] = block
 	}
-	header := fmt.Sprintf("🍜 已記錄%s（共 %d 餐，文字估算，拍照會更準）", strings.Join(labels, "、"), len(entries))
+	gap := ""
+	if len(labels) > 0 {
+		gap = recordedGap(labels[0])
+	}
+	header := fmt.Sprintf("🍜 已記錄%s%s（共 %d 餐，文字估算，拍照會更準）", gap, strings.Join(labels, "、"), len(entries))
 	return header + "\n\n" + strings.Join(blocks, "\n\n")
 }
 
@@ -592,9 +596,17 @@ func (h *WebhookHandler) todayTotalLine(ctx context.Context, userID string) stri
 	return fmt.Sprintf("\n今日累計：%.0f 大卡（%d 餐）", total.Calories, len(meals))
 }
 
-// dayPrefix 不是今天的餐加上「昨天的」「前天的」；與運動共用 nutrition.DayPrefix，不留兩份.
+// dayPrefix 不是今天的餐加上日期「M/D 的」（例 12/9 的）；與運動共用 nutrition.DayPrefix，不留兩份.
 func dayPrefix(eatenAt, now time.Time) string {
 	return nutrition.DayPrefix(eatenAt, now)
+}
+
+// recordedGap [F1214-17] 餐點回覆「已記錄」後面接日期標籤時補一個半形空白（已記錄 12/9 的午餐）；標籤不是日期開頭（今天的餐）不補.
+func recordedGap(label string) string {
+	if label != "" && label[0] >= '0' && label[0] <= '9' {
+		return " "
+	}
+	return ""
 }
 
 // replyNoRecentMeal 30 分鐘內沒有剛記的餐；有 LIFF 才建議到統計頁修改.

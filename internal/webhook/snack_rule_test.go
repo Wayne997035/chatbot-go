@@ -90,7 +90,7 @@ func TestYesterdaySnackKeepsClock(t *testing.T) {
 	if len(f.meals.Items) != 1 || f.meals.Items[0].MealType != "snack" || taipeiAt(&f.meals.Items[0]) != "2026-03-03 20:00" {
 		t.Fatalf("meals = %+v", f.meals.Items)
 	}
-	mustContain(t, reply, "已記錄昨天的點心")
+	mustContain(t, reply, "已記錄 3/3 的點心")
 }
 
 // TestTodayOrderPutsEveningDrinkLast [F34-79][F34-80] 今天已有午餐 12:30、晚餐 18:30，再記 20:00 的飲料：今日飲食行序 午餐、晚餐、點心.
@@ -221,5 +221,5 @@ func TestPhotoYesterdaySnackKeepsClock(t *testing.T) {
 	if len(f.meals.Items) != 1 || f.meals.Items[0].MealType != "snack" || taipeiAt(&f.meals.Items[0]) != "2026-03-03 20:00" {
 		t.Fatalf("meals = %+v", f.meals.Items)
 	}
-	mustContain(t, f.replyText(t), "已記錄昨天的點心")
+	mustContain(t, f.replyText(t), "已記錄 3/3 的點心")
 }

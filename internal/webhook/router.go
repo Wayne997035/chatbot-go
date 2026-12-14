@@ -42,7 +42,7 @@ var messageHandlers = map[string]func(h *WebhookHandler, ctx context.Context, ev
 
 // nonTextClearedStates [F1208-03][F1208-04] 非文字訊息要清掉的對話狀態：等組數的回答、反問卡（只對緊接著的文字有效）.
 // 刻意不含 Meal*（等店家的答案可以是位置、追問餐點的答案可以是照片）與 LocationClarify（規格驗收 2c 定案保留）.
-var nonTextClearedStates = []conversation.StateType{conversation.TypeStrengthSets, conversation.TypeIntentClarify}
+var nonTextClearedStates = []conversation.StateType{conversation.TypeStrengthSets, conversation.TypeIntentClarify, conversation.TypeDayClarify}
 
 func (h *WebhookHandler) handleMessage(ctx context.Context, event *models.Event) {
 	// [F24-06] 刪除確認只對緊接著的文字回覆有效；其他訊息類型（照片、貼圖、位置…）視為取消
@@ -239,6 +239,9 @@ func (h *WebhookHandler) stepConversation(ctx context.Context, m *textMessage) b
 	case conversation.TypeIntentClarify:
 		// [F1204-20] 反問卡的按鈕回覆；回傳 false 表示照一般流程處理.
 		return clarifyAnswer(h, ctx, m)
+	case conversation.TypeDayClarify:
+		// [F1214-19] 「是哪一天？」卡的回覆；回傳 false 表示照一般流程處理（狀態已清）.
+		return h.answerDayClarify(ctx, m)
 	default:
 		return h.handleFitnessConversation(ctx, m.userID, m.text, m.replyToken, m.state)
 	}

@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"chatbot-go/internal/conversation"
 	"chatbot-go/internal/intent"
 	"chatbot-go/internal/nutrition"
 	"chatbot-go/internal/storage/database/meal"
@@ -140,7 +141,7 @@ func TestYesterdayAppliesToEveryMeal(t *testing.T) {
 			t.Errorf("meal %d at %s, want %s", i, got, want)
 		}
 	}
-	mustContain(t, f.replyText(t), "昨天的早餐", "昨天的晚餐")
+	mustContain(t, f.replyText(t), "3/3 的早餐", "3/3 的晚餐")
 }
 
 // TestDayBeforeYesterday [F34-22] 兩餐都記在前天（2026-03-02）.
@@ -158,7 +159,7 @@ func TestDayBeforeYesterday(t *testing.T) {
 			t.Errorf("meal %d at %s, want %s", i, got, want)
 		}
 	}
-	mustContain(t, f.replyText(t), "前天的午餐", "前天的晚餐")
+	mustContain(t, f.replyText(t), "3/2 的午餐", "3/2 的晚餐")
 }
 
 // TestLateNightSeparateFromDinner [F34-22] 晚餐與宵夜是兩筆，升冪排列.
@@ -853,4 +854,43 @@ func TestScreenshotTextPassesAllGuards(t *testing.T) {
 	if !nutrition.LooksLikeMealLog(screenshotText) {
 		t.Error("the rule must accept the screenshot text")
 	}
+}
+
+// TestMealReplyDateLabelSpacing [F1214-17] 不是今天的餐：「已記錄」與日期標籤之間一個半形空白；今天的餐不多空白（夾具時鐘 2026-03-04，昨天 = 3/3）.
+func TestMealReplyDateLabelSpacing(t *testing.T) {
+	t.Run("text yesterday lunch", func(t *testing.T) {
+		f := newMealFixture(t, multiJ(mealJ("lunch", -1, foodJ("便當", 700))))
+		f.setNow(t, "2026-03-04 10:00")
+		f.say(t, "昨天午餐吃了便當")
+		if got := firstLine(f.replyText(t)); !strings.Contains(got, "已記錄 3/3 的午餐") {
+			t.Errorf("first line = %q, want 已記錄 3/3 的午餐", got)
+		}
+	})
+	t.Run("text today lunch has no extra space", func(t *testing.T) {
+		f := newMealFixture(t, multiJ(mealJ("lunch", 0, foodJ("便當", 700))))
+		f.setNow(t, "2026-03-04 13:00")
+		f.say(t, "午餐吃了便當")
+		got := firstLine(f.replyText(t))
+		if !strings.Contains(got, "已記錄午餐") || strings.Contains(got, "已記錄 ") {
+			t.Errorf("first line = %q, want 已記錄午餐 without a space", got)
+		}
+	})
+	t.Run("photo yesterday lunch", func(t *testing.T) {
+		f := newMealFixture(t)
+		f.setNow(t, "2026-03-04 20:00")
+		pending := &conversation.PendingMeal{MealType: "lunch", DayOffset: -1, Text: "昨天午餐"}
+		f.h.recordPhotoMeal(context.Background(), "U1", "tok", photoSnackAnalysis(true), pending)
+		if got := firstLine(f.replyText(t)); !strings.Contains(got, "已記錄 3/3 的午餐") {
+			t.Errorf("first line = %q, want 已記錄 3/3 的午餐", got)
+		}
+	})
+	t.Run("text two meals share one space", func(t *testing.T) {
+		f := newMealFixture(t, multiJ(mealJ("breakfast", -1, foodJ("蛋餅", 300)), mealJ("dinner", -1, foodJ("拉麵", 600))))
+		f.setNow(t, "2026-03-04 10:00")
+		f.say(t, "昨天早餐吃了蛋餅，晚餐吃了拉麵")
+		got := firstLine(f.replyText(t))
+		if !strings.Contains(got, "已記錄 3/3 的早餐、3/3 的晚餐") || strings.Contains(got, "、 ") {
+			t.Errorf("first line = %q, want 已記錄 3/3 的早餐、3/3 的晚餐", got)
+		}
+	})
 }

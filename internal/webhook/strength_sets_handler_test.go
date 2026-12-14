@@ -213,7 +213,7 @@ func wpStrengthAnswerCases(t *testing.T) {
 		if w.DoneAt.Year() != want.Year() || w.DoneAt.YearDay() != want.YearDay() {
 			t.Errorf("DoneAt = %v, want the day %v", w.DoneAt, want)
 		}
-		mustContainAll(t, reply, "昨天")
+		mustContainAll(t, reply, "12/2 的") // [F1214-17] 回覆標籤寫日期（夾具時鐘 12/3）
 	})
 	t.Run("M9 chinese numerals answer", func(t *testing.T) {
 		f := newStrengthFixture(t)
