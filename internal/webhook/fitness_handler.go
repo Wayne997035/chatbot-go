@@ -3,6 +3,7 @@ package webhook
 import (
 	"chatbot-go/internal/conversation"
 	"chatbot-go/internal/fitness"
+	"chatbot-go/internal/intent"
 	"chatbot-go/internal/models"
 	"chatbot-go/internal/nutrition"
 	"chatbot-go/internal/redact"
@@ -297,8 +298,14 @@ func (h *WebhookHandler) handleWorkoutText(ctx context.Context, userID, text, re
 		return false
 	}
 	if parsed.HasAmount() {
-		offset, day := fitness.ParseDay(text)
+		// [F1214-20] 日期以注入的時鐘（h.dailyNow）判斷，不看真實時間.
+		offset, day := fitness.ParseDayAt(text, h.dailyNow())
 		switch day {
+		case fitness.DayVague:
+			// [F1214-21] 沒說清楚是哪一天（上週、單獨星期字）：出「是哪一天？」卡、不記；只在 HasAmount 的句子判，閒聊（「上週去健身房好累」）照舊往下走.
+			markRecordSkipAnswer(ctx, skipFollowUp)
+			h.askDayClarify(ctx, &textMessage{userID: userID, text: text, replyToken: replyToken}, intent.LogWorkout)
+			return true
 		case fitness.DayFuture:
 			// [F1203-37] 未來日是計畫：不記錄、不問時長；這裡一定帶金額/時間（HasAmount），所以回「這次沒有記錄」固定句.
 			h.rejectFuture(ctx, replyToken, text)
@@ -311,7 +318,7 @@ func (h *WebhookHandler) handleWorkoutText(ctx context.Context, userID, text, re
 		return true
 	}
 	if fitness.IsActivityOnly(text) {
-		h.askDuration(ctx, userID, replyToken, parsed.Activity.Name)
+		h.askDuration(ctx, userID, replyToken, parsed.Activity.Name, 0) // [F1214-22] 整句只有運動名，沒有日期
 		return true
 	}
 	return false
@@ -334,13 +341,14 @@ func (h *WebhookHandler) handleFitnessConversation(
 	return true
 }
 
-func (h *WebhookHandler) askDuration(ctx context.Context, userID, replyToken, activity string) {
+// askDuration 問「多久呢？」；[F1214-22] dayOffset 是原句說的日期（0、-1…-14）：存進 PendingWorkout.DayOffset，收答時記到那天，沒有日期的句子傳 0.
+func (h *WebhookHandler) askDuration(ctx context.Context, userID, replyToken, activity string, dayOffset int) {
 	markRecordSkipAnswer(ctx, skipFollowUp) // [F1204-21] 使用者要先回答「多久」：記錄又問不接問答
 	if !h.convManager.Available() {
 		_ = h.line.ReplyText(ctx, replyToken, "請一次輸入運動與時間，例如「"+activity+" 30分鐘」")
 		return
 	}
-	state := &conversation.State{Type: conversation.TypeWorkoutDuration, Workout: &conversation.PendingWorkout{Activity: activity}}
+	state := &conversation.State{Type: conversation.TypeWorkoutDuration, Workout: &conversation.PendingWorkout{Activity: activity, DayOffset: dayOffset}}
 	err := h.convManager.Set(ctx, userID, state)
 	// [F291-03] 寫入之後才發現使用者已刪除資料：整份對話狀態清掉（寫入回錯也複查，可能已落地）.
 	if h.guardAfterWrite(ctx, userID, replyToken, h.undoState(userID)) {
@@ -369,7 +377,12 @@ func (h *WebhookHandler) handlePendingDuration(ctx context.Context, userID, text
 	if parsed.Activity == nil {
 		parsed.Activity = fitness.ActivityByName(state.Workout.Activity)
 	}
-	h.recordWorkout(ctx, userID, replyToken, parsed, workout.SourceText, 0)
+	// [F1214-22] 記到原句說的那天；舊狀態沒有 dayOffset 欄位 = 0（今天）.
+	dayOffset := 0
+	if state.Workout != nil {
+		dayOffset = state.Workout.DayOffset
+	}
+	h.recordWorkout(ctx, userID, replyToken, parsed, workout.SourceText, dayOffset)
 }
 
 func (h *WebhookHandler) handlePendingConfirm(ctx context.Context, userID, text, replyToken string, state *conversation.State) {
@@ -381,7 +394,7 @@ func (h *WebhookHandler) handlePendingConfirm(ctx context.Context, userID, text,
 	p := state.Workout
 	h.recordWorkout(ctx, userID, replyToken, &fitness.Parsed{
 		Activity: fitness.ActivityByName(p.Activity), DurationMin: p.DurationMin, DistanceKM: p.DistanceKM, Calories: p.Calories,
-	}, workout.SourceAI, 0)
+	}, workout.SourceAI, p.DayOffset) // [F1214-22] 同 handlePendingDuration，記到暫存的日期
 }
 
 // workoutGuideMessage [F36-05] 像在記運動、規則解析不出來時的固定教學句（決策 12c6e8e6、fcfd7d54）；不含使用者輸入.
@@ -389,17 +402,16 @@ const workoutGuideMessage = "可以這樣記：跑步 30 分鐘、游泳 1 公�
 
 // [F1203-37] 一句兩個日期、或日期超出前天時的固定句（不含使用者輸入）.
 const (
-	dayConflictMessage    = "一次只能記一天的運動，請分開傳，例如「昨天 跑步 30 分鐘」"
-	dayUnsupportedMessage = "只能補記今天、昨天、前天的運動"
+	dayConflictMessage = "一次只能記一天的運動，請分開傳，例如「昨天 跑步 30 分鐘」"
 	// dayFutureMessage [F1203-37] 帶紀錄訊號的未來日句（決策 c153cd5f）：明說沒記錄，免得使用者以為有記.
 	dayFutureMessage = "這次沒有記錄（看起來是之後的計畫）；要記今天的運動請直接傳，例如「跑步 30 分鐘」"
 )
 
-// rejectDay [F1203-37] 一句兩個日期（DayConflict）或大前天（DayUnsupported）：回固定句、不寫入、不叫 AI；像重訓時留一行 log.
+// rejectDay [F1203-37] 一句兩個日期（DayConflict）或超過 14 天前（DayUnsupported，回 dayTooOldMessage）：回固定句、不寫入、不叫 AI；像重訓時留一行 log.
 func (h *WebhookHandler) rejectDay(ctx context.Context, replyToken, text string, day fitness.DayStatus) {
 	msg, exit := dayConflictMessage, exitDayConflict
 	if day == fitness.DayUnsupported {
-		msg, exit = dayUnsupportedMessage, exitDayUnsupported
+		msg, exit = dayTooOldMessage, exitDayUnsupported
 	}
 	_ = h.line.ReplyText(ctx, replyToken, msg)
 	logWorkoutNotRecorded(exit, aiSkipped, text)
@@ -438,7 +450,7 @@ func (h *WebhookHandler) recordWorkout(
 		calories = fitness.Burned(p.Activity, duration, p.DistanceKM, weight)
 	}
 	if calories <= 0 {
-		h.askDuration(ctx, userID, replyToken, p.Activity.Name)
+		h.askDuration(ctx, userID, replyToken, p.Activity.Name, dayOffset) // [F1214-22] 帶著原句的日期，收答時記到那天
 		return exitAskDuration
 	}
 	if !fitness.Plausible(duration, p.DistanceKM, calories) {

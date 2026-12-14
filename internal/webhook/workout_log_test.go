@@ -60,7 +60,7 @@ func logCases() []logCase {
 		{name: "plan", text: "我想去深蹲 3組", wantExit: "plan", wantAI: "skipped"},
 		{name: "day_future", text: "明天去划船 兩組", wantExit: "day_future", wantAI: "skipped"},
 		{name: "day_conflict", text: "昨天深蹲 3組 前天臥推 3組", wantExit: "day_conflict", wantAI: "skipped"},
-		{name: "day_unsupported", text: "大前天去划船 兩組", wantExit: "day_unsupported", wantAI: "skipped"},
+		{name: "day_unsupported", text: "11/10 去划船 兩組", wantExit: "day_unsupported", wantAI: "skipped"},
 		{name: "passed skipped (no signal)", text: "今天練了深蹲", answers: []string{strengthSampleAnswer}, wantExit: "passed", wantAI: "skipped"},
 		{name: "passed ai off", text: "做了3組", setup: func(_ *testing.T, f *strengthFixture) { f.h.WithStrength(nil) }, wantExit: "passed", wantAI: "off"},
 		{name: "passed ai failed", text: "做了3組", wantExit: "passed", wantAI: "failed"},

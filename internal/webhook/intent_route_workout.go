@@ -72,7 +72,7 @@ func (h *WebhookHandler) recordWorkoutIntent(ctx context.Context, m *textMessage
 			h.recordWorkout(ctx, m.userID, m.replyToken, parsed, workout.SourceText, offset)
 			return true
 		case fitness.IsActivityOnly(m.text):
-			h.askDuration(ctx, m.userID, m.replyToken, parsed.Activity.Name)
+			h.askDuration(ctx, m.userID, m.replyToken, parsed.Activity.Name, offset) // [F1214-22] dayRoute 的日期（整句只有運動名時為 0）
 			return true
 		}
 	}

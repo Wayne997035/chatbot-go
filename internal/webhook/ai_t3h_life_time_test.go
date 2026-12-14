@@ -168,8 +168,8 @@ func TestLifeTimeNotOverLimit(t *testing.T) {
 	})
 	t.Run("ai_off_unsupported_day_life_time_answered", func(t *testing.T) {
 		f := aiT3hFixture(t, true)
-		turn, logs := aiT3fRun(t, f, "大前天 深蹲 睡了8小時")
-		aiT3hExpectAnswered(t, f, turn, dayUnsupportedMessage)
+		turn, logs := aiT3fRun(t, f, "11/20 深蹲 睡了8小時")
+		aiT3hExpectAnswered(t, f, turn, dayTooOldMessage)
 		aiT3hExpectLog(t, logs, exitPassed, aiSkipped)
 	})
 	t.Run("ai_off_sport_life_time_no_guide", func(t *testing.T) {

@@ -1250,7 +1250,7 @@ func convPresent(e *guardEnv) bool { return e.rds.has("conv:" + guardUID) }
 func TestWriteGuardAskDuration(t *testing.T) {
 	runGuard(t, &guardPoint{
 		kind:    "conv",
-		act:     func(e *guardEnv, ctx context.Context) { e.h.askDuration(ctx, guardUID, "tok", "跑步") },
+		act:     func(e *guardEnv, ctx context.Context) { e.h.askDuration(ctx, guardUID, "tok", "跑步", 0) },
 		present: convPresent, ok: "跑步多久呢", undo: []string{"conv"},
 	})
 }

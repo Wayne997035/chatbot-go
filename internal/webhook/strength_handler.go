@@ -218,9 +218,10 @@ func (h *WebhookHandler) askStrengthSetsOrReject(ctx context.Context, m *textMes
 
 // dayRoute [F1203-37] strengthStep 最前面的日期判斷：stop=true 時 handled 就是 strengthStep 的回傳值.
 // 未來日是計畫：不記錄、不叫 AI、不回教學句（取代 plan 與 guide 的出口）；像運動且帶紀錄訊號才回「這次沒有記錄」固定句，沒有訊號或不像運動的閒聊（「明天開會 2 小時」）落意圖/問答；
-// 一句兩個日期或大前天（像運動且帶紀錄訊號才處理；沒有訊號的閒聊落問答）回固定句、不寫入、不叫 AI；其餘回要寫入的日期偏移（0、-1、-2）.
+// 一句兩個日期或超過 14 天前（像運動且帶紀錄訊號才處理；沒有訊號的閒聊落問答）回固定句、不寫入、不叫 AI；
+// [F1214-21] 沒說清楚是哪一天（DayVague）條件同未來日：出日期卡、不寫入，沒有訊號的閒聊照舊往下走；其餘回要寫入的日期偏移（0 到 -14）.
 func (h *WebhookHandler) dayRoute(ctx context.Context, m *textMessage, strong, sport bool) (offset int, stop, handled bool) {
-	offset, day := fitness.ParseDay(m.text)
+	offset, day := fitness.ParseDayAt(m.text, h.dailyNow()) // [F1214-20] 注入的時鐘，不看真實時間
 	switch {
 	case day == fitness.DayFuture && (strong || sport) && fitness.HasRecordSignal(m.text):
 		h.rejectFuture(ctx, m.replyToken, m.text)
@@ -228,6 +229,10 @@ func (h *WebhookHandler) dayRoute(ctx context.Context, m *textMessage, strong, s
 	case day == fitness.DayFuture:
 		logWorkoutNotRecorded(exitDayFuture, aiSkipped, m.text)
 		return 0, true, false
+	case day == fitness.DayVague && (strong || sport) && fitness.HasRecordSignal(m.text):
+		// [F1214-21] 沒說清楚是哪一天：出日期卡、不記；條件同未來日，沒有紀錄訊號的閒聊照舊往下走.
+		markRecordSkipAnswer(ctx, skipFollowUp)
+		return 0, true, h.askDayClarify(ctx, m, intent.LogWorkout)
 	case (day == fitness.DayConflict || day == fitness.DayUnsupported) && (strong || sport) && fitness.HasRecordSignal(m.text):
 		h.rejectDay(ctx, m.replyToken, m.text, day)
 		return 0, true, true

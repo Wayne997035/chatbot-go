@@ -2,7 +2,7 @@ package fitness
 
 import "testing"
 
-// [F1203-33] TestParseDay 規格 A15：預期值來自需求（今天/昨天/前天、同義詞、未來日、大前天不支援、兩日衝突）.
+// [F1203-33] TestParseDay 規格 A15：預期值來自需求（今天/昨天/前天、同義詞、未來日、大前天記 -3、兩日衝突）.
 func TestParseDay(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -17,7 +17,7 @@ func TestParseDay(t *testing.T) {
 		{"same day twice", "昨天跑步 30 分鐘 昨天游泳 1 公里", -1, DayOK},
 		{"yesterday and day before", "昨天跑步 前天游泳", 0, DayConflict},
 		{"yesterday and today", "昨天跑步 今天游泳", 0, DayConflict},
-		{"three days ago unsupported", "大前天去划船 兩組", 0, DayUnsupported},
+		{"three days ago is recordable", "大前天去划船 兩組", -3, DayOK},
 		{"yesterday synonym 昨日", "昨日重訓 1 小時", -1, DayOK},
 		{"yesterday synonym 昨晚", "昨晚重訓 1 小時", -1, DayOK},
 		{"yesterday synonym 昨夜", "昨夜重訓 1 小時", -1, DayOK},
@@ -48,7 +48,7 @@ func TestParseDay(t *testing.T) {
 		{"next week as a note after the workout", "跑步 30分鐘 下週要比賽", 0, DayNone},       // [F1211-10]
 		{"today with a next month note", "今天跑步 30分鐘 下個月要比賽", 0, DayOK},               // [F1211-10]
 		{"下週 inside 樓下週邊 is a place", "樓下週邊跑步 30分鐘", 0, DayNone},                     // [F1211-10]
-		{"bare weekday may be past", "週六跑步 30分鐘", 0, DayNone},                        // [F1211-10]
+		{"bare weekday is vague", "週六跑步 30分鐘", 0, DayVague},                          // [F1214-20] 42151119：只寫星期字要反問
 		{"future words mixed stay future", "明天 後天 跑步", 0, DayFuture},
 		{"past and future conflict", "昨天去划船 兩組,明天再來兩組", 0, DayConflict},
 		{"today and future conflict", "今天跑步 明天跑步", 0, DayConflict},

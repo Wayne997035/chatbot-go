@@ -203,7 +203,7 @@ const notRecordedMsg = "workout-like text not recorded"
 // log 只在句子像重訓時印、恰 1 行.
 func TestMultiDayAndUnsupportedDayReject(t *testing.T) {
 	const (
-		unsupported = "只能補記今天、昨天、前天的運動"
+		unsupported = "只能補記今天起往前 14 天內的紀錄"
 		conflict    = "一次只能記一天的運動，請分開傳，例如「昨天 跑步 30 分鐘」"
 	)
 	tests := []struct {
@@ -211,8 +211,8 @@ func TestMultiDayAndUnsupportedDayReject(t *testing.T) {
 	}{
 		{"two days on the rule path", "昨天跑步 30 分鐘,前天游泳 1 公里", conflict, ""},
 		{"two days on the strength path", "昨天深蹲 3組 前天臥推 3組", conflict, "day_conflict"},
-		{"three days ago on the strength path", "大前天去划船 兩組", unsupported, "day_unsupported"},
-		{"three days ago on the rule path", "大前天跑步 30 分鐘", unsupported, ""},
+		{"too old on the strength path", "11/10 去划船 兩組", unsupported, "day_unsupported"},
+		{"too old on the rule path", "11/10 跑步 30 分鐘", unsupported, ""},
 		{"past and future day words together", "昨天去划船 兩組,明天再來兩組", conflict, "day_conflict"},
 	}
 	for _, tt := range tests {
@@ -304,10 +304,10 @@ func TestFutureDayPlanNotRecorded(t *testing.T) {
 // [F1203-37] R1-01：沒有紀錄訊號的運動閒聊就算含兩個日期字或大前天，也照正常對話回應（落問答），不回「一次只能記一天」固定句.
 func TestDayConflictChatWithoutSignalGoesToQA(t *testing.T) {
 	const (
-		unsupported = "只能補記今天、昨天、前天的運動"
+		unsupported = "只能補記今天起往前 14 天內的紀錄"
 		conflict    = "一次只能記一天的運動，請分開傳，例如「昨天 跑步 30 分鐘」"
 	)
-	for _, text := range []string{"昨天跑步，今天腳好痠", "大前天去健身房"} {
+	for _, text := range []string{"昨天跑步，今天腳好痠", "11/10 去健身房"} {
 		t.Run(text, func(t *testing.T) {
 			f := newStrengthFixture(t, strengthSampleAnswer)
 

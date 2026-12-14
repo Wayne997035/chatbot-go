@@ -347,7 +347,7 @@ func TestAlsoAskCompose(t *testing.T) {
 	t.Run("workout_ask_duration_no_answer", func(t *testing.T) {
 		f, qa := aiT2b2Workout(t)
 		record := func(rctx context.Context) bool {
-			f.h.askDuration(rctx, "U1", "tok", "跑步")
+			f.h.askDuration(rctx, "U1", "tok", "跑步", 0)
 			return true
 		}
 		outcome, replies, msgs := aiT2b2Run(t, bg, f.h, f.api, "跑步 消耗多少", record)
