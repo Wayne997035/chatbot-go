@@ -152,3 +152,39 @@ func TestEditPlannerTooOldNamedDayReadsNothingExtra(t *testing.T) {
 		}
 	}
 }
+
+// namedDayMeal 台北 2026-12-<day> <hh>:00 的一餐（只有一個品項）.
+func namedDayMeal(id, uid, name string, day, hh int) meal.Meal {
+	m := bread(id, uid, 650, 0, 1)
+	m.MealType = "dinner"
+	m.EatenAt = time.Date(2026, 12, day, hh, 0, 0, 0, nutrition.Taipei)
+	m.Items[0].Name = name
+	return m
+}
+
+// [F1214-28] 指名日另讀的是那天的「餐與運動」：本人 12/3 的晚餐也要進編號表，近 7 天的餐照留；他人的（讀取端沒過濾）不得出現.
+func TestEditPlannerIncludesNamedOldDayMeal(t *testing.T) {
+	meals := []meal.Meal{
+		namedDayMeal("today", "U1", "今天的早餐", 14, 7),
+		namedDayMeal("old", "U1", "自己的晚餐", 3, 19),
+		namedDayMeal("u2old", "U2", "別人的晚餐", 3, 20),
+	}
+	c := &fakeCompleter{answers: []string{`{"op":"none"}`}}
+	a, _ := plannerAssistant(c, meals, nil, true)
+	a.now = namedDayNow
+	if _, err := a.PlanEdit(context.Background(), "U1", "把 12/3 的晚餐刪掉"); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.reqs) != 1 {
+		t.Fatalf("planner calls = %d, want 1", len(c.reqs))
+	}
+	p := c.reqs[0].Prompt
+	for _, want := range []string{"今天的早餐", "自己的晚餐"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("meal %q must be in the table:\n%s", want, p)
+		}
+	}
+	if strings.Contains(p, "別人的晚餐") {
+		t.Errorf("another user's meal leaked into the table:\n%s", p)
+	}
+}
