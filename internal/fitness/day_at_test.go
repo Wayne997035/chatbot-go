@@ -549,3 +549,47 @@ func TestParseDayAtWeeksAgoChinese(t *testing.T) {
 		{name: "三週前", text: "三週前跑步", wantStatus: DayUnsupported},
 	})
 }
+
+// [F1214-49] 單獨 N號 後面接「公路 / 線 / 线 / 出口」是路名或出口號碼，不當日期、不反問；「線上」是網路上，照舊反問；月日 + 路名照記.
+func TestParseDayAtRoadNumberNotDate(t *testing.T) {
+	for _, text := range []string{
+		"10號公路騎車30分鐘", "10號線騎車30分鐘", "10號 公路騎車30分鐘", "5號出口跑步30分鐘",
+	} {
+		t.Run("not a date "+text, func(t *testing.T) {
+			if _, st := ParseDayAt(text, dayAtMon); st != DayNone {
+				t.Errorf("ParseDayAt(%q) status = %d, want DayNone(%d)", text, st, DayNone)
+			}
+			if BadDateFormat(text, dayAtMon) {
+				t.Errorf("BadDateFormat(%q) = true, want false", text)
+			}
+		})
+	}
+	for _, text := range []string{"10號跑步30分鐘", "10號線上瑜珈30分鐘"} {
+		t.Run("still asks "+text, func(t *testing.T) {
+			if _, st := ParseDayAt(text, dayAtMon); st != DayVague {
+				t.Errorf("ParseDayAt(%q) status = %d, want DayVague(%d)", text, st, DayVague)
+			}
+			if !BadDateFormat(text, dayAtMon) {
+				t.Errorf("BadDateFormat(%q) = false, want true", text)
+			}
+		})
+	}
+	runDayAtCases(t, []dayAtCase{
+		{name: "month day then road", text: "12月10號公路騎車30分鐘", wantOffset: -4, wantStatus: DayOK},
+	})
+}
+
+// [F1214-50] 真分數後面的字是「盤點 / 盤点 / 根據 / 根据」詞的開頭 → 不是份量，照 M/D 日期判；「盤點心」是一盤點心，仍算份量.
+func TestParseDayAtFractionUnitWordIsDate(t *testing.T) {
+	march := time.Date(2026, 3, 6, 12, 0, 0, 0, nutrition.Taipei)
+	jan := time.Date(2027, 1, 5, 12, 0, 0, 0, nutrition.Taipei)
+	runDayAtCases(t, []dayAtCase{
+		{name: "3/4盤點完", text: "3/4盤點完跑步30分鐘", now: march, wantOffset: -2, wantStatus: DayOK},
+		{name: "3/4 盤點完 with space", text: "3/4 盤點完跑步30分鐘", now: march, wantOffset: -2, wantStatus: DayOK},
+		{name: "3/4盤點", text: "3/4盤點", now: march, wantOffset: -2, wantStatus: DayOK},
+		{name: "1/2盤點完 in January", text: "1/2盤點完跑步30分鐘", now: jan, wantOffset: -3, wantStatus: DayOK},
+		{name: "3/4盤 is a portion", text: "吃了3/4盤炒飯", now: march, wantStatus: DayNone},
+		{name: "1/2根 is a portion", text: "1/2根香蕉", now: jan, wantStatus: DayNone},
+		{name: "1/2盤點心 is a portion", text: "吃了1/2盤點心跑步30分鐘", now: jan, wantStatus: DayNone},
+	})
+}

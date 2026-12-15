@@ -314,11 +314,13 @@ func (h *WebhookHandler) handleWorkoutText(ctx context.Context, userID, text, re
 			h.rejectDay(ctx, replyToken, text, day)
 			return true
 		}
-		h.recordWorkout(ctx, userID, replyToken, parsed, workout.SourceText, offset)
+		// [F1214-48] 帶著原句有沒有講日期（含今天）
+		wd := workoutDay{offset: offset, stated: day == fitness.DayOK}
+		h.recordWorkout(ctx, userID, replyToken, parsed, workout.SourceText, wd)
 		return true
 	}
 	if fitness.IsActivityOnly(text) {
-		h.askDuration(ctx, userID, replyToken, parsed.Activity.Name, 0) // [F1214-22] 整句只有運動名，沒有日期
+		h.askDuration(ctx, userID, replyToken, parsed.Activity.Name, workoutDay{}) // [F1214-22] 整句只有運動名，沒有日期
 		return true
 	}
 	return false
@@ -341,8 +343,22 @@ func (h *WebhookHandler) handleFitnessConversation(
 	return true
 }
 
-// askDuration 問「多久呢？」；[F1214-22] dayOffset 是原句說的日期（0、-1…-14）：存進 PendingWorkout.DayOffset，收答時記到那天，沒有日期的句子傳 0.
-func (h *WebhookHandler) askDuration(ctx context.Context, userID, replyToken, activity string, dayOffset int) {
+// workoutDay [F1214-48] 一筆運動要記到哪天：offset（0、-1…-14）與原句有沒有講日期（stated；offset 0 分不出「沒講」與「講了今天」）.
+type workoutDay struct {
+	offset int
+	stated bool
+}
+
+// pendingWorkoutDay [F1214-48] 從等時長 / 確認狀態還原 workoutDay；舊狀態沒有 DayStated，以 DayOffset != 0 判有沒有講.
+func pendingWorkoutDay(p *conversation.PendingWorkout) workoutDay {
+	if p == nil {
+		return workoutDay{}
+	}
+	return workoutDay{offset: p.DayOffset, stated: p.DayStated || p.DayOffset != 0}
+}
+
+// askDuration 問「多久呢？」；[F1214-22] day 是原句說的日期：存進 PendingWorkout.DayOffset / DayStated，收答時記到那天，沒有日期的句子傳 workoutDay{}.
+func (h *WebhookHandler) askDuration(ctx context.Context, userID, replyToken, activity string, day workoutDay) {
 	markRecordSkipAnswer(ctx, skipFollowUp) // [F1204-21] 使用者要先回答「多久」：記錄又問不接問答
 	if !h.convManager.Available() {
 		_ = h.line.ReplyText(ctx, replyToken, "請一次輸入運動與時間，例如「"+activity+" 30分鐘」")
@@ -350,7 +366,7 @@ func (h *WebhookHandler) askDuration(ctx context.Context, userID, replyToken, ac
 	}
 	state := &conversation.State{
 		Type:    conversation.TypeWorkoutDuration,
-		Workout: &conversation.PendingWorkout{Activity: activity, DayOffset: dayOffset},
+		Workout: &conversation.PendingWorkout{Activity: activity, DayOffset: day.offset, DayStated: day.stated}, // [F1214-48]
 	}
 	err := h.convManager.Set(ctx, userID, state)
 	// [F291-03] 寫入之後才發現使用者已刪除資料：整份對話狀態清掉（寫入回錯也複查，可能已落地）.
@@ -382,40 +398,42 @@ func (h *WebhookHandler) handlePendingDuration(ctx context.Context, userID, text
 	}
 	// [F1214-22] 記到原句說的那天；舊狀態沒有 dayOffset 欄位 = 0（今天）.
 	// [F1214-45] 回答裡講了日期也算：原句沒講（0）用回答的；原句講了且不同天 → 一次只能記一天（決策 0fd385ce）.
-	dayOffset, ok := h.durationAnswerDay(ctx, userID, text, replyToken, state)
+	day, ok := h.durationAnswerDay(ctx, userID, text, replyToken, state)
 	if !ok {
 		return
 	}
-	h.recordWorkout(ctx, userID, replyToken, parsed, workout.SourceText, dayOffset)
+	h.recordWorkout(ctx, userID, replyToken, parsed, workout.SourceText, day)
 }
 
 // durationAnswerDay [F1214-45] 「多久呢？」回答的日期：回傳要記的 offset；ok = false 表示已回固定句 / 反問卡、不記.
-// 狀態的 DayOffset != 0 ⇔ 原句講了日期（askDuration 的產品呼叫點只有帶日期的原句才傳非 0）.
-func (h *WebhookHandler) durationAnswerDay(ctx context.Context, userID, text, replyToken string, state *conversation.State) (int, bool) {
-	stated, activity := 0, ""
+// [F1214-48] 原句有沒有講日期看 pendingWorkoutDay（DayStated；舊狀態以 DayOffset != 0 判），講了「今天」也算.
+func (h *WebhookHandler) durationAnswerDay(
+	ctx context.Context, userID, text, replyToken string, state *conversation.State,
+) (workoutDay, bool) {
+	prior, activity := pendingWorkoutDay(state.Workout), ""
 	if state.Workout != nil {
-		stated, activity = state.Workout.DayOffset, state.Workout.Activity
+		activity = state.Workout.Activity
 	}
 	offset, day := fitness.ParseDayAt(text, h.dailyNow())
 	switch day {
 	case fitness.DayOK:
-		if stated != 0 && offset != stated {
+		if prior.stated && offset != prior.offset {
 			h.rejectDay(ctx, replyToken, text, fitness.DayConflict)
-			return 0, false
+			return workoutDay{}, false
 		}
-		return offset, true
+		return workoutDay{offset: offset, stated: true}, true
 	case fitness.DayVague:
 		markRecordSkipAnswer(ctx, skipFollowUp)
 		h.askDayClarify(ctx, &textMessage{userID: userID, text: activity + " " + text, replyToken: replyToken}, intent.LogWorkout)
-		return 0, false
+		return workoutDay{}, false
 	case fitness.DayFuture:
 		h.rejectFuture(ctx, replyToken, text)
-		return 0, false
+		return workoutDay{}, false
 	case fitness.DayConflict, fitness.DayUnsupported:
 		h.rejectDay(ctx, replyToken, text, day)
-		return 0, false
+		return workoutDay{}, false
 	}
-	return stated, true
+	return prior, true
 }
 
 func (h *WebhookHandler) handlePendingConfirm(ctx context.Context, userID, text, replyToken string, state *conversation.State) {
@@ -427,7 +445,7 @@ func (h *WebhookHandler) handlePendingConfirm(ctx context.Context, userID, text,
 	p := state.Workout
 	h.recordWorkout(ctx, userID, replyToken, &fitness.Parsed{
 		Activity: fitness.ActivityByName(p.Activity), DurationMin: p.DurationMin, DistanceKM: p.DistanceKM, Calories: p.Calories,
-	}, workout.SourceAI, p.DayOffset) // [F1214-22] 同 handlePendingDuration，記到暫存的日期
+	}, workout.SourceAI, pendingWorkoutDay(p)) // [F1214-22] 同 handlePendingDuration，記到暫存的日期
 }
 
 // workoutGuideMessage [F36-05] 像在記運動、規則解析不出來時的固定教學句（決策 12c6e8e6、fcfd7d54）；不含使用者輸入.
@@ -459,11 +477,12 @@ func (h *WebhookHandler) rejectFuture(ctx context.Context, replyToken, text stri
 // implausibleWorkoutMessage 數值不合理時的回覆.
 const implausibleWorkoutMessage = "這筆數字看起來不太對（時間超過一天、距離超過 500 公里或熱量超過 10000 大卡），請再確認一次"
 
-// recordWorkout 計算熱量、存檔並回覆；dayOffset 為 0、-1、-2（今天、昨天、前天）.
+// recordWorkout 計算熱量、存檔並回覆；day.offset 為 0、-1、-2（今天、昨天、前天）.
 // 回傳 "" = 已寫入；否則是沒寫入的 exit（供 [F1203-40] log 用）.
 func (h *WebhookHandler) recordWorkout(
-	ctx context.Context, userID, replyToken string, p *fitness.Parsed, source string, dayOffset int,
+	ctx context.Context, userID, replyToken string, p *fitness.Parsed, source string, day workoutDay,
 ) string {
+	dayOffset := day.offset // [F1214-48] day 一路帶到 askDuration，存進等時長狀態
 	weight := h.weightOf(ctx, userID)
 	duration := p.DurationMin
 	// [F1203-25] 分鐘來源：使用者／App 給的 → user；距離換算出來的 → estimate；兩者皆無（只有熱量）→ 留空.
@@ -483,7 +502,7 @@ func (h *WebhookHandler) recordWorkout(
 		calories = fitness.Burned(p.Activity, duration, p.DistanceKM, weight)
 	}
 	if calories <= 0 {
-		h.askDuration(ctx, userID, replyToken, p.Activity.Name, dayOffset) // [F1214-22] 帶著原句的日期，收答時記到那天
+		h.askDuration(ctx, userID, replyToken, p.Activity.Name, day) // [F1214-22] 帶著原句的日期，收答時記到那天
 		return exitAskDuration
 	}
 	if !fitness.Plausible(duration, p.DistanceKM, calories) {
@@ -515,7 +534,7 @@ func (h *WebhookHandler) recordScreenshot(ctx context.Context, userID, replyToke
 	}
 	h.recordWorkout(ctx, userID, replyToken, &fitness.Parsed{
 		Activity: fitness.ActivityByName(r.Activity), DurationMin: r.DurationMin, DistanceKM: r.DistanceKM, Calories: r.Calories,
-	}, workout.SourceScreenshot, 0)
+	}, workout.SourceScreenshot, workoutDay{})
 }
 
 func (h *WebhookHandler) weightOf(ctx context.Context, userID string) float64 {

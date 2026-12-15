@@ -81,3 +81,66 @@ func checkDurationOutcome(t *testing.T, f *strengthFixture, reply, wantDay, want
 		t.Errorf("reply = %q, want %q", reply, wantText)
 	}
 }
+
+// [F1214-48] 原句講了日期（含「今天」）後，「多久呢？」的回答講了不同天 → 一次只能記一天、不記；回答沒講或同一天 → 照原句的日期；舊狀態（沒有 dayStated）以 DayOffset != 0 判.
+func TestDurationAnswerStatedToday(t *testing.T) {
+	t.Run("rule path: stated today then answer yesterday conflicts", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		f.setNow(workoutDateNow)
+		if reply := f.send(t, "今天游泳 1公里"); reply != "游泳多久呢？" {
+			t.Fatalf("first reply = %q, want 游泳多久呢？", reply)
+		}
+		reply := f.send(t, "昨天30分鐘")
+		checkDurationOutcome(t, f, reply, "", dayConflictMessage)
+	})
+	t.Run("rule path: stated today then answer today", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		f.setNow(workoutDateNow)
+		if reply := f.send(t, "今天游泳 1公里"); reply != "游泳多久呢？" {
+			t.Fatalf("first reply = %q, want 游泳多久呢？", reply)
+		}
+		reply := f.send(t, "今天30分鐘")
+		checkDurationOutcome(t, f, reply, "2026-12-14", "")
+	})
+	t.Run("rule path: stated today then answer without date", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		f.setNow(workoutDateNow)
+		if reply := f.send(t, "今天游泳 1公里"); reply != "游泳多久呢？" {
+			t.Fatalf("first reply = %q, want 游泳多久呢？", reply)
+		}
+		reply := f.send(t, "30分鐘")
+		checkDurationOutcome(t, f, reply, "2026-12-14", "")
+	})
+	t.Run("ai path: stated today then answer yesterday conflicts", func(t *testing.T) {
+		f := aiT3bFixture(t, "log_workout", false, "")
+		f.now = workoutDateNow
+		if got := aiT3bLastText(aiT3bSend(t, f, "今天游泳 1公里")); got != "游泳多久呢？" {
+			t.Fatalf("first reply = %q, want 游泳多久呢？", got)
+		}
+		got := aiT3bLastText(aiT3bSend(t, f, "昨天30分鐘"))
+		if len(f.workouts.Items) != 0 {
+			t.Errorf("workouts = %+v, want 0", f.workouts.Items)
+		}
+		if got != dayConflictMessage {
+			t.Errorf("reply = %q, want %q", got, dayConflictMessage)
+		}
+	})
+	t.Run("state with dayStated true and offset 0 conflicts", func(t *testing.T) {
+		var st conversation.State
+		if err := json.Unmarshal([]byte(`{"type":"workout_duration","regions":null,"workout":{"activity":"游泳","dayStated":true}}`), &st); err != nil {
+			t.Fatal(err)
+		}
+		f := putWorkoutState(t, &st)
+		reply := f.send(t, "昨天30分鐘")
+		checkDurationOutcome(t, f, reply, "", dayConflictMessage)
+	})
+	t.Run("old state without dayStated takes the answer day", func(t *testing.T) {
+		var st conversation.State
+		if err := json.Unmarshal([]byte(`{"type":"workout_duration","regions":null,"workout":{"activity":"游泳"}}`), &st); err != nil {
+			t.Fatal(err)
+		}
+		f := putWorkoutState(t, &st)
+		reply := f.send(t, "昨天30分鐘")
+		checkDurationOutcome(t, f, reply, "2026-12-13", "")
+	})
+}

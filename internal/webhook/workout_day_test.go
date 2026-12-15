@@ -156,7 +156,7 @@ func TestTodayTotalSameInstantAcrossMidnight(t *testing.T) {
 	// 直接走寫入出口（不經收訊息流程），第一次取時就是 recordWorkout 的那一次.
 	f.h.recordWorkout(context.Background(), "U1", "tok", &fitness.Parsed{
 		Activity: fitness.ActivityByName("跑步"), DurationMin: 30,
-	}, workout.SourceText, 0)
+	}, workout.SourceText, workoutDay{})
 
 	w := f.oneWorkout(t)
 	if !w.DoneAt.Equal(first) {

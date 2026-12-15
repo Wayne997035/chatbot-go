@@ -54,7 +54,7 @@ func (h *WebhookHandler) recordWorkoutIntent(ctx context.Context, m *textMessage
 	if nutrition.LooksLikeMealLog(stripPurchaseWords(m.text)) {
 		return false
 	}
-	offset, stop, handled := h.dayRoute(ctx, m, fitness.LooksLikeStrength(m.text), fitness.LooksLikeWorkout(m.text))
+	day, stop, handled := h.dayRoute(ctx, m, fitness.LooksLikeStrength(m.text), fitness.LooksLikeWorkout(m.text))
 	if stop {
 		return handled
 	}
@@ -70,10 +70,10 @@ func (h *WebhookHandler) recordWorkoutIntent(ctx context.Context, m *textMessage
 	if parsed := fitness.Parse(m.text); parsed.Activity != nil && !fitness.NeedsStrengthAI(m.text) {
 		switch {
 		case parsed.HasAmount():
-			h.recordWorkout(ctx, m.userID, m.replyToken, parsed, workout.SourceText, offset)
+			h.recordWorkout(ctx, m.userID, m.replyToken, parsed, workout.SourceText, day)
 			return true
 		case fitness.IsActivityOnly(m.text):
-			h.askDuration(ctx, m.userID, m.replyToken, parsed.Activity.Name, offset) // [F1214-22] dayRoute 的日期（整句只有運動名時為 0）
+			h.askDuration(ctx, m.userID, m.replyToken, parsed.Activity.Name, day) // [F1214-22] dayRoute 的日期（整句只有運動名時為 0）
 			return true
 		}
 	}

@@ -337,9 +337,26 @@ func frequencyFollows(work string, m []int, weekday bool) bool {
 
 // fractionUnitFollows [F1214-34] 後面（可隔空白）第一個字是 slashFractionUnits 的字.
 func fractionUnitFollows(work string, end int) bool {
-	r, _ := utf8.DecodeRuneInString(strings.TrimLeftFunc(work[end:], unicode.IsSpace))
-	return r != utf8.RuneError && strings.ContainsRune(slashFractionUnits, r)
+	rest := strings.TrimLeftFunc(work[end:], unicode.IsSpace)
+	r, _ := utf8.DecodeRuneInString(rest)
+	if r == utf8.RuneError || !strings.ContainsRune(slashFractionUnits, r) {
+		return false
+	}
+	for _, w := range slashFractionNotUnitWords { // [F1214-50] 「3/4盤點」的「盤」是詞的一部分，不是份量
+		if !strings.HasPrefix(rest, w) {
+			continue
+		}
+		if (w == "盤點" || w == "盤点") && strings.HasPrefix(rest[len(w):], "心") { // 「盤點心」是一盤點心，仍算份量
+			continue
+		}
+		return false
+	}
+	return true
 }
+
+// slashFractionNotUnitWords [F1214-50] 量詞字開頭、但整個是別的詞的寫法：「3/4盤點」「1/2根據」不算份量，照 M/D 日期判.
+// 列舉之外（「1/2根本」）照舊算份量.
+var slashFractionNotUnitWords = []string{"盤點", "盤点", "根據", "根据"}
 
 // slashUnitFollows M/D 後面（可隔空白）是單位字，或緊接數字或 /.
 func slashUnitFollows(work string, end int) bool {
@@ -578,12 +595,34 @@ func (s *dayScan) scanBareDayNumbers(work string) string {
 		if strings.ContainsRune("前後后內内", runeAt(work, m[1])) {
 			return false
 		}
+		if roadSuffixFollows(work[m[1]:]) { // [F1214-49] 「10號公路」「5號出口」是路名，不是日期
+			return false
+		}
 		if d := zhNumber(work[m[2]:m[3]]); d < 1 || d > 31 {
 			return false
 		}
 		s.vague, s.badFormat = true, true
 		return true
 	})
+}
+
+// bareDayNumberNotDaySuffixes [F1214-49] 單獨 N號 後面（可隔空白）接這些字 = 路名 / 路線 / 出口號碼，不當日期、不反問.
+// 列舉之外的寫法（「3號門」）照舊；「線 / 线」後面緊接「上」（線上 = 網路上）不算後綴.
+var bareDayNumberNotDaySuffixes = []string{"公路", "線", "线", "出口"}
+
+// roadSuffixFollows [F1214-49] rest（N號 之後的字串）是否以 bareDayNumberNotDaySuffixes 任一開頭.
+func roadSuffixFollows(rest string) bool {
+	rest = strings.TrimLeftFunc(rest, unicode.IsSpace)
+	for _, suf := range bareDayNumberNotDaySuffixes {
+		if !strings.HasPrefix(rest, suf) {
+			continue
+		}
+		if (suf == "線" || suf == "线") && strings.HasPrefix(rest[len(suf):], "上") {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // scanRelativeDays 「N 天前」「N 週前」「上週三」「這週三」「這週末」等相對今天的寫法.

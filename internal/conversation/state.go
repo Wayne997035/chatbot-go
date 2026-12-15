@@ -77,6 +77,8 @@ type PendingWorkout struct {
 	Calories    float64 `json:"calories,omitempty"`
 	// DayOffset [F1214-18] 這筆運動要記到哪一天（0 = 今天，-1 = 昨天…）；舊狀態沒有此欄位 = 0.
 	DayOffset int `json:"dayOffset,omitempty"`
+	// DayStated [F1214-48] 原句講了日期（含今天）；舊狀態沒有此欄位 = false，改以 DayOffset != 0 判.
+	DayStated bool `json:"dayStated,omitempty"`
 }
 
 // PendingMeal 打字記餐的進行中資料.

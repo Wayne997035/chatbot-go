@@ -1250,7 +1250,7 @@ func convPresent(e *guardEnv) bool { return e.rds.has("conv:" + guardUID) }
 func TestWriteGuardAskDuration(t *testing.T) {
 	runGuard(t, &guardPoint{
 		kind:    "conv",
-		act:     func(e *guardEnv, ctx context.Context) { e.h.askDuration(ctx, guardUID, "tok", "跑步", 0) },
+		act:     func(e *guardEnv, ctx context.Context) { e.h.askDuration(ctx, guardUID, "tok", "跑步", workoutDay{}) },
 		present: convPresent, ok: "跑步多久呢", undo: []string{"conv"},
 	})
 }
@@ -1398,7 +1398,7 @@ func TestWriteGuardRecordWorkout(t *testing.T) {
 		act: func(e *guardEnv, ctx context.Context) {
 			e.h.recordWorkout(ctx, guardUID, "tok", &fitness.Parsed{
 				Activity: fitness.ActivityByName("跑步"), DurationMin: 30, DistanceKM: 5,
-			}, workout.SourceText, 0)
+			}, workout.SourceText, workoutDay{})
 		},
 		present: mine, ok: "已記錄", undo: []string{"workout"},
 		canErr: true, errReply: "記錄失敗",
