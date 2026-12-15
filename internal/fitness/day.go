@@ -71,6 +71,9 @@ const DayWindow = 14
 // dayMark 已被認成日期的片段在掃描時換成這個占位字（不同於 dayMaskPlaceholder，DateOnlyAt 靠它判斷整句只有日期）.
 const dayMark = "◆"
 
+// daySaturdayCh [F1214-55] 「六」：週六日（六 + 日）的判斷用.
+const daySaturdayCh = "六"
+
 const (
 	dayWeekWord  = `(?:週|周|星期|禮拜)`
 	dayWeekdayCh = `([一二三四五六日天])`
@@ -78,8 +81,8 @@ const (
 	dayZhDay     = `[二三]?十[一二三四五六七八九]?|[一二三四五六七八九]`
 )
 
-// yearWordPrefix [F1214-37] 月日前面可選的「去年 / 前年」（第 1 組）：月日 pass 一起吃掉，不再當今年的那天.
-const yearWordPrefix = `(?:(去年|前年)\s*)?`
+// yearWordPrefix [F1214-37][F1214-61] 月日前面可選的「去年 / 前年」（第 1 組）或四位數年份 + 「年」（第 2 組），後面可有「的」：月日 pass 一起吃掉，不再當今年的那天.
+const yearWordPrefix = `(?:(?:(去年|前年)|((?:19|20)\d{2})\s*年)\s*的?\s*)?`
 
 // nextPeriodHeadWords [F1214-15] 「下週」「下個星期」「下個月」；比舊的 nextPeriodWords 多認「個」.
 const nextPeriodHeadWords = `下{1,2}(?:個月|個?(?:週|周|星期|禮拜))`
@@ -88,23 +91,27 @@ const nextPeriodHeadWords = `下{1,2}(?:個月|個?(?:週|周|星期|禮拜))`
 var nextPeriodHead = regexp.MustCompile(`^\s*(?:我們?)?` + nextPeriodHeadWords)
 
 // nextPeriodTail 整句以「下週…」收尾；只在句子沒有任何今天/過去日期時才算未來（「今天跑步，比賽在下週三。」記今天）.
-var nextPeriodTail = regexp.MustCompile(nextPeriodHeadWords + `[一二三四五六日天末]?[\s\p{P}]*$`)
+var nextPeriodTail = regexp.MustCompile(nextPeriodHeadWords + `(?:六日|[一二三四五六日天末])?[\s\p{P}]*$`) // [F1214-55] ⑦ 「下週六日」同「下週六」是未來
 
 var (
 	reYMDSlash   = regexp.MustCompile(`(\d{4})/(\d{1,2})/(\d{1,2})`)
 	reYMDCn      = regexp.MustCompile(`(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日號号]?`)
 	reMonthDayCn = regexp.MustCompile(yearWordPrefix + `(\d{1,2}|` + dayZhMonth + `)月(\d{1,2}|` + dayZhDay + `)[日號号]?`)
 	// [F1214-42] 亂打的日期寫法（決策 fa042dd5）：不換算日期，只標記要反問.
-	reBadISO    = regexp.MustCompile(`(\d{4})[-.](\d{1,2})[-.](\d{1,2})`)
-	reBadMDY    = regexp.MustCompile(`(\d{1,2})[/／](\d{1,2})[/／](\d{4})`)
-	reBadMD     = regexp.MustCompile(`(\d{1,2})[-.](\d{1,2})`)
-	reSlashDate = regexp.MustCompile(yearWordPrefix + `(\d{1,2})[/／](\d{1,2})`) // [F1214-35] 全形「／」當「/」
+	reBadISO = regexp.MustCompile(`(\d{4})[-.](\d{1,2})[-.](\d{1,2})`)
+	reBadMDY = regexp.MustCompile(`(\d{1,2})[/／](\d{1,2})[/／](\d{4})`)
+	// [F1214-60] 12-10-2026 / 12.10.2026 與 12/10/26：同樣亂打，反問並附提示.
+	reBadMDYDash  = regexp.MustCompile(`(\d{1,2})[-.](\d{1,2})[-.](\d{4})`)
+	reBadMDYShort = regexp.MustCompile(`(\d{1,2})[/／](\d{1,2})[/／](\d{2})`)
+	reBadMD       = regexp.MustCompile(`(\d{1,2})[-.](\d{1,2})`)
+	reSlashDate   = regexp.MustCompile(yearWordPrefix + `(\d{1,2})[/／](\d{1,2})`) // [F1214-35] 全形「／」當「/」
 	// [F1214-32][F1214-35] N 整串讀（阿拉伯或中文，含百千零）；「天」「日」同義.
-	reDaysAgo = regexp.MustCompile(`(\d+|[零一二兩三四五六七八九十百千]+)\s*[天日]前`)
+	// [F1214-51] 結尾可帶「多 / 半」與「以 / 之」：三天以前、三天多前.
+	reDaysAgo = regexp.MustCompile(`(\d+|[零一二兩三四五六七八九十百千]+)\s*[天日]\s*(多|半)?\s*[以之]?前`)
 	// [F1214-31] N 週前 / N 個月前 / N 年前：N 與 N天前 同一套讀法（readCount）；n ≥ 3 週、任何月與年都超過 14 天.
-	reWeeksAgo    = regexp.MustCompile(`(\d+|[零一二兩三四五六七八九十百千]+)\s*個?` + dayWeekWord + `前`)
-	reMonthsAgo   = regexp.MustCompile(`(\d+|[零一二兩三四五六七八九十百千半]+)\s*個?月前`)
-	reYearsAgo    = regexp.MustCompile(`半年前|(\d+|[零一二兩三四五六七八九十百千]+)\s*年前|大?前年|去年`)
+	reWeeksAgo    = regexp.MustCompile(`(\d+|[零一二兩三四五六七八九十百千]+)\s*個?` + dayWeekWord + `\s*(多|半)?\s*[以之]?前`) // [F1214-51]
+	reMonthsAgo   = regexp.MustCompile(`(\d+|[零一二兩三四五六七八九十百千半]+)\s*個?\s*(多|半)?\s*月\s*(多|半)?\s*[以之]?前`)      // [F1214-51]
+	reYearsAgo    = regexp.MustCompile(`半年前|(\d+|[零一二兩三四五六七八九十百千]+)\s*年\s*(多|半)?\s*[以之]?前|大?前年|去年`)         // [F1214-51]
 	reResidualYr  = regexp.MustCompile(`(?:^|\D)(?:19|20)\d{2}\s*年`)
 	rePrevPrevDay = regexp.MustCompile(`上上個?` + dayWeekWord + dayWeekdayCh)
 	rePrevPrevEnd = regexp.MustCompile(`上上個?` + dayWeekWord + `末`)
@@ -118,15 +125,21 @@ var (
 	// [F1214-43] 月份詞 + N 號：上個月 / 這個月 / 下個月；「上個月底」說不清楚.
 	reMonthWordDay = regexp.MustCompile(`(上[個个]?月|[這这][個个]?月|本月|下[個个]?月)\s*的?\s*(\d{1,2}|` + dayZhDay + `)\s*[號号日]`)
 	reLastMonthEnd = regexp.MustCompile(`上[個个]?月底`)
+	// [F1214-52] 「上上個月N號」：兩個月前，一律太舊；放在 reMonthWordDay 前先吃掉，免得被當成「上個月N號」.
+	rePrevPrevMonthDay = regexp.MustCompile(`上上[個个]?月\s*的?\s*(\d{1,2}|` + dayZhDay + `)\s*[號号日]`)
 	// [F1214-44] 單獨的「N號 / N日」.
 	reBareDayNumber = regexp.MustCompile(`(\d{1,2}|` + dayZhDay + `)\s*[號号日]`)
-	reVagueWords    = regexp.MustCompile(`前幾天|前几天|前些天|前陣子|前阵子|前兩天|前两天|這幾天|这几天|十幾天前|十几天前|幾天前|几天前`)
+	// [F1214-53] 「日」同「天」（幾日前、前幾日、前些日子）；「前日」是前天，不收.
+	reVagueWords = regexp.MustCompile(`前幾天|前几天|前些天|前陣子|前阵子|前兩天|前两天|這幾天|这几天|十幾天前|十几天前|幾天前|几天前|幾日前|几日前|十幾日前|十几日前|前幾日|前几日|前些日子|前些日`)
 	// [F1214-35] 「前三天」「前3日」：說不清楚是哪一天，反問.
 	reFrontDays = regexp.MustCompile(`前\s*(?:\d+|[一二兩三四五六七八九十]+)\s*[天日]`)
 	// [F1214-36] 「之前」「以前」不是日期，免得「之前晚餐」被拆出「前晚」.
 	reBeforeWord = regexp.MustCompile(`[之以]前`)
-	reBareDay    = regexp.MustCompile(dayWeekWord + dayWeekdayCh)
-	reBareEnd    = regexp.MustCompile(`[週周]末`)
+	// [F1214-54] 總則：各 pass 之後殘留的日期線索。RC1「數量 + 時間單位 + (以前 / 之前 / 前)」，數量字不含 0 / 零（0天前 照舊不當日期）；RC2「前幾 / 前些 + 時間單位」.
+	reResidualClueCount = regexp.MustCompile(`(?:[1-9]|[一二兩三四五六七八九十百千幾几多半來来])\s*個?\s*(?:天|日|週|周|星期|禮拜|月|年)\s*(?:多|半)?\s*[以之]?前`)
+	reResidualClueFront = regexp.MustCompile(`前\s*(?:幾|几|些)\s*個?\s*(?:天|日|週|周|星期|禮拜|月|年|陣子|阵子|日子)`)
+	reBareDay           = regexp.MustCompile(dayWeekWord + dayWeekdayCh)
+	reBareEnd           = regexp.MustCompile(`[週周]末`)
 )
 
 // slashUnits 「M/D」後面接這些字時是分數或比值（1/2 碗、10/3 組），不是日期.
@@ -146,6 +159,7 @@ type dayScan struct {
 	lastWkend bool   // 上週末
 	prevWeek  bool   // 上上週（無星期）
 	prevWkend bool   // 上上週末
+	unclear   bool   // [F1214-54] 殘留認不出的日期線索（十來天前、前些週）：連同一個已認出的日期也要反問
 	badFormat bool   // [F1214-42] 亂打的日期寫法（M-D、M.D、YYYY-MM-DD、M/D/YYYY）：不記、反問
 	weekdays  []int  // 單獨星期字（週一 = 0 … 週日 = 6）
 	bareWkend bool   // 單獨週末
@@ -414,6 +428,11 @@ func (s *dayScan) addCivil(today time.Time, y, mo, d int) {
 
 // addMonthDayWithYearWord [F1214-37] 月日前面有「去年 / 前年」（m[2] ≥ 0）→ 用去年 / 前年那天（超過 14 天由 decide 回固定句）；沒有 → 照 addMonthDay.
 func (s *dayScan) addMonthDayWithYearWord(today time.Time, work string, m []int, mo, d int) {
+	if m[4] >= 0 { // [F1214-61] 數字年份（2025年12/10）：換算那一年那天
+		y, _ := asciiNumber(work[m[4]:m[5]])
+		s.addCivil(today, y, mo, d)
+		return
+	}
 	if m[2] < 0 {
 		s.addMonthDay(today, mo, d)
 		return
@@ -495,7 +514,7 @@ func (s *dayScan) scanMonthDayCn(work string, today time.Time) string {
 		if frequencyFollows(work, m, false) {
 			return false
 		}
-		mo, d := zhNumber(work[m[4]:m[5]]), zhNumber(work[m[6]:m[7]])
+		mo, d := zhNumber(work[m[6]:m[7]]), zhNumber(work[m[8]:m[9]]) // [F1214-61] 年份前綴多一組，月日組號後移
 		if mo < 0 || d < 0 {
 			return false
 		}
@@ -513,8 +532,8 @@ func (s *dayScan) scanSlashDates(work string, today time.Time) string {
 		if slashUnitFollows(work, m[1]) {
 			return false
 		}
-		mo, d := zhNumber(work[m[4]:m[5]]), zhNumber(work[m[6]:m[7]])
-		if mo < d && d <= 9 && fractionUnitFollows(work, m[1]) { // [F1214-34] 1/2根、3/4盤：份量不是日期
+		mo, d := zhNumber(work[m[6]:m[7]]), zhNumber(work[m[8]:m[9]]) // [F1214-61]
+		if mo < d && d <= 9 && fractionUnitFollows(work, m[1]) {      // [F1214-34] 1/2根、3/4盤：份量不是日期
 			return false
 		}
 		s.addMonthDayWithYearWord(today, work, m, mo, d)
@@ -547,6 +566,8 @@ func (s *dayScan) scanBadFormatDates(work string) string {
 	}{
 		{reBadISO, 2, 3, false, "", ""},
 		{reBadMDY, 1, 2, false, "", ""},
+		{reBadMDYDash, 1, 2, false, "", ""},  // [F1214-60]
+		{reBadMDYShort, 1, 2, false, "", ""}, // [F1214-60] 後一字是數字時 badFormatEdge 不算
 		{reBadMD, 1, 2, true, ".-/／:：", ".-/／:："},
 	} {
 		work = replaceDayPass(work, p.re, func(m []int) bool {
@@ -568,6 +589,7 @@ func (s *dayScan) scanBadFormatDates(work string) string {
 // scanMonthWordDays [F1214-43] 「上個月30號」「這個月10號」「下個月10號」：有月份詞就換算那天（上個月 1 月往前跨年）；
 // 下個月是未來（不記）；那個月沒有這天、「上個月底」→ 說不清楚.
 func (s *dayScan) scanMonthWordDays(work string, today time.Time) string {
+	work = replaceDayPass(work, rePrevPrevMonthDay, func([]int) bool { s.weakOld = true; return true }) // [F1214-52]
 	work = replaceDayPass(work, reMonthWordDay, func(m []int) bool {
 		d := zhNumber(work[m[4]:m[5]])
 		first := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC)
@@ -598,12 +620,44 @@ func (s *dayScan) scanBareDayNumbers(work string) string {
 		if roadSuffixFollows(work[m[1]:]) { // [F1214-49] 「10號公路」「5號出口」是路名，不是日期
 			return false
 		}
+		if bareNumberNotDay(work, m) {
+			return false
+		}
 		if d := zhNumber(work[m[2]:m[3]]); d < 1 || d > 31 {
 			return false
 		}
 		s.vague, s.badFormat = true, true
 		return true
 	})
+}
+
+// reMealCount [F1214-55] 「日」後面的「數字 + 餐 / 次 / 趟 / 回 / 遍」：一日三餐、一日兩次.
+var reMealCount = regexp.MustCompile(`^\s*(?:\d+|[零一二兩三四五六七八九十]+)(?:餐|次|趟|回|遍)`)
+
+// bareNumberNotDay [F1214-55] 單獨 N號 / N日 其實不是日期：①「號」後接「餐」（1號餐）；②「日」後接數字 + 餐 / 次 / 趟 / 回 / 遍（一日三餐）；
+// ③前面是「連續 / 每」；④「六日」且前面是「週 / 周 / 星期 / 禮拜」（週六日，由星期 pass 處理）.
+// 其他「週 + 數字 + 日」（這週三日）NEVER 放行，照舊反問.
+func bareNumberNotDay(work string, m []int) bool {
+	unit, rest := work[m[1]-len("日"):m[1]], work[m[1]:]
+	if (unit == "號" || unit == "号") && strings.HasPrefix(strings.TrimLeftFunc(rest, unicode.IsSpace), "餐") {
+		return true
+	}
+	if unit == "日" && reMealCount.MatchString(rest) {
+		return true
+	}
+	if strings.ContainsRune("續续每", runeBefore(work, m[0])) {
+		return true
+	}
+	pre := work[:m[0]]
+	if work[m[2]:m[3]] != daySaturdayCh {
+		return false
+	}
+	for _, w := range []string{"週", "周", "星期", "禮拜"} {
+		if strings.HasSuffix(pre, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // bareDayNumberNotDaySuffixes [F1214-49] 單獨 N號 後面（可隔空白）接這些字 = 路名 / 路線 / 出口號碼，不當日期、不反問.
@@ -625,15 +679,40 @@ func roadSuffixFollows(rest string) bool {
 	return false
 }
 
+// saturdaySundayFollows [F1214-55] 命中的星期字（第 1 組）是「六」而且命中段後面緊接「日」：「週六日」= 週六加週日.
+func saturdaySundayFollows(work string, m []int) bool {
+	return work[m[2]:m[3]] == daySaturdayCh && strings.HasPrefix(work[m[1]:], "日")
+}
+
+// timesFollows [F1214-57] end 之後（可隔空白）第一個字是「次 趟 遍」：前面命中的星期字其實是次數.
+// 不重用 frequencyFollows：它要求前面是數量字，「這週三次」前面是「這」.「天」「回」不算（這週三天氣好、上週三回台北）.
+func timesFollows(work string, end int) bool {
+	r, _ := utf8.DecodeRuneInString(strings.TrimLeftFunc(work[end:], unicode.IsSpace))
+	return strings.ContainsRune("次趟遍", r)
+}
+
+// decimalPointBefore [F1214-56] i 之前一字是小數點（. 點 点）：命中的 N 只是小數的小數部分.
+func decimalPointBefore(work string, i int) bool {
+	return strings.ContainsRune(".點点", runeBefore(work, i))
+}
+
 // scanRelativeDays 「N 天前」「N 週前」「上週三」「這週三」「這週末」等相對今天的寫法.
 func (s *dayScan) scanRelativeDays(work string, today time.Time) string {
 	todayIdx := weekdayIdx(today)
 	work = replaceDayPass(work, reDaysAgo, func(m []int) bool {
+		if decimalPointBefore(work, m[0]) { // [F1214-56] 「3.5天前」「三點五天前」不讀成 5 天前：說不清楚
+			s.vague = true
+			return true
+		}
 		n, kind := readCount(work[m[2]:m[3]])
 		switch kind {
 		case countZero:
 			return false
 		case countUnknown: // [F1214-36] 兩三、三四、七八：說不清楚，消耗掉免得剩下「前晚」被當前天.
+			s.vague = true
+			return true
+		}
+		if m[4] >= 0 { // [F1214-51] 「三天多前」「三天半前」：差半天以上，說不清楚是哪一天
 			s.vague = true
 			return true
 		}
@@ -644,11 +723,15 @@ func (s *dayScan) scanRelativeDays(work string, today time.Time) string {
 		if p := runeBefore(work, m[0]); p >= '0' && p <= '9' {
 			return false
 		}
+		if decimalPointBefore(work, m[0]) { // [F1214-56] 「1.5週前」
+			s.vague = true
+			return true
+		}
 		n, kind := readCount(work[m[2]:m[3]])
 		switch {
 		case kind == countZero:
 			return false
-		case kind == countUnknown:
+		case kind == countUnknown, m[4] >= 0: // [F1214-51] 「兩週半前」帶多 / 半：說不清楚
 			s.vague = true
 		case n <= 2:
 			s.dates = append(s.dates, -7*n)
@@ -667,9 +750,25 @@ func (s *dayScan) scanRelativeDays(work string, today time.Time) string {
 		}
 		return s.oldCount(work[m[2]:m[3]], "")
 	})
+	return s.scanWeekPhrases(work, todayIdx)
+}
 
+// scanWeekPhrases 「上週三」「上上週」「這週三」「這週末」等相對本週的星期寫法.
+func (s *dayScan) scanWeekPhrases(work string, todayIdx int) string {
 	weekDay := func(weeksBack int) func(m []int) bool {
 		return func(m []int) bool {
+			if timesFollows(work, m[1]) { // [F1214-57] 「上週三次」是頻率
+				return false
+			}
+			if saturdaySundayFollows(work, m) { // [F1214-55] ⑤ 「上週六日」是整個週末，不是週六一天
+				s.vague = true
+				if weeksBack == 1 {
+					s.lastWkend = true
+				} else {
+					s.prevWkend = true
+				}
+				return true
+			}
 			monday := -todayIdx - 7*weeksBack
 			s.dates = append(s.dates, monday+weekdayFromCh(work[m[2]:m[3]]))
 			return true
@@ -682,18 +781,26 @@ func (s *dayScan) scanRelativeDays(work string, today time.Time) string {
 	work = replaceDayPass(work, reLastEnd, func([]int) bool { s.vague, s.lastWkend = true, true; return true })
 	work = replaceDayPass(work, reLast, func([]int) bool { s.vague, s.lastWeek = true, true; return true })
 	work = replaceDayPass(work, reThisDay, func(m []int) bool {
+		if timesFollows(work, m[1]) { // [F1214-57] 「這週三次」是頻率，不是這週三
+			return false
+		}
+		if saturdaySundayFollows(work, m) { // [F1214-55] ⑤ 「這週六日」照「這週末」處理
+			s.thisWeekend(todayIdx)
+			return true
+		}
 		s.addOffset(weekdayFromCh(work[m[2]:m[3]]) - todayIdx)
 		return true
 	})
-	work = replaceDayPass(work, reThisEnd, func([]int) bool {
-		if todayIdx <= 4 { // 本週六日都還沒到
-			s.future = true
-		} else {
-			s.vague, s.thisWkend = true, true
-		}
-		return true
-	})
-	return work
+	return replaceDayPass(work, reThisEnd, func([]int) bool { s.thisWeekend(todayIdx); return true })
+}
+
+// thisWeekend 「這週末」：週一到週五說是未來（不記），週六日當天說說不清楚（要反問）.
+func (s *dayScan) thisWeekend(todayIdx int) {
+	if todayIdx <= 4 { // 本週六日都還沒到
+		s.future = true
+		return
+	}
+	s.vague, s.thisWkend = true, true
 }
 
 // scanVaguePhrases [F1214-36] 說不清楚的片語（幾天前、前三天…）先於 scanDayWords 消耗掉：
@@ -701,6 +808,9 @@ func (s *dayScan) scanRelativeDays(work string, today time.Time) string {
 func (s *dayScan) scanVaguePhrases(work string) string {
 	for _, re := range []*regexp.Regexp{reVagueWords, reFrontDays} {
 		work = replaceDayPass(work, re, func([]int) bool { s.vague = true; return true })
+	}
+	if reResidualClueCount.MatchString(work) || reResidualClueFront.MatchString(work) { // [F1214-54] 認不出的線索 → 反問，不默默記今天
+		s.vague, s.unclear = true, true
 	}
 	return reBeforeWord.ReplaceAllString(work, dayMaskPlaceholder)
 }
@@ -730,6 +840,10 @@ func (s *dayScan) scanVagueDays(work string) string {
 	work = replaceDayPass(work, reBareDay, func(m []int) bool {
 		if precededByWeekModifier(work, m[0]) || frequencyFollows(work, m, true) {
 			return false
+		}
+		if saturdaySundayFollows(work, m) { // [F1214-55] ⑥ 單獨「週六日」照「週末」處理，週六、週日都要選得到
+			s.vague, s.bareWkend = true, true
+			return true
 		}
 		s.vague = true
 		s.weekdays = append(s.weekdays, weekdayFromCh(work[m[2]:m[3]]))
@@ -763,6 +877,8 @@ func (s *dayScan) decide(text string) (int, DayStatus) {
 	switch {
 	case len(dates) > 1, len(dates) == 1 && s.future:
 		return 0, DayConflict
+	case len(dates) == 1 && s.unclear: // [F1214-54] 一個認出的日期 + 一段認不出的線索：反問
+		return 0, DayVague
 	case len(dates) == 1:
 		if dates[0] < -DayWindow {
 			return 0, DayUnsupported

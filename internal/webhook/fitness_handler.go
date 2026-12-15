@@ -423,6 +423,10 @@ func (h *WebhookHandler) durationAnswerDay(
 		}
 		return workoutDay{offset: offset, stated: true}, true
 	case fitness.DayVague:
+		if prior.stated { // [F1214-58] 原句講了日期、回答又說不清楚的日期：一次只能記一天，不出反問卡
+			h.rejectDay(ctx, replyToken, text, fitness.DayConflict)
+			return workoutDay{}, false
+		}
 		markRecordSkipAnswer(ctx, skipFollowUp)
 		h.askDayClarify(ctx, &textMessage{userID: userID, text: activity + " " + text, replyToken: replyToken}, intent.LogWorkout)
 		return workoutDay{}, false
