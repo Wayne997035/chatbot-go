@@ -325,3 +325,23 @@ func TestDayConflictChatWithoutSignalGoesToQA(t *testing.T) {
 		})
 	}
 }
+
+// [F1215-08] 一句多日期：運動回現有固定句（決策 10c4920c A6：兩句常數值不改），不記、不叫重訓 AI.
+func TestWorkoutConflictKeepsMessage(t *testing.T) {
+	const want = "一次只能記一天的運動，請分開傳，例如「昨天 跑步 30 分鐘」"
+	if dayConflictMessage != want {
+		t.Fatalf("dayConflictMessage = %q, want the unchanged sentence %q", dayConflictMessage, want)
+	}
+	for _, text := range []string{"上週三跑步 30分鐘 昨天游泳 1 公里", "12/10 跑步 30分鐘 12/11 游泳 1 公里", "昨天 12/10 跑步 30分鐘"} {
+		t.Run(text, func(t *testing.T) {
+			f := newStrengthFixture(t, strengthSampleAnswer)
+			f.setNow(time.Date(2026, 12, 14, 12, 0, 0, 0, nutrition.Taipei))
+			if reply := f.send(t, text); reply != want {
+				t.Errorf("reply = %q, want %q", reply, want)
+			}
+			if len(f.workouts.Items) != 0 || f.fake.callCount() != 0 {
+				t.Errorf("workouts = %+v, strengthAI = %d, want 0 and 0", f.workouts.Items, f.fake.callCount())
+			}
+		})
+	}
+}

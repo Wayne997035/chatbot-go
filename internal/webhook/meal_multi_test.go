@@ -825,7 +825,7 @@ func TestMultiMealCountsOnceTowardDailyLimit(t *testing.T) {
 	f.say(t, screenshotText) // 重送：不計
 	f.say(t, "我想吃一碗牛肉麵")     // 計畫句：不計
 	for i := range textMealDailyLimit - 1 {
-		f.say(t, fmt.Sprintf("午餐吃了牛肉麵第%d號", i))
+		f.say(t, fmt.Sprintf("午餐吃了牛肉麵第%d碗", i))
 	}
 	if len(f.ai.reqs) != textMealDailyLimit {
 		t.Fatalf("estimate calls = %d, want %d (the 3-meal message counted once)", len(f.ai.reqs), textMealDailyLimit)

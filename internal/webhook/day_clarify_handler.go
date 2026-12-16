@@ -109,11 +109,14 @@ func (h *WebhookHandler) answerDayClarify(ctx context.Context, m *textMessage) b
 	return h.dispatchDayClarified(ctx, m, p, reply)
 }
 
-// dispatchDayClarified [F1214-19] 把使用者回的日期接回原句（原句 + 空白 + 回覆），以狀態裡的意圖重派（重用 routeIntent）.
+// dispatchDayClarified [F1214-19] 把使用者回的日期接回原句，以狀態裡的意圖重派（重用 routeIntent）.
 // route 拒絕 → 以接回後的句子問答；NEVER 回 false，否則日期字會被當新訊息送去分類.
+// [F1215-10] 接回句由 fitness.ReplaceDateWords 產生：原句第一個日期片段換成按下的日期、其餘日期片段（含線索）刪掉，
+// 所以重派時只剩一個標準日期、沒有線索，不會再被判成反問（SE1214-R3-01：原句連同線索字原樣接上日期會又出同一張卡）；
+// 修在這一層，NEVER 在 ParseDayAt 或三個呼叫端加旁路旗標.
 func (h *WebhookHandler) dispatchDayClarified(ctx context.Context, m *textMessage, p *conversation.PendingDayClarify, reply string) bool {
 	clarified := *m
-	clarified.text = p.Text + " " + reply
+	clarified.text = fitness.ReplaceDateWords(p.Text, h.dailyNow(), reply)
 	clarified.state = nil
 	clarified.clarified = true
 	d := intent.Decision{Intent: p.Intent, Confidence: intent.ConfidenceHigh, Args: map[string]string{}}

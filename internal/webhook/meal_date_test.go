@@ -286,22 +286,84 @@ func TestMealMultiMealTooOldWithProgramDay(t *testing.T) {
 	}
 	t.Run("distinct_meals", func(t *testing.T) {
 		f := newMealDateFixture(t, multiJ(mealJ("lunch", -1, foodJ("牛肉麵", 650)), mealJ("dinner", -20, foodJ("火鍋", 900))))
-		tooOld(t, f, f.sayAs(t, "U-mm-1", "昨天午餐吃了牛肉麵，上個月吃了火鍋"))
+		// [F1215-06] 10c4920c A1：句中不能有「上個月」這種線索，否則先出反問卡、不會走到 AI 的太舊判斷.
+		tooOld(t, f, f.sayAs(t, "U-mm-1", "昨天午餐吃了牛肉麵，那次聚餐吃了火鍋"))
 	})
 	t.Run("merged_same_meal", func(t *testing.T) {
 		f := newMealDateFixture(t, multiJ(mealJ("lunch", 0, foodJ("牛肉麵", 650)), mealJ("lunch", -20, foodJ("火鍋", 900))))
-		tooOld(t, f, f.sayAs(t, "U-mm-2", "昨天午餐吃了牛肉麵，上個月午餐吃了火鍋"))
+		tooOld(t, f, f.sayAs(t, "U-mm-2", "昨天午餐吃了牛肉麵，那次聚餐午餐吃了火鍋"))
 	})
 	t.Run("clarify_answer", func(t *testing.T) {
 		f := newMealDateFixture(t, bentoClarifyDay0, multiJ(mealJ("lunch", -1, foodJ("雞腿便當", 700)), mealJ("dinner", -20, foodJ("火鍋", 900))))
 		f.sayAs(t, "U-mm-3", "昨天 吃了便當")
-		tooOld(t, f, f.sayAs(t, "U-mm-3", "雞腿便當，上個月吃了火鍋"))
+		tooOld(t, f, f.sayAs(t, "U-mm-3", "雞腿便當，那次聚餐吃了火鍋"))
 	})
 	t.Run("single_meal_control", func(t *testing.T) {
 		f := newMealDateFixture(t, oneMealAnswer("breakfast", -30))
 		f.sayAs(t, "U-mm-4", "12/10 早餐吃了蛋餅")
 		if len(f.meals.Items) != 1 || dayOfMeal(&f.meals.Items[0]) != "2026-12-10" {
 			t.Fatalf("meals = %+v, want 1 record on 12/10", f.meals.Items)
+		}
+	})
+}
+
+// [F1215-08] 一句多日期：飲食回現有固定句（決策 10c4920c A6：常數值不改），不叫 AI、不記.
+func TestMealConflictKeepsMessage(t *testing.T) {
+	const want = "一次只能記一天的飲食，請分開傳，例如「昨天 午餐吃了便當」"
+	if mealDayConflictMessage != want {
+		t.Fatalf("mealDayConflictMessage = %q, want the unchanged sentence %q", mealDayConflictMessage, want)
+	}
+	for i, text := range []string{"昨天早餐蛋餅 12/10 午餐便當", "上週三午餐吃了便當 昨天晚餐吃了火鍋"} {
+		t.Run(text, func(t *testing.T) {
+			f := newMealDateIntentFixture(t, oneMealAnswer("lunch", 0))
+			reply := f.sayAs(t, fmt.Sprintf("U-keep-%d", i), text)
+			if reply != want {
+				t.Errorf("reply = %q, want %q", reply, want)
+			}
+			if len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 {
+				t.Errorf("meals = %d, AI calls = %d, want 0 and 0", len(f.meals.Items), len(f.ai.reqs))
+			}
+		})
+	}
+}
+
+// [F1215-13] 飲食走同一套日期判讀：標準寫法覆蓋 AI 給的日期；說不清楚出卡；太舊回固定句；沒日期仍用 AI 後備.
+func TestMealStandardPhrasesOverrideAI(t *testing.T) {
+	for i, aiDay := range []int{0, -1} {
+		t.Run(fmt.Sprintf("上禮拜三午餐吃了牛肉麵/ai%d", aiDay), func(t *testing.T) {
+			f := newMealDateFixture(t, oneMealAnswer("lunch", aiDay))
+			f.sayAs(t, fmt.Sprintf("U-std-%d", i), "上禮拜三午餐吃了牛肉麵")
+			if len(f.meals.Items) != 1 || dayOfMeal(&f.meals.Items[0]) != "2026-12-09" {
+				t.Fatalf("meals = %+v, want 1 on 2026-12-09 (AI said %d)", f.meals.Items, aiDay)
+			}
+		})
+	}
+	t.Run("前些週吃了火鍋 asks, AI not called", func(t *testing.T) {
+		f := newMealDateIntentFixture(t, oneMealAnswer("dinner", 0))
+		reply := f.sayAs(t, "U-std-card", "前些週吃了火鍋")
+		if reply != dayClarifyPrompt || len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 {
+			t.Errorf("reply = %q, meals = %d, AI calls = %d, want the card, 0, 0", reply, len(f.meals.Items), len(f.ai.reqs))
+		}
+	})
+	t.Run("11/29 too old", func(t *testing.T) {
+		f := newMealDateFixture(t, oneMealAnswer("lunch", 0))
+		reply := f.sayAs(t, "U-std-old", "11/29 午餐吃了便當")
+		if reply != dayTooOldMessage || len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 {
+			t.Errorf("reply = %q, meals = %d, AI calls = %d, want the too-old sentence, 0, 0", reply, len(f.meals.Items), len(f.ai.reqs))
+		}
+	})
+	t.Run("AI fallback too old", func(t *testing.T) {
+		f := newMealDateFixture(t, oneMealAnswer("dinner", -15))
+		reply := f.sayAs(t, "U-std-ai-old", "那次聚餐吃了火鍋")
+		if reply != dayTooOldMessage || len(f.meals.Items) != 0 {
+			t.Errorf("reply = %q, meals = %d, want the too-old sentence and no record", reply, len(f.meals.Items))
+		}
+	})
+	t.Run("no date keeps the AI fallback", func(t *testing.T) {
+		f := newMealDateFixture(t, oneMealAnswer("lunch", -1))
+		f.sayAs(t, "U-std-fallback", "午餐吃了牛肉麵")
+		if len(f.meals.Items) != 1 || dayOfMeal(&f.meals.Items[0]) != "2026-12-13" {
+			t.Fatalf("meals = %+v, want 1 on 2026-12-13", f.meals.Items)
 		}
 	})
 }

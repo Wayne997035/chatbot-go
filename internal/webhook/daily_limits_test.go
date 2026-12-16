@@ -148,7 +148,7 @@ func TestLimitsOverrideIntentAndMeal(t *testing.T) {
 		f := newMealFixture(t, noodleText, noodleText, noodleText)
 		f.h.WithLimits(DailyLimits{MealText: 2})
 		for i := range 3 {
-			f.say(t, fmt.Sprintf("午餐吃了牛肉麵第%d號", i))
+			f.say(t, fmt.Sprintf("午餐吃了牛肉麵第%d碗", i))
 		}
 		if len(f.ai.reqs) != 2 {
 			t.Errorf("estimate calls = %d, want 2", len(f.ai.reqs))

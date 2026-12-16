@@ -5,7 +5,9 @@ import (
 	"chatbot-go/internal/intent"
 	"chatbot-go/internal/nutrition"
 	"context"
+	"fmt"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -143,7 +145,8 @@ func TestDayClarifyPickReplaysJoinedText(t *testing.T) {
 		f := newDayClarifyFix(t)
 		dayClarifyAsk(f, dayClarifyWorkoutText)
 		f.tapButton("12/10")
-		if spy.n() != 1 || spy.texts[0] != "上週跑步 30分鐘 12/10" || spy.decisions[0].Intent != intent.LogWorkout {
+		// [F1215-10] 接回句由 ReplaceDateWords 產生：原句的「上週」換成按下的日期（不再是原句 + 空白 + 日期）.
+		if spy.n() != 1 || spy.texts[0] != "12/10 跑步 30分鐘" || spy.decisions[0].Intent != intent.LogWorkout {
 			t.Fatalf("spy calls = %d texts = %q decisions = %+v, want 1 call with the joined text and log_workout", spy.n(), spy.texts, spy.decisions)
 		}
 		if f.cls.count() != 0 {
@@ -231,6 +234,7 @@ func TestDayClarifyBadFormatHint(t *testing.T) {
 }
 
 // [F1214-44] 單獨「10號」不猜：不記、問句加日期寫法提示、按鈕從今天排；按了 12/10 才記那天.
+// [F1215-05] 87d0b240：「10號」是 C1 線索，照樣不記、出卡、按了才記；但 C4 只認亂打的四型，所以問句不再附「日期請寫成 12/10 這樣」、按鈕從 -1 排.
 func TestDayClarifyBareDayNumberHint(t *testing.T) {
 	f := newAiT3eFix(t, aiT3eHigh(intent.LogWorkout))
 	f.now = time.Date(2026, 12, 14, 12, 0, 0, 0, nutrition.Taipei)
@@ -238,14 +242,162 @@ func TestDayClarifyBareDayNumberHint(t *testing.T) {
 	if len(f.workouts.Items) != 0 {
 		t.Fatalf("workouts = %+v, want 0 before a day is picked", f.workouts.Items)
 	}
-	if text, _ := lastMessage(t, f.api)["text"].(string); text != "是哪一天？日期請寫成 12/10 這樣" {
-		t.Fatalf("card text = %q, want the bad-format hint", text)
+	if text, _ := lastMessage(t, f.api)["text"].(string); text != "是哪一天？" {
+		t.Fatalf("card text = %q, want the plain question (no bad-format hint)", text)
 	}
-	if texts := quickReplyTexts(t, f.api); len(texts) == 0 || texts[0] != "12/14" {
-		t.Errorf("texts = %v, want 12/14 first", texts)
+	if texts := quickReplyTexts(t, f.api); len(texts) == 0 || texts[0] != "12/13" {
+		t.Errorf("texts = %v, want 12/13 first", texts)
 	}
 	f.tapButton("12/10")
 	if len(f.workouts.Items) != 1 || taipeiDay(&f.workouts.Items[0]) != "2026-12-10" {
 		t.Fatalf("workouts = %+v, want 1 on 2026-12-10", f.workouts.Items)
 	}
+}
+
+// dayCardCount 這個假 LINE API 收過幾張「是哪一天？」卡（含附提示的）.
+func dayCardCount(api *lineAPI) int {
+	n := 0
+	for _, r := range api.replies {
+		msgs, _ := r["messages"].([]any)
+		if len(msgs) == 0 {
+			continue
+		}
+		m, _ := msgs[0].(map[string]any)
+		if text, _ := m["text"].(string); strings.HasPrefix(text, dayClarifyPrompt) {
+			n++
+		}
+	}
+	return n
+}
+
+// lastReplyText 最後一則回覆的文字.
+func lastReplyText(t *testing.T, api *lineAPI) string {
+	t.Helper()
+	text, _ := lastMessage(t, api)["text"].(string)
+	return text
+}
+
+// [F1215-10] 反問卡迴圈（SE1214-R3-01）：按了日期按鈕，那筆記到按下的那天、全程只出一張卡、不回「一次只能記一天」「未來」固定句.
+// 運動 / 飲食 / 重訓各一組；每句的原句都含日期線索，接回句由 fitness.ReplaceDateWords 產生.
+func TestDayClarifyPickNeverReasks(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, nutrition.Taipei)
+	t.Run("workout", func(t *testing.T) {
+		for _, tt := range []struct{ text, button, wantDay string }{
+			{"十來天前跑步 30分鐘", "12/10", "2026-12-10"},
+			{"昨天跑步 30分鐘 前些週也有", "12/13", "2026-12-13"},
+			{"今天跑步 30分鐘 幾年前也跑過", "12/14", "2026-12-14"},
+			{"明天跑步 前幾天 30分鐘", "12/10", "2026-12-10"},
+			{"這週五跑步 前幾天 30分鐘", "12/10", "2026-12-10"},
+			{"前幾天 下週要比賽 跑步 30分鐘", "12/10", "2026-12-10"},
+		} {
+			t.Run(tt.text, func(t *testing.T) {
+				f := newAiT3eFix(t, aiT3eHigh(intent.LogWorkout))
+				f.now = now
+				f.say(t, tt.text)
+				if got := dayCardCount(f.api); got != 1 || len(f.workouts.Items) != 0 {
+					t.Fatalf("before the tap: cards = %d, workouts = %d, want 1 card and 0 workouts (reply %q)", got, len(f.workouts.Items), lastReplyText(t, f.api))
+				}
+				f.tapButton(tt.button)
+				if len(f.workouts.Items) != 1 || taipeiDay(&f.workouts.Items[0]) != tt.wantDay {
+					t.Fatalf("workouts = %+v, want 1 workout on %s (reply %q)", f.workouts.Items, tt.wantDay, lastReplyText(t, f.api))
+				}
+				if got := dayCardCount(f.api); got != 1 {
+					t.Errorf("cards = %d, want exactly 1 across the whole flow", got)
+				}
+				if reply := lastReplyText(t, f.api); reply == dayConflictMessage || reply == dayFutureMessage {
+					t.Errorf("reply = %q, want a record confirmation, not a fixed rejection", reply)
+				}
+				if f.cls.count() != 1 {
+					t.Errorf("classifier calls = %d, want 1 (only the original sentence)", f.cls.count())
+				}
+				// 第二次按舊按鈕：狀態已清，當新訊息，不再寫入.
+				f.tapButton("12/9")
+				if len(f.workouts.Items) != 1 {
+					t.Errorf("workouts = %d after tapping an old button again, want still 1", len(f.workouts.Items))
+				}
+			})
+		}
+	})
+	t.Run("workout duration answer", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		f.setNow(now)
+		if reply := f.send(t, "游泳"); reply != "游泳多久呢？" {
+			t.Fatalf("first reply = %q, want 游泳多久呢？", reply)
+		}
+		f.send(t, "十來天前30分鐘")
+		if got := dayCardCount(f.api); got != 1 {
+			t.Fatalf("cards = %d after the duration answer, want 1", got)
+		}
+		f.send(t, "12/10")
+		w := f.oneWorkout(t)
+		if taipeiDay(&w) != "2026-12-10" {
+			t.Fatalf("workout day = %s, want 2026-12-10 (reply %q)", taipeiDay(&w), lastReplyText(t, f.api))
+		}
+		if got := dayCardCount(f.api); got != 1 {
+			t.Errorf("cards = %d, want exactly 1", got)
+		}
+	})
+	t.Run("meal", func(t *testing.T) {
+		for i, tt := range []struct{ text, button, wantDay string }{
+			{"前些週吃了火鍋", "12/10", "2026-12-10"},
+			{"今天晚餐吃了幾年前買的泡麵", "12/14", "2026-12-14"},
+		} {
+			t.Run(tt.text, func(t *testing.T) {
+				f := newMealDateIntentFixture(t, oneMealAnswer("dinner", 0))
+				user := fmt.Sprintf("U-never-%d", i)
+				f.sayAs(t, user, tt.text)
+				if st := f.stateOf(t, user); st == nil || st.Type != conversation.TypeDayClarify {
+					t.Fatalf("state = %+v, want the day card", st)
+				}
+				reply := f.sayAs(t, user, tt.button)
+				if len(f.meals.Items) != 1 || dayOfMeal(&f.meals.Items[0]) != tt.wantDay {
+					t.Fatalf("meals = %+v, want 1 on %s; reply %q", f.meals.Items, tt.wantDay, reply)
+				}
+				if strings.HasPrefix(reply, dayClarifyPrompt) || reply == mealDayConflictMessage {
+					t.Errorf("reply = %q, want a record confirmation, no second card", reply)
+				}
+			})
+		}
+	})
+	// 重訓：「深蹲 60公斤」沒有紀錄訊號（strengthStep 先問組數、dayRoute 不出卡），所以卡出現在答完組數之後；
+	// 帶組數的句子則第一則就出卡。兩條路都要記到按下的那天、只出一張卡.
+	t.Run("strength sets asked first", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		f.setNow(now)
+		f.send(t, "前些週深蹲 60公斤")
+		if got := dayCardCount(f.api); got != 0 {
+			t.Fatalf("cards = %d after the first message, want 0 (the sets question comes first)", got)
+		}
+		f.send(t, "5下3組")
+		if got := dayCardCount(f.api); got != 1 {
+			t.Fatalf("cards = %d after the sets answer, want 1 (reply %q)", got, lastReplyText(t, f.api))
+		}
+		reply := f.send(t, "12/12")
+		if strings.HasPrefix(reply, dayClarifyPrompt) {
+			t.Fatalf("reply = %q, want the record confirmation, not a second card", reply)
+		}
+		w := f.oneWorkout(t)
+		if taipeiDay(&w) != "2026-12-12" {
+			t.Errorf("workout day = %s, want 2026-12-12", taipeiDay(&w))
+		}
+		if got := dayCardCount(f.api); got != 1 {
+			t.Errorf("cards = %d, want exactly 1 across the whole flow", got)
+		}
+	})
+	t.Run("strength with sets", func(t *testing.T) {
+		f := newStrengthFixture(t)
+		f.setNow(now)
+		f.send(t, "前些週深蹲 60公斤 5下3組")
+		if got := dayCardCount(f.api); got != 1 {
+			t.Fatalf("cards = %d, want 1 (reply %q)", got, lastReplyText(t, f.api))
+		}
+		f.send(t, "12/12")
+		w := f.oneWorkout(t)
+		if taipeiDay(&w) != "2026-12-12" {
+			t.Errorf("workout day = %s, want 2026-12-12", taipeiDay(&w))
+		}
+		if got := dayCardCount(f.api); got != 1 {
+			t.Errorf("cards = %d, want exactly 1 across the whole flow", got)
+		}
+	})
 }

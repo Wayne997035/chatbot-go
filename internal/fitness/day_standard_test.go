@@ -1,0 +1,477 @@
+package fitness
+
+import (
+	"chatbot-go/internal/nutrition"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+// dayAtSat 週六時鐘 2026-12-19（驗「這週末」當天是方向不明）.
+var dayAtSat = time.Date(2026, 12, 19, 12, 0, 0, 0, nutrition.Taipei)
+
+// [F1215-01] 標準寫法 S1-S7 與同義換字（決策 59231199 ①：只換字、不加新句型）.
+func TestParseDayStandardSynonyms(t *testing.T) {
+	runDayAtCases(t, []dayAtCase{
+		{name: "上禮拜三", text: "上禮拜三跑步 30分鐘", wantOffset: -5, wantStatus: DayOK},
+		{name: "上星期三", text: "上星期三跑步", wantOffset: -5, wantStatus: DayOK},
+		{name: "上周三", text: "上周三跑步", wantOffset: -5, wantStatus: DayOK},
+		{name: "上个星期三", text: "上个星期三跑步", wantOffset: -5, wantStatus: DayOK},
+		{name: "上礼拜三", text: "上礼拜三跑步", wantOffset: -5, wantStatus: DayOK},
+		{name: "這周三 is future", text: "這周三跑步", wantStatus: DayFuture, skipOffset: true},
+		{name: "这周一", text: "这周一跑步", wantOffset: 0, wantStatus: DayOK},
+		{name: "本週一", text: "本週一跑步", wantOffset: 0, wantStatus: DayOK},
+		{name: "三天前", text: "三天前跑步", wantOffset: -3, wantStatus: DayOK},
+		{name: "三日前", text: "三日前跑步", wantOffset: -3, wantStatus: DayOK},
+		{name: "两天前", text: "两天前跑步", wantOffset: -2, wantStatus: DayOK},
+		{name: "大前天", text: "大前天跑步", wantOffset: -3, wantStatus: DayOK},
+		{name: "今日", text: "今日跑步", wantOffset: 0, wantStatus: DayOK},
+		{name: "昨日", text: "昨日跑步", wantOffset: -1, wantStatus: DayOK},
+		{name: "前日", text: "前日跑步", wantOffset: -2, wantStatus: DayOK},
+		// 負例：週一為一週之始，週日時鐘上週三 = -11.
+		{name: "Sunday clock 上週三", text: "上週三跑步", now: dayAtSun, wantOffset: -11, wantStatus: DayOK},
+	})
+}
+
+// [F1215-02] 月日 S8-S10：尾字必須有、M-D 不換算.
+func TestParseDayStandardMonthDay(t *testing.T) {
+	runDayAtCases(t, []dayAtCase{
+		{name: "12/10", text: "12/10 跑步", wantOffset: -4, wantStatus: DayOK},
+		{name: "12／10", text: "12／10 跑步", wantOffset: -4, wantStatus: DayOK},
+		{name: "12月10日", text: "12月10日跑步", wantOffset: -4, wantStatus: DayOK},
+		{name: "12月10號", text: "12月10號跑步", wantOffset: -4, wantStatus: DayOK},
+		{name: "12月10号", text: "12月10号跑步", wantOffset: -4, wantStatus: DayOK},
+		{name: "十二月十日", text: "十二月十日跑步", wantOffset: -4, wantStatus: DayOK},
+		{name: "12月十號", text: "12月十號跑步", wantOffset: -4, wantStatus: DayOK},
+		{name: "上個月30號", text: "上個月30號跑步", wantOffset: -14, wantStatus: DayOK},
+		{name: "上月30日", text: "上月30日跑步", wantOffset: -14, wantStatus: DayOK},
+		// 負例.
+		{name: "12月10 缺尾字", text: "12月10 跑步", wantStatus: DayVague},
+		{name: "上個月10號 太舊", text: "上個月10號跑步", wantStatus: DayUnsupported, skipOffset: true},
+		{name: "2/30 不存在", text: "2/30 跑步", wantStatus: DayVague},
+	})
+	if _, st := ParseDayAt("12-10 跑步", dayAtMon); st != DayVague || !BadDateFormat("12-10 跑步", dayAtMon) {
+		t.Errorf("12-10 must ask and be BadDateFormat, got status %d bad=%v", st, BadDateFormat("12-10 跑步", dayAtMon))
+	}
+}
+
+// [F1215-03] N天前 S5 邊界：1-14 OK、≥15 太舊、天與前不得空白、以前不算.
+func TestParseDayAgoStandardOnly(t *testing.T) {
+	runDayAtCases(t, []dayAtCase{
+		{name: "十四天前", text: "十四天前跑步", wantOffset: -14, wantStatus: DayOK},
+		{name: "14天前", text: "14天前跑步", wantOffset: -14, wantStatus: DayOK},
+		{name: "十五天前", text: "十五天前跑步", wantStatus: DayUnsupported, skipOffset: true},
+		{name: "15天前", text: "15天前跑步", wantStatus: DayUnsupported, skipOffset: true},
+		{name: "overflow", text: "99999999999999999999天前跑步", wantStatus: DayUnsupported, skipOffset: true},
+		{name: "三天前晚餐", text: "三天前晚餐吃了火鍋", wantOffset: -3, wantStatus: DayOK},
+		// 負例.
+		{name: "三天 前", text: "三天 前跑步", wantStatus: DayVague},
+		{name: "三天以前", text: "三天以前跑步", wantStatus: DayVague},
+		{name: "0天前", text: "0天前跑步", wantStatus: DayVague},
+		{name: "兩三天前", text: "兩三天前跑步", wantStatus: DayVague},
+		{name: "三天多前", text: "三天多前跑步", wantStatus: DayVague},
+	})
+}
+
+// [F1215-04] 14 天窗口與缺年份.
+func TestParseDayWindowAndYear(t *testing.T) {
+	jan3 := time.Date(2027, 1, 3, 12, 0, 0, 0, nutrition.Taipei)
+	runDayAtCases(t, []dayAtCase{
+		{name: "11/30 is -14", text: "11/30 跑步", wantOffset: -14, wantStatus: DayOK},
+		{name: "11/29 is -15", text: "11/29 跑步", wantStatus: DayUnsupported, skipOffset: true},
+		{name: "12/14 today", text: "12/14 跑步", wantOffset: 0, wantStatus: DayOK},
+		{name: "12/20 last year", text: "12/20 跑步", wantStatus: DayUnsupported, skipOffset: true},
+		{name: "12/30 on 1/3", text: "12/30 跑步", now: jan3, wantOffset: -4, wantStatus: DayOK},
+		{name: "1/3 on 1/3", text: "1/3 跑步", now: jan3, wantOffset: 0, wantStatus: DayOK},
+	})
+}
+
+// [F1215-05] 日期線索 C1-C4 反問（決策 87d0b240：數字接天日號週月年、前 / 以前 / 上接時間字）.
+func TestParseDayClueAsks(t *testing.T) {
+	asks := []string{
+		"上週跑步 30分鐘", "前幾天跑步", "前兩週跑步 30分鐘", "前三個月跑步", "前一晚跑步 30分鐘", "前一陣子跑步",
+		"一週前跑步", "兩個月前跑步", "三週前跑步", "半年前跑步", "三年前跑步", "三日以前跑步 30分鐘", "半年多前跑步",
+		"十來天前跑步", "這幾日跑步", "15號跑步", "10號跑步", "2025年跑步 30分鐘", "去年跑步", "上上週三跑步",
+		"上個月跑步", "週三跑步 30分鐘", "每週三跑步 30分鐘", "週末跑步", "2026/12/10 跑步", "2026年12月10日跑步",
+		"12.10 跑步", "12/10/2026 跑步",
+	}
+	for _, text := range asks {
+		t.Run(text, func(t *testing.T) {
+			if off, st := ParseDayAt(text, dayAtMon); st != DayVague || off != 0 {
+				t.Errorf("ParseDayAt(%q) = (%d, %d), want (0, DayVague)", text, off, st)
+			}
+		})
+	}
+	for _, text := range []string{"12.10 跑步", "12/10/2026 跑步"} {
+		if !BadDateFormat(text, dayAtMon) {
+			t.Errorf("BadDateFormat(%q) = false, want true", text)
+		}
+	}
+}
+
+// [F1215-05] C2 不吃上午 / 下班 這類閒聊字；負例直接斷言 (0,None).
+func TestParseDayClueNotFiredOnChat(t *testing.T) {
+	for _, text := range []string{"上午跑步", "下午跑步 30分鐘", "下班後跑步", "以前常跑步", "之前說過要跑步", "目前日常跑步", "跑步 30分鐘"} {
+		t.Run(text, func(t *testing.T) {
+			if off, st := ParseDayAt(text, dayAtMon); st != DayNone || off != 0 {
+				t.Errorf("ParseDayAt(%q) = (%d, %d), want (0, DayNone)", text, off, st)
+			}
+		})
+	}
+	runDayAtCases(t, []dayAtCase{
+		{name: "這週末 Monday is future", text: "這週末跑步", wantStatus: DayFuture, skipOffset: true},
+		{name: "這週末 Saturday is vague", text: "這週末跑步", now: dayAtSat, wantStatus: DayVague},
+	})
+}
+
+// [F1215-06] 標準日期 + 過去 / 方向不明線索 → 反問（決策 10c4920c A1）.
+func TestParseDayDatePlusPastClueAsks(t *testing.T) {
+	for _, text := range []string{
+		"昨天跑步 30分鐘，15號也有", "昨天跑步 前些週也有", "今天跑步，2025年也有", "昨天跑步 上上週也有",
+		"上週 12/10 跑步", "週三 12/9 跑步", "前幾天 12/10 跑步",
+	} {
+		t.Run(text, func(t *testing.T) {
+			if off, st := ParseDayAt(text, dayAtMon); st != DayVague || off != 0 {
+				t.Errorf("ParseDayAt(%q) = (%d, %d), want (0, DayVague)", text, off, st)
+			}
+		})
+	}
+}
+
+// [F1215-06] 未來附註不是線索（決策 10c4920c A1）.
+func TestParseDayFutureNoteNotClue(t *testing.T) {
+	runDayAtCases(t, []dayAtCase{
+		{name: "下週要比賽", text: "跑步 30分鐘 下週要比賽", wantStatus: DayNone},
+		{name: "今天 + 下個月要比賽", text: "今天跑步 30分鐘 下個月要比賽", wantOffset: 0, wantStatus: DayOK},
+		{name: "預計下週六日", text: "預計下週六日跑步 30分鐘", wantStatus: DayNone},
+		{name: "樓下週邊", text: "樓下週邊跑步", wantStatus: DayNone},
+		{name: "比賽在下週三。", text: "今天跑步 30分鐘，比賽在下週三。", wantOffset: 0, wantStatus: DayOK},
+		{name: "比賽在下週末", text: "昨天跑步 30分鐘 比賽在下週末", wantOffset: -1, wantStatus: DayOK},
+		{name: "tail alone is future", text: "跑步 30分鐘 下週三", wantStatus: DayFuture, skipOffset: true},
+	})
+}
+
+// [F1215-07] 閒聊排除 E1-E5（決策 59231199 ②）：份量、組數、頻率、餐號、幾天幾夜.
+func TestParseDayChatExclusions(t *testing.T) {
+	for _, text := range []string{
+		"跑步 1/2 小時", "吃了 1/2 碗飯", "吃了 1/2根香蕉", "深蹲 60公斤 3組 10/10/10下", "3組10下", "深蹲 60公斤 10/3 組",
+		"跑步 5/10 圈", "一天跑三次", "一週3次", "一日三餐都吃便當", "午餐吃了麥當勞2號餐", "三天兩夜爬山", "這週三次跑步",
+		"1.12/10", "一週運動五次", "一日兩次",
+	} {
+		t.Run(text, func(t *testing.T) {
+			if off, st := ParseDayAt(text, dayAtMon); st != DayNone || off != 0 {
+				t.Errorf("ParseDayAt(%q) = (%d, %d), want (0, DayNone)", text, off, st)
+			}
+		})
+	}
+	runDayAtCases(t, []dayAtCase{
+		// E3 不吃掉「前」：一週前 照舊反問.
+		{name: "一週前跑步 3次 still asks", text: "一週前跑步 3次", wantStatus: DayVague},
+	})
+}
+
+// [F1215-07] 每條排除都不吞掉真日期：句子同時含排除片段與標準寫法，照記標準寫法那天.
+func TestDateExclusionKeepsRealDate(t *testing.T) {
+	runDayAtCases(t, []dayAtCase{
+		{name: "E1 份量", text: "12/10 吃了 1/2 碗飯", wantOffset: -4, wantStatus: DayOK},
+		{name: "E1 M-D 單位", text: "昨天 休息1-2週", wantOffset: -1, wantStatus: DayOK},
+		{name: "E2 組數", text: "昨天深蹲 3組10下", wantOffset: -1, wantStatus: DayOK},
+		{name: "E3 頻率", text: "昨天一天跑三次", wantOffset: -1, wantStatus: DayOK},
+		{name: "E4 餐號", text: "昨天吃了2號餐", wantOffset: -1, wantStatus: DayOK},
+		{name: "E5 幾天幾夜", text: "12/10 三天兩夜爬山", wantOffset: -4, wantStatus: DayOK},
+		{name: "date alone", text: "12/10 跑步", wantOffset: -4, wantStatus: DayOK},
+		{name: "12/10串燒 is a date", text: "12/10串燒", wantOffset: -4, wantStatus: DayOK},
+		{name: "12/10盤點 is a date", text: "12/10盤點", wantOffset: -4, wantStatus: DayOK},
+	})
+}
+
+// [F1215-08] 一句多日期 → DayConflict（決策 59231199 ③）；同一天寫兩種算 1 個.
+func TestParseDayConflictDistinct(t *testing.T) {
+	runDayAtCases(t, []dayAtCase{
+		{name: "上週三 + 昨天", text: "上週三跑步 昨天游泳", wantStatus: DayConflict},
+		{name: "12/10 + 12/11", text: "12/10 跑步 12/11 游泳", wantStatus: DayConflict},
+		{name: "昨天 12/10", text: "昨天 12/10 跑步", wantStatus: DayConflict},
+		{name: "11/20 + 12/10 (too old counts)", text: "11/20 跑步 12/10 游泳", wantStatus: DayConflict},
+		{name: "昨天 + 明天", text: "昨天跑步 明天跑步", wantStatus: DayConflict},
+		{name: "meal sentence", text: "昨天早餐蛋餅 12/10 午餐便當", wantStatus: DayConflict},
+		// 負例.
+		{name: "same day twice", text: "昨天 12/13 跑步", wantOffset: -1, wantStatus: DayOK},
+		{name: "tail note is not a second date", text: "今天跑步 30分鐘，比賽在下週三。", wantOffset: 0, wantStatus: DayOK},
+	})
+}
+
+// [F1215-09] 收斂優先序 T5：句首下週 > 多日期 > 太舊 > 線索 > 未來 > OK.
+func TestParseDayPrecedence(t *testing.T) {
+	runDayAtCases(t, []dayAtCase{
+		{name: "太舊先於線索", text: "11/29 跑步 前幾天", wantStatus: DayUnsupported, skipOffset: true},
+		{name: "多日期先於太舊", text: "11/29 跑步 12/10 游泳", wantStatus: DayConflict},
+		{name: "句首下週先於線索", text: "下週三跑步 15號", wantStatus: DayFuture},
+		{name: "未來標記 + 線索 = 反問", text: "明天跑步 前幾天", wantStatus: DayVague},
+		{name: "線索 + 未來標記 = 反問", text: "前幾天 明天跑步", wantStatus: DayVague},
+	})
+}
+
+// [F1215-12] ExplicitDaysAt 只回標準片段（線索片段不貢獻日期）.
+func TestExplicitDaysAtStandardOnly(t *testing.T) {
+	tests := []struct {
+		text string
+		want []int
+	}{
+		{"把 12/3 的跑步改到 12/5", []int{-11, -9}},
+		{"把三天前晚餐刪掉", []int{-3}},
+		{"把上週三的跑步刪掉", []int{-5}},
+		{"把三天以前的跑步刪掉", nil},
+		{"把上上週三的跑步刪掉", nil},
+		// 日期列舉（、 前是另一個日期）不是範圍：三天都要認得（assistant 改紀錄指名多天）.
+		{"把 12/1、12/2、12/3 的紀錄都刪掉", []int{-13, -12, -11}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.text, func(t *testing.T) {
+			got := ExplicitDaysAt(tt.text, dayAtMon)
+			if len(got) == 0 && len(tt.want) == 0 {
+				return
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("ExplicitDaysAt(%q) = %v, want %v", tt.text, got, tt.want)
+			}
+		})
+	}
+}
+
+// [F1215-13] 年份字 C5：明年 / 去年 / 今年 / 前年 / 四位數年 一律反問，不換算成今年.
+func TestParseDayYearWordsAsk(t *testing.T) {
+	runDayAtCases(t, []dayAtCase{
+		{name: "明年12/10", text: "明年12/10跑步", wantStatus: DayVague},
+		{name: "明年的12/10", text: "明年的12/10跑步", wantStatus: DayVague},
+		{name: "去年12/10", text: "去年12/10跑步", wantStatus: DayVague},
+		{name: "今年", text: "今年跑步 30分鐘", wantStatus: DayVague},
+		{name: "前年", text: "前年跑步", wantStatus: DayVague},
+		{name: "2025年12/10", text: "2025年12/10跑步 30分鐘", wantStatus: DayVague},
+		// 負例.
+		{name: "12/10 regression", text: "12/10 跑步", wantOffset: -4, wantStatus: DayOK},
+		{name: "年底", text: "年底跑步 30分鐘", wantStatus: DayNone},
+		{name: "今天", text: "今天跑步 30分鐘", wantOffset: 0, wantStatus: DayOK},
+	})
+}
+
+// [F1215-14] 範圍 C7①：標準寫法前面緊貼 到 / ~ / 〜 / 至，或數字後的「、」→ 整句反問.
+func TestParseDayRangeNotStandard(t *testing.T) {
+	runDayAtCases(t, []dayAtCase{
+		{name: "三到四天前", text: "三到四天前跑步 30分鐘", wantStatus: DayVague},
+		{name: "3~4天前", text: "3~4天前跑步", wantStatus: DayVague},
+		{name: "3〜4天前", text: "3〜4天前跑步", wantStatus: DayVague},
+		{name: "三至四天前", text: "三至四天前跑步", wantStatus: DayVague},
+		{name: "12/9到12/10", text: "12/9到12/10 跑步", wantStatus: DayVague},
+		{name: "三、四天前", text: "三、四天前跑步", wantStatus: DayVague},
+		{name: "3、4天前", text: "3、4天前跑步", wantStatus: DayVague},
+		{name: "兩、三天前", text: "兩、三天前跑步", wantStatus: DayVague},
+		{name: "跑到三天前才停", text: "跑到三天前才停", wantStatus: DayVague},
+		// 負例.
+		{name: "三天前", text: "三天前跑步", wantOffset: -3, wantStatus: DayOK},
+		{name: "到 followed by space", text: "跑 5 到 10 公里 三天前", wantOffset: -3, wantStatus: DayOK},
+		{name: "、 after a non-number", text: "跑步、三天前", wantOffset: -3, wantStatus: DayOK},
+	})
+}
+
+// [F1215-15] 週末對 C7②：上週六、日 / 上週六日 反問；單獨上週六 / 上週日仍是標準.
+func TestParseDayWeekendPairAsks(t *testing.T) {
+	runDayAtCases(t, []dayAtCase{
+		{name: "上週六、日", text: "上週六、日跑步 30分鐘", wantStatus: DayVague},
+		{name: "上週六日", text: "上週六日跑步 30分鐘", wantStatus: DayVague},
+		{name: "上週六和週日", text: "上週六和週日都跑步", wantStatus: DayVague},
+		{name: "上週六 alone", text: "上週六跑步", wantOffset: -2, wantStatus: DayOK},
+		{name: "上週日 alone", text: "上週日跑步", wantOffset: -1, wantStatus: DayOK},
+	})
+	got := DayCandidatesAt("上週六、日跑步 30分鐘", dayAtMon)
+	if !reflect.DeepEqual(got, []int{-2, -1}) {
+		t.Errorf("DayCandidatesAt(上週六、日) = %v, want [-2 -1]", got)
+	}
+}
+
+// [F1215-16] 無數字過去說法 C6：日前 / 不久前 / 前陣子 / 前段時間 / 一陣子前.
+func TestParseDayNoNumberPastWordsAsk(t *testing.T) {
+	runDayAtCases(t, []dayAtCase{
+		{name: "日前", text: "日前跑步 30分鐘", wantStatus: DayVague},
+		{name: "不久前", text: "不久前跑步", wantStatus: DayVague},
+		{name: "前陣子", text: "前陣子跑步", wantStatus: DayVague},
+		{name: "前段時間", text: "前段時間跑步 30分鐘", wantStatus: DayVague},
+		{name: "一陣子前", text: "一陣子前跑步", wantStatus: DayVague},
+		// 負例.
+		{name: "三日前", text: "三日前跑步", wantOffset: -3, wantStatus: DayOK},
+		{name: "前天", text: "前天跑步", wantOffset: -2, wantStatus: DayOK},
+		{name: "目前日常", text: "目前日常跑步", wantStatus: DayNone},
+		// 已知代價（規格 AC-18）：「日前」字面命中，不另列排除.
+		{name: "生日前一天 known limitation", text: "生日前一天跑步", wantStatus: DayVague},
+	})
+}
+
+// [F1215-17] 數字與單位之間的空白算換字、照收；「天」與「前」之間仍不得有空白.
+func TestParseDaySpaceBetweenNumberAndUnit(t *testing.T) {
+	runDayAtCases(t, []dayAtCase{
+		{name: "3 天前", text: "3 天前跑步 30分鐘", wantOffset: -3, wantStatus: DayOK},
+		{name: "12 月 10 日", text: "12 月 10 日跑步", wantOffset: -4, wantStatus: DayOK},
+		{name: "三 天前", text: "三 天前跑步", wantOffset: -3, wantStatus: DayOK},
+		// 負例.
+		{name: "三天 前", text: "三天 前跑步", wantStatus: DayVague},
+		{name: "12月10 缺尾字", text: "12月10 跑步", wantStatus: DayVague},
+		{name: "每週三", text: "每週三跑步", wantStatus: DayVague},
+		{name: "連續 3日", text: "連續 3日跑步 30分鐘", wantStatus: DayVague},
+		{name: "連續3日", text: "連續3日跑步", wantStatus: DayVague},
+	})
+}
+
+// [F1215-18] 「點 / 点」只有前面是數字才當小數點（決策 10c4920c A4b）.
+func TestParseDayPointCharDecimalOnlyAfterDigit(t *testing.T) {
+	runDayAtCases(t, []dayAtCase{
+		{name: "地點3天前", text: "地點3天前跑步 30分鐘", wantOffset: -3, wantStatus: DayOK},
+		{name: "地点3天前", text: "地点3天前跑步", wantOffset: -3, wantStatus: DayOK},
+		{name: "3點5天前", text: "3點5天前跑步", wantStatus: DayVague},
+		{name: "三點五天前", text: "三點五天前跑步", wantStatus: DayVague},
+		{name: "3.5天前", text: "3.5天前跑步", wantStatus: DayVague},
+		{name: "5天前", text: "5天前跑步", wantOffset: -5, wantStatus: DayOK},
+		// 已知限制：配速 5/30 照 M/D 換算成去年，整筆拒記（不處理，見 TestParseDayKnownLimitations）.
+		{name: "配速 5/30", text: "配速 5/30 跑步", wantStatus: DayUnsupported, skipOffset: true},
+	})
+}
+
+// [F1215-19] 已知限制釘住（決策 10c4920c：兩位年 / D/M/YYYY / 配速不補）.
+// 這四類會靜默記今天或整筆拒記；要補必須走新決策，NEVER 為了讓這支測試綠而改預期.
+func TestParseDayKnownLimitations(t *testing.T) {
+	runDayAtCases(t, []dayAtCase{
+		{name: "配速 5/30", text: "配速 5/30 跑步", wantStatus: DayUnsupported, skipOffset: true},
+		{name: "配速 5/30/10", text: "跑步 30分鐘 配速 5/30/10", wantStatus: DayNone},
+		{name: "兩位年 12-10-26", text: "12-10-26 跑步", wantStatus: DayNone},
+		{name: "D/M/YYYY", text: "31/12/2026 跑步", wantStatus: DayNone},
+		// 對照：C4 四型仍反問.
+		{name: "12-10-2026", text: "12-10-2026 跑步", wantStatus: DayVague},
+	})
+	if !BadDateFormat("12-10-2026 跑步", dayAtMon) {
+		t.Error("BadDateFormat(12-10-2026) = false, want true")
+	}
+}
+
+// [F1215-20] 「標準日期 + 線索」反問時，句中那個日期排在按鈕第一顆（SE-R3-03）.
+func TestDayCandidatesPutStatedDateFirst(t *testing.T) {
+	for _, tt := range []struct {
+		text      string
+		wantFirst int
+	}{
+		{"今天跑步 30分鐘 幾年前也跑過", 0},
+		{"昨天跑步 30分鐘，15號也有", -1},
+		{"今天晚餐吃了幾年前買的泡麵", 0},
+	} {
+		t.Run(tt.text, func(t *testing.T) {
+			if _, st := ParseDayAt(tt.text, dayAtMon); st != DayVague {
+				t.Fatalf("ParseDayAt(%q) status = %d, want DayVague", tt.text, st)
+			}
+			got := DayCandidatesAt(tt.text, dayAtMon)
+			if len(got) == 0 || got[0] != tt.wantFirst || len(got) > 12 {
+				t.Errorf("DayCandidatesAt(%q) = %v, want first %d and at most 12", tt.text, got, tt.wantFirst)
+			}
+		})
+	}
+	// 負例：D=0 時候選照預設分支，第一顆不是 0.
+	if got := DayCandidatesAt("前幾天跑步", dayAtMon); len(got) == 0 || got[0] != -1 {
+		t.Errorf("DayCandidatesAt(前幾天) = %v, want first -1", got)
+	}
+	if got := DayCandidatesAt("上週六、日跑步 30分鐘", dayAtMon); !reflect.DeepEqual(got, []int{-2, -1}) {
+		t.Errorf("DayCandidatesAt(上週六、日) = %v, want [-2 -1]", got)
+	}
+}
+
+// askCorpusItem 反問卡語料：一句話與它的時鐘（零值 = dayAtMon）.
+type askCorpusItem struct {
+	text string
+	now  time.Time
+}
+
+// askCorpus [F1215-11] 規格 T7 契約的語料全集：AC-5、AC-6、AC-9、AC-15 至 AC-20 的 DayVague 句、舊 finding 對照表的反問句，
+// 加 Lead 指定的 明天跑步 前幾天 / 前幾天 明天跑步 / 週六時鐘的 這週末跑步 / 週一時鐘的 這週五跑步 前幾天 / 前幾天 下週要比賽 跑步 30分鐘.
+// 成員任一句的 DayCandidatesAt 為空 = 測試失敗，NEVER 把句子移出語料.
+var askCorpus = func() []askCorpusItem {
+	var items []askCorpusItem
+	for _, s := range []string{
+		// AC-5
+		"上週跑步 30分鐘", "前幾天跑步", "前兩週跑步 30分鐘", "前三個月跑步", "前一晚跑步 30分鐘", "前一陣子跑步",
+		"一週前跑步", "兩個月前跑步", "三週前跑步", "半年前跑步", "三年前跑步", "三日以前跑步 30分鐘", "半年多前跑步",
+		"十來天前跑步", "這幾日跑步", "15號跑步", "10號跑步", "2025年跑步 30分鐘", "去年跑步", "上上週三跑步",
+		"上個月跑步", "週三跑步 30分鐘", "每週三跑步 30分鐘", "週末跑步", "2026/12/10 跑步", "2026年12月10日跑步",
+		"12.10 跑步", "12/10/2026 跑步",
+		// AC-6
+		"昨天跑步 30分鐘，15號也有", "昨天跑步 前些週也有", "今天跑步，2025年也有", "昨天跑步 上上週也有",
+		"上週 12/10 跑步", "週三 12/9 跑步", "前幾天 12/10 跑步",
+		// AC-9 與 Lead 補的未來標記句
+		"明天跑步 前幾天", "前幾天 明天跑步", "前幾天 下週要比賽 跑步 30分鐘",
+		// AC-15 至 AC-20
+		"明年12/10跑步", "明年的12/10跑步", "去年12/10跑步", "今年跑步 30分鐘", "前年跑步", "2025年12/10跑步 30分鐘",
+		"三到四天前跑步 30分鐘", "3~4天前跑步", "3〜4天前跑步", "三至四天前跑步", "12/9到12/10 跑步", "三、四天前跑步",
+		"3、4天前跑步", "兩、三天前跑步", "上週六、日跑步 30分鐘", "上週六日跑步 30分鐘", "上週六和週日都跑步",
+		"日前跑步 30分鐘", "不久前跑步", "前陣子跑步", "前段時間跑步 30分鐘", "一陣子前跑步", "生日前一天跑步",
+		"三天 前跑步", "12月10 跑步", "連續 3日跑步 30分鐘", "連續3日跑步", "3點5天前跑步 30分鐘", "三點五天前跑步", "3.5天前跑步",
+		// 舊 finding 對照表的反問句
+		"前兩週跑步30分鐘", "前一週跑步", "前三年跑步", "前個月跑步", "三日多前跑步", "十四日之前跑步", "半年以前跑步",
+		"今天跑步30分鐘，十幾年前開始跑", "十幾年前跑步", "今天晚餐吃了幾年前買的泡麵", "昨天跑步30分鐘 前些週也有",
+		"練了兩週 前天跑步30分鐘", "休息一天 前天跑步", "跑了三天 前晚最累 30分鐘", "健身三個月 前天跑步",
+		"休息一天 前天晚餐吃了牛肉麵", "今天跑步30分鐘 幾年前也跑過馬拉松", "昨天跑步 幾個月前開始健身", "二十多天前跑步",
+		"三年以前跑步", "這幾日跑步30分鐘", "这几日跑步", "週六、日跑步30分鐘", "上上個月底跑步30分鐘", "三天以前跑步",
+		"上上個月28號跑步", "上上個月30號跑步", "幾日前晚上跑步 30分鐘", "12-10-2026 跑步", "2025年12/10跑步", "去年的12/10跑步",
+		"十來天前30分鐘", "前些週吃了火鍋", "前幾天深蹲 60公斤", "三天多前跑步30分鐘", "兩週半前跑步30分鐘",
+		"跑到三天前才停",
+	} {
+		items = append(items, askCorpusItem{text: s})
+	}
+	items = append(items,
+		askCorpusItem{text: "這週末跑步", now: dayAtSat},
+		askCorpusItem{text: "這週五跑步 前幾天"},
+	)
+	return items
+}()
+
+func mdText(now time.Time, off int) string {
+	d := civilDay(now).AddDate(0, 0, off)
+	return fmt.Sprintf("%d/%d", int(d.Month()), d.Day())
+}
+
+// [F1215-11] ReplaceDateWords 替換契約：每一句反問句 × 每一顆候選按鈕，接回後必為 (該日, DayOK).
+func TestReplaceDateWordsContract(t *testing.T) {
+	for _, it := range askCorpus {
+		now := it.now
+		if now.IsZero() {
+			now = dayAtMon
+		}
+		t.Run(it.text, func(t *testing.T) {
+			if _, st := ParseDayAt(it.text, now); st != DayVague {
+				t.Fatalf("ParseDayAt(%q) status = %d, want DayVague (corpus holds only ask sentences)", it.text, st)
+			}
+			cands := DayCandidatesAt(it.text, now)
+			if len(cands) == 0 {
+				t.Fatalf("DayCandidatesAt(%q) is empty: corpus sentence must produce buttons", it.text)
+			}
+			for _, off := range cands {
+				joined := ReplaceDateWords(it.text, now, mdText(now, off))
+				if got, st := ParseDayAt(joined, now); got != off || st != DayOK {
+					t.Errorf("ParseDayAt(ReplaceDateWords(%q, %s)) = %q -> (%d, %d), want (%d, DayOK)", it.text, mdText(now, off), joined, got, st, off)
+				}
+			}
+		})
+	}
+	t.Run("keeps non-date text", func(t *testing.T) {
+		for _, tt := range []struct{ text, keep string }{
+			{"跑步 1/2 小時 前些週", "1/2 小時"},
+			{"昨天吃了 1/2 碗飯 前些週", "吃了 1/2 碗飯"},
+			{"前幾天 下週要比賽 跑步 30分鐘", "下週要比賽"},
+		} {
+			if got := ReplaceDateWords(tt.text, dayAtMon, "12/10"); !strings.Contains(got, tt.keep) {
+				t.Errorf("ReplaceDateWords(%q) = %q, lost %q", tt.text, got, tt.keep)
+			}
+		}
+	})
+	t.Run("clue words are removed", func(t *testing.T) {
+		got := ReplaceDateWords("十來天前跑步 30分鐘", dayAtMon, "12/10")
+		if strings.Contains(got, "十來") || !strings.Contains(got, "12/10") || !strings.Contains(got, "跑步 30分鐘") {
+			t.Errorf("ReplaceDateWords = %q", got)
+		}
+	})
+}

@@ -251,7 +251,8 @@ func TestWorkoutDayClarifyThenStrengthSets(t *testing.T) {
 
 func TestWorkoutTooOldFixedReply(t *testing.T) {
 	for _, path := range []workoutPath{pathRule, pathAI} {
-		for _, text := range []string{"11/29 跑步 30分鐘", "上個月跑步 30分鐘"} {
+		// [F1215-02] 59231199 ①：單獨「上個月」不是標準寫法（改問是哪一天）；太舊的標準寫法用「上個月10號」（= 11/10）.
+		for _, text := range []string{"11/29 跑步 30分鐘", "上個月10號跑步 30分鐘"} {
 			t.Run(string(path)+" "+text, func(t *testing.T) {
 				if path == pathAI {
 					f := newAiT3eFix(t, aiT3eHigh(intent.LogWorkout))
@@ -395,8 +396,9 @@ func tooOldPhraseRun(t *testing.T, text string) {
 }
 
 // [F1214-31] 「一個月前」整句沒有其他日期 → 固定句、不寫入.
+// [F1215-03] 59231199 ①：「一個月前」不是標準寫法（改問是哪一天）；太舊的標準寫法用「30天前」.
 func TestWorkoutOldPhraseTooOld(t *testing.T) {
-	tooOldPhraseRun(t, "一個月前跑步30分鐘")
+	tooOldPhraseRun(t, "30天前跑步30分鐘")
 }
 
 // [F1214-32] 「105天前」整串讀成 105 → 固定句、不寫入（不得讀成 5 天前）.
