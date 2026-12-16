@@ -557,11 +557,46 @@ func (s *dayScan) scanWeekPhrases() {
 				s.bareWkend = true
 			} else {
 				s.weekdays = append(s.weekdays, weekdayFromCh(suffix))
+				if end := s.weekdayListEnd(m[1]); end > m[1] { // [F1215-21] 週一、三：列舉的每一天都是候選
+					s.weekdays = append(s.weekdays, s.listWeekdays(m[1], end)...)
+					return s.clue(m[0], end)
+				}
 			}
 			return s.clue(m[0], m[1])
 		}
 		return s.thisWeekPhrase(m, suffix, suffixStart, weekend)
 	})
+}
+
+// weekdayListStop [F1215-21] 列舉星期字的後一字若是這些字，那個「星期字」其實是別的詞（四點、五公里、三組、六月…），不算列舉.
+const weekdayListStop = "起點点分公組個个下次趟號号月年天日"
+
+// weekdayListFollows [F1215-21] pos 位置是不是「、+ 列舉星期字」（一二三四五六日單字；不含「天」，「、天氣」不是列舉），
+// 且該字的下一個字不是數字、也不在 weekdayListStop.
+func (s *dayScan) weekdayListFollows(pos int) bool {
+	if s.at(pos) != '、' || !strings.ContainsRune("一二三四五六日", s.at(pos+1)) {
+		return false
+	}
+	next := s.at(pos + 2)
+	return !isNumRune(next) && !strings.ContainsRune(weekdayListStop, next)
+}
+
+// weekdayListEnd [F1215-21] 從 pos 起連續的「、X」列舉的結尾位置；沒有列舉回 pos.
+func (s *dayScan) weekdayListEnd(pos int) int {
+	end := pos
+	for s.weekdayListFollows(end) {
+		end += 2
+	}
+	return end
+}
+
+// listWeekdays [F1215-21] [from,to) 內「、X」列舉的星期字（週一 = 0 … 週日 = 6）.
+func (s *dayScan) listWeekdays(from, to int) []int {
+	var out []int
+	for i := from + 1; i < to; i += 2 {
+		out = append(out, weekdayFromCh(string(s.work[i])))
+	}
+	return out
 }
 
 // clue 把 [start,end) 登記成線索片段.
@@ -583,6 +618,9 @@ func (s *dayScan) lastWeekPhrase(m []int, suffix string, suffixStart int, weeken
 	case s.at(m[1]) == '次' && isNumberWeekday(suffix), s.numberThenDay(m, suffix):
 		s.lastWeek = true
 		return s.clue(m[0], suffixStart)
+	case s.weekdayListEnd(m[1]) > m[1]: // [F1215-21] 上週三、四：列舉不是單一天，整段當線索
+		s.lastWeek = true
+		return s.clue(m[0], s.weekdayListEnd(m[1]))
 	}
 	s.add(fragStd, m[0], m[1], -s.todayIdx-7+weekdayFromCh(suffix)) // [F1215-01] S6
 	return m[1], fillStd
@@ -619,6 +657,9 @@ func (s *dayScan) thisWeekPhrase(m []int, suffix string, suffixStart int, weeken
 	}
 	if off := weekdayFromCh(suffix) - s.todayIdx; off > 0 { // [F1215-01] S7
 		s.add(fragFuture, m[0], m[1], 0)
+	} else if end := s.weekdayListEnd(m[1]); end > m[1] { // [F1215-21] 這週一、二：未來字不是線索（上面不呼叫），過去 / 今天的列舉才反問
+		s.weekdays = append(append(s.weekdays, weekdayFromCh(suffix)), s.listWeekdays(m[1], end)...)
+		return s.clue(m[0], end)
 	} else {
 		s.add(fragStd, m[0], m[1], off)
 	}
@@ -633,7 +674,8 @@ func (s *dayScan) scanClueAgo() {
 // rangeSeparators [F1215-14] C7①：標準寫法前面緊貼這些字是範圍（三到四天前、3~4天前）.
 const rangeSeparators = "到~〜至"
 
-// applyRangeRule [F1215-14] C7① 範圍：標準寫法前面緊貼 到 ~ 〜 至，或緊貼「、」且「、」前一字是數字 → 該片段不算標準，連同分隔字一起成為線索.
+// applyRangeRule [F1215-14] C7① 範圍：標準寫法前面緊貼 到 ~ 〜 至（且分隔字前一字是數字或另一個日期片段的結尾 [F1215-22]），
+// 或緊貼「、」且「、」前一字是數字 → 該片段不算標準，連同分隔字一起成為線索.
 func (s *dayScan) applyRangeRule() {
 	for i := range s.frags {
 		f := &s.frags[i]
@@ -641,7 +683,9 @@ func (s *dayScan) applyRangeRule() {
 			continue
 		}
 		switch p := s.orig[f.start-1]; {
-		case strings.ContainsRune(rangeSeparators, p):
+		// [F1215-22] 分隔字前一字是數字或另一個日期片段的結尾才算範圍；「改到12/5」「跑到三天前」的「到」前面是動詞.
+		// f.start >= 2 守句首（分隔字前面沒有字 = 不是範圍，也不越界）.
+		case strings.ContainsRune(rangeSeparators, p) && f.start >= 2 && (isNumRune(s.orig[f.start-2]) || s.fragEndsAt(f.start-1)):
 		// [F1215-14] 三、四天前：「、」前一字是數字；「12/1、12/2」的「、」前是另一個日期的結尾，是列舉不是範圍.
 		case p == '、' && f.start >= 2 && isNumRune(s.orig[f.start-2]) && !s.fragEndsAt(f.start-1):
 		default:
