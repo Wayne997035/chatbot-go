@@ -54,13 +54,11 @@ func workoutDayAt(text string, now time.Time) (int, fitness.DayStatus) {
 // workoutDone [F1215-46] 運動只記做完的那段：句中附註（fitness.DonePart）之前那段；沒有時，句中「下週X」附註前面那段
 // 自己就有紀錄訊號（「昨天跑步30分鐘 下週三跑5公里」）也只拿那段 —— 前面沒訊號的照舊整句（「前幾天 下週要比賽 跑步 30分鐘」，ea8ee93a ②）.
 func workoutDone(text string, now time.Time) (string, bool) {
-	if done, cut := fitness.DonePart(text, now); cut {
-		return done, true
+	done, cut := fitness.DonePart(text, now)
+	if before, ok := fitness.SplitAtWeekNote(done, now); ok && fitness.HasRecordSignal(before) {
+		return before, true // [F1215-52] 「今天跑步30分鐘 下週三跑5公里 明天休息」：明天切完，前段裡的下週附註照樣切
 	}
-	if before, ok := fitness.SplitAtWeekNote(text, now); ok && fitness.HasRecordSignal(before) {
-		return before, true
-	}
-	return text, false
+	return done, cut
 }
 
 // mealDonePart [F1215-46] 記餐只記吃過的那段：句中「明天」前面有今天 / 過去的日期，或那段明說吃過（「午餐吃了牛肉麵 明天再吃」，
@@ -69,26 +67,50 @@ func mealDonePart(text string, now time.Time) (string, bool) {
 	done := text
 	before, found, anchored := fitness.SplitAtFuture(text, now)
 	cut := found && (anchored || nutrition.SaysEaten(before))
-	if !cut { // 句中「下週X」附註：前面那段自己像一餐才切（「午餐吃了牛肉麵 下週再吃」）
-		before, found = fitness.SplitAtWeekNote(text, now)
-		cut = found && nutrition.HasMealContent(before)
-	}
 	if cut {
 		done = before
+	}
+	// 句中「下週X」附註（[F1215-52] 含明天切完的前段裡那個）：前面那段自己像一餐才切（「午餐吃了牛肉麵 下週再吃」）
+	if wb, ok := fitness.SplitAtWeekNote(done, now); ok && nutrition.HasMealContent(wb) {
+		done, cut = wb, true
 	}
 	return done, nutrition.LooksLikePlan(done) || (cut && !nutrition.HasMealContent(done))
 }
 
-// answerDonePart [F1215-46] 追問的回答（多久呢、做了幾組、份量補充）只取第一個句中未來字之前那段：
-// 前一句已經說了做過 / 吃過，回答裡的「明天…」一律是附註，不需要日期錨點；句首的未來字不切（整句照舊判未來）.
+// answerDonePart [F1215-46] 追問的回答（做了幾組、份量補充）只取做完的那段：第一個句中未來字或「下週X」附註之前；
+// 前一句已經說了做過 / 吃過，回答裡的明天 / 下週之後一律是附註，不需要日期錨點；句首的未來字不切（整句照舊判未來）.
 func answerDonePart(text string, now time.Time) string {
-	if before, found, _ := fitness.SplitAtFuture(text, now); found {
-		return before
+	return answerCut(text, now, false)
+}
+
+// durationAnswerPart [F1215-54] 「多久呢」的回答：句中未來字要有日期錨點才算附註（決策 94d9db97，同 0c097103）——
+// 「30分鐘 明天早上」「30分鐘 明天繼續」沒有錨點 → 不切，整段交日期判斷判未來不記；「昨天 30分鐘 明天 1公里」照切.
+func durationAnswerPart(text string, now time.Time) string {
+	return answerCut(text, now, true)
+}
+
+// answerCut 回答的切法：未來字（needAnchor 時要錨點）與「下週X」附註取較前面的切點；
+// [F1215-53] 切掉的後段另寫了日期（「30分鐘 明天再游 昨天的」「…前幾天的」）就不切 —— 整段交日期判斷
+// （一句兩日拒收、出日期卡），不默默丟掉那天（987d1248 ②）.
+func answerCut(text string, now time.Time, needAnchor bool) string {
+	done := text
+	if before, found, anchored := fitness.SplitAtFuture(text, now); found && (anchored || !needAnchor) {
+		done = before
 	}
-	if before, found := fitness.SplitAtWeekNote(text, now); found {
-		return before
+	if before, found := fitness.SplitAtWeekNote(done, now); found {
+		done = before
 	}
-	return text
+	if done != text && laterPartHasDate(text, done, now) {
+		return text
+	}
+	return done
+}
+
+// laterPartHasDate [F1215-53] 整句比切完的前段多了日期：一句兩日、說不清楚的日期，或多出一個標準日期.
+func laterPartHasDate(text, done string, now time.Time) bool {
+	_, st := fitness.ParseDayAt(text, now)
+	return st == fitness.DayConflict || st == fitness.DayVague ||
+		len(fitness.ExplicitDaysAt(text, now)) > len(fitness.ExplicitDaysAt(done, now))
 }
 
 // withText [F1215-46] 換掉文字的複本：記錄步驟只看做完的那段，路由器手上的原句（後面的問答步驟要用）不動.

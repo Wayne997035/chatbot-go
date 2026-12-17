@@ -769,14 +769,36 @@ func (s *dayScan) weekdayListStep(pos int) int {
 		return 0
 	}
 	next := s.at(i + 1)
-	// 下一個字是數字就不是星期字（三四十分鐘）；但它自己又是下一步列舉的星期字（上週三四五）就照算列舉.
-	if isNumRune(next) && s.weekdayListStep(i+1) == 0 || strings.ContainsRune(weekdayListStop, next) {
+	// 下一個字是數字就不是星期字（三四十分鐘）；但它自己又是直接相連的列舉星期字（上週三四五）就照算列舉.
+	if isNumRune(next) && !s.weekdayRunOK(i+1) || strings.ContainsRune(weekdayListStop, next) {
 		return 0
 	}
 	if next == '下' && !strings.ContainsRune("午班課週周星禮個", s.at(i+2)) { // 「三、四下」是次數
 		return 0
 	}
 	return i + 1 - pos
+}
+
+// maxWeekdayRun [F1215-51][F1215-55] 直接相連的列舉星期字最多往後看幾個：一週只有 7 天，再長的連寫是亂打 ——
+// 列舉星期字後面再直接相連 ≤ 8 個時與逐步判斷相同，≥ 9 個算列舉反問.
+const maxWeekdayRun = 7
+
+// weekdayRunOK [F1215-51] p 起直接相連的星期字（上週三四五 的「四五」）能不能整串算列舉：往後走到串尾，
+// 串尾的下一字不是停字、也不是「下」開頭的次數才算（三四十分鐘、三五點 不算）. 不遞迴、最多看 maxWeekdayRun 個字 ——
+// 超長連寫（上週三 + 幾千個三）每一步都只看固定長度，不會變平方時間；超過上限一律算列舉（反問，決策 987d1248 ②）.
+func (s *dayScan) weekdayRunOK(p int) bool {
+	for range maxWeekdayRun {
+		if !strings.ContainsRune("一二三四五六日", s.at(p)) {
+			return false
+		}
+		next := s.at(p + 1)
+		if !isNumRune(next) {
+			return !strings.ContainsRune(weekdayListStop, next) &&
+				(next != '下' || strings.ContainsRune("午班課週周星禮個", s.at(p+2)))
+		}
+		p++
+	}
+	return true
 }
 
 // skipOneSpace [F1215-48] pos 是半形或全形空白就跳過那一個.

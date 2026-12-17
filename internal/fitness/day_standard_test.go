@@ -819,6 +819,8 @@ func TestParseDayWeekdayListNoComma(t *testing.T) {
 		{name: "一小時", text: "上週三 一小時跑步", wantOffset: -5, wantStatus: DayOK},
 		{name: "四十分鐘", text: "上週三四十分鐘跑步", wantOffset: -5, wantStatus: DayOK}, // 四十是數字，不是星期字
 		{name: "五點", text: "上週三五點跑步", wantOffset: -5, wantStatus: DayOK},
+		{name: "四五點", text: "上週三四五點跑步", wantOffset: -5, wantStatus: DayOK},   // [F1215-51] 連寫串尾接停字：同「上週三五點」，記週三
+		{name: "四五公里", text: "上週三四五公里慢跑", wantOffset: -5, wantStatus: DayOK}, // [F1215-51] 同「上週三、五公里慢跑」
 	})
 	if got := DayCandidatesAt("上週三四五跑步", dayAtMon); len(got) < 3 || !reflect.DeepEqual(got[:3], []int{-5, -4, -3}) {
 		t.Errorf("DayCandidatesAt(上週三四五跑步) = %v, want first [-5 -4 -3]", got)
@@ -1008,7 +1010,7 @@ func TestReplaceDateWordsRejoinsAgain(t *testing.T) {
 	toks := []string{"三天後", "前幾天", "週三", "31", "今天", "昨天", "明天", "上週", "12/9", "3", "飯", "跑步", "30分鐘", " ", "，", "1/5", "下週三", "這週五", "兩週前", "號", "三", "天", "前", "後"}
 	r := rand.New(rand.NewSource(1215))
 	badSentences := 0
-	for range 20000 {
+	for range 20000 / raceSlowdown { // 競態偵測下 2 萬句要跑近兩分鐘，縮成 2 千句
 		var b strings.Builder
 		for range 3 + r.Intn(6) {
 			b.WriteString(toks[r.Intn(len(toks))])
@@ -1037,5 +1039,45 @@ func TestSplitAtWeekNote(t *testing.T) {
 		if got, found := SplitAtWeekNote(tt.text, dayAtMon); got != tt.want || found != tt.found {
 			t.Errorf("SplitAtWeekNote(%q) = (%q, %v), want (%q, %v)", tt.text, got, found, tt.want, tt.found)
 		}
+	}
+}
+
+// TestParseDayWeekdayLongRunLinear [F1215-51] 超長連寫星期字（上週三 + 幾千個三）判讀時間要跟長度成正比，不能平方：
+// 任何使用者都能送整段連寫字，一則訊息又會掃好幾次；超過一週天數的連寫一律算列舉反問（決策 987d1248 ②）.
+// 比的是長度 4 倍時的耗時倍數（線性約 4 倍、平方約 16 倍），不比絕對時間 —— gate 用 -race -cover 跑，絕對門檻會飄.
+func TestParseDayWeekdayLongRunLinear(t *testing.T) {
+	cost := func(s string) time.Duration { // 三次取最快，壓掉排程雜訊
+		best := time.Duration(1<<63 - 1)
+		for range 3 {
+			start := time.Now()
+			ParseDayAt(s, dayAtMon)
+			best = min(best, time.Since(start))
+		}
+		return best
+	}
+	for _, mk := range []func(n int) string{
+		func(n int) string { return "上週三" + strings.Repeat("三", n) },
+		func(n int) string { return "這週" + strings.Repeat("一", n) },
+		func(n int) string { return "上週三" + strings.Repeat("四", n) + "十分鐘" },
+	} {
+		short, long := cost(mk(1500)), cost(mk(6000))
+		if long > 10*short {
+			t.Errorf("ParseDayAt(%s…): 1500 字 %v、6000 字 %v，長度 4 倍耗時 %.1f 倍，want 線性（< 10 倍）",
+				string([]rune(mk(4))[:4]), short, long, float64(long)/float64(short))
+		}
+	}
+	if off, st := ParseDayAt("上週三"+strings.Repeat("三", 5000), dayAtMon); st != DayVague {
+		t.Errorf("ParseDayAt(上週三 + 5000 個三) = (%d, %d), want DayVague", off, st)
+	}
+}
+
+// TestParseDayWeekdayRunBoundary [F1215-55] 連寫上限的分界：第一個列舉星期字後面直接相連的星期字 ≤ 8 個時與逐步判斷相同
+// （「上週三」+ 8 個「四」+「點跑步」串尾接停字 → 記週三），≥ 9 個算列舉反問（一週只有 7 天，再長是亂打，決策 987d1248 ②）.
+func TestParseDayWeekdayRunBoundary(t *testing.T) {
+	if off, st := ParseDayAt("上週三"+strings.Repeat("四", 8)+"點跑步", dayAtMon); off != -5 || st != DayOK {
+		t.Errorf("ParseDayAt(上週三 + 8 個四 + 點跑步) = (%d, %d), want (-5, DayOK)", off, st)
+	}
+	if off, st := ParseDayAt("上週三"+strings.Repeat("四", 9)+"點跑步", dayAtMon); st != DayVague {
+		t.Errorf("ParseDayAt(上週三 + 9 個四 + 點跑步) = (%d, %d), want DayVague", off, st)
 	}
 }

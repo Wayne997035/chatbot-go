@@ -421,7 +421,8 @@ func TestOnlyDonePartRecorded(t *testing.T) {
 	}
 	// 做完的那段規則記得起來：只記那段的量（明天那段的距離 / 重訓不算進今天）.
 	// 句中「下週X」附註：前面那段自己記得起來才切（F1215-46；前面沒訊號的整句照記，見 TestDayClarifyPickNeverReasks 的 ea8ee93a ②）.
-	for _, text := range []string{"今天跑步30分鐘 明天游泳1公里", "今天跑步 30分鐘 明天深蹲 3組10下", "昨天跑步30分鐘 下週三跑5公里"} {
+	// [F1215-52] 下週附註在前、明天在後：明天切完，前段裡的下週附註照樣切.
+	for _, text := range []string{"今天跑步30分鐘 明天游泳1公里", "今天跑步 30分鐘 明天深蹲 3組10下", "昨天跑步30分鐘 下週三跑5公里", "今天跑步30分鐘 下週三跑5公里 明天休息"} {
 		t.Run("rule/"+text, func(t *testing.T) {
 			f := newStrengthFixture(t, strengthSampleAnswer)
 			reply := f.send(t, text)
@@ -473,6 +474,7 @@ func TestOnlyDonePartRecorded(t *testing.T) {
 		{"今天吃了便當 明天吃牛肉麵", "今天吃了便當", "牛肉麵"},
 		{"今天午餐吃了便當 明天要吃火鍋", "今天午餐吃了便當", "火鍋"},
 		{"今天午餐吃了便當 下週要吃火鍋", "今天午餐吃了便當", "火鍋"},
+		{"今天午餐吃了便當 下週要吃火鍋 明天吃牛肉麵", "今天午餐吃了便當", "火鍋"}, // [F1215-52]
 	} {
 		t.Run("meal/"+tt.text, func(t *testing.T) {
 			f := newMealDateFixture(t, oneMealAnswer("lunch", 0))
@@ -599,12 +601,58 @@ func TestAnswerOnlyDonePart(t *testing.T) {
 			t.Errorf("workout = %+v (day %s, reply %q), want 30 minutes today without the 1 km", w, taipeiDay(&w), reply)
 		}
 	})
-	t.Run("duration/30分鐘 明天繼續", func(t *testing.T) {
+	// [F1215-54] 「多久呢」的回答：未來字前面沒有日期錨點 = 之後的計畫，不記（決策 94d9db97，同 0c097103 回到 e4c940c）.
+	for _, a := range []string{"30分鐘 明天繼續", "30分鐘 明天早上", "30分鐘 後天下午"} {
+		t.Run("duration/"+a, func(t *testing.T) {
+			f := putWorkoutState(t, swim())
+			reply := f.send(t, a)
+			if len(f.workouts.Items) != 0 || reply != dayFutureMessage {
+				t.Errorf("workouts = %d, reply %q; want 0 and dayFutureMessage", len(f.workouts.Items), reply)
+			}
+		})
+	}
+	// [F1215-53] 切掉的後段另寫了日期：不切，整段交日期判斷 —— 前未來後過去 = 一次只能記一天、
+	// 下週附註加昨天 = 記昨天、說不清楚的日期 = 出日期卡；NEVER 默默記成今天（987d1248 ②）.
+	for _, a := range []string{"30分鐘 明天再游 昨天的", "30分鐘 明天還要游 是前天游的"} {
+		t.Run("duration/"+a, func(t *testing.T) {
+			f := putWorkoutState(t, swim())
+			reply := f.send(t, a)
+			if len(f.workouts.Items) != 0 || reply != dayConflictMessage {
+				t.Errorf("workouts = %d, reply %q; want 0 and dayConflictMessage", len(f.workouts.Items), reply)
+			}
+		})
+	}
+	t.Run("duration/30分鐘 下週三再游 昨天的", func(t *testing.T) {
 		f := putWorkoutState(t, swim())
-		reply := f.send(t, "30分鐘 明天繼續")
+		reply := f.send(t, "30分鐘 下週三再游 昨天的")
 		w := f.oneWorkout(t)
-		if taipeiDay(&w) != "2026-12-14" || w.DurationMin != 30 {
-			t.Errorf("workout = %+v (day %s, reply %q), want 30 minutes today", w, taipeiDay(&w), reply)
+		if taipeiDay(&w) != "2026-12-13" || w.DurationMin != 30 {
+			t.Errorf("workout = %+v (day %s, reply %q), want 30 minutes on 12/13", w, taipeiDay(&w), reply)
+		}
+	})
+	for _, a := range []string{"30分鐘 明天再游 前幾天的", "30分鐘 明天再游 上週的", "30分鐘 下週三再游 前幾天的"} {
+		t.Run("duration/"+a, func(t *testing.T) {
+			f := putWorkoutState(t, swim())
+			reply := f.send(t, a)
+			if len(f.workouts.Items) != 0 || firstLine(reply) != dayClarifyPrompt {
+				t.Errorf("workouts = %d, reply %q; want 0 and the day card", len(f.workouts.Items), reply)
+			}
+		})
+	}
+	t.Run("sets/3組10下 明天再練 昨天做的", func(t *testing.T) {
+		f := newStrengthFixture(t, strengthSampleAnswer)
+		f.send(t, "深蹲60公斤")
+		reply := f.send(t, "3組10下 明天再練 昨天做的")
+		if len(f.workouts.Items) != 0 || reply != dayConflictMessage {
+			t.Errorf("workouts = %d, reply %q; want 0 and dayConflictMessage", len(f.workouts.Items), reply)
+		}
+	})
+	t.Run("mealClarify/排骨便當 明天再吃 是昨天的晚餐", func(t *testing.T) {
+		f := newMealFixture(t, bentoClarify, porkBentoText)
+		f.say(t, "晚餐吃便當")
+		reply := f.say(t, "排骨便當 明天再吃 是昨天的晚餐")
+		if len(f.meals.Items) != 0 || !strings.Contains(reply, mealDayConflictMessage) {
+			t.Errorf("meals = %d, reply %q; want 0 and mealDayConflictMessage", len(f.meals.Items), reply)
 		}
 	})
 	t.Run("sets/3組10下 明天再練", func(t *testing.T) {
