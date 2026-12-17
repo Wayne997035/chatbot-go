@@ -626,6 +626,9 @@ func TestBadFormatDateWithWeekday(t *testing.T) {
 		t.Fatalf("ParseDayAt(12-10週三跑步) = (%d, %d), want DayVague", off, st)
 	}
 	j := ReplaceDateWords("12-10週三跑步", dayAtMon, "12/9")
+	if j != "12/9 跑步" { // 「12-10週三」整段是一個日期，換成按下的日子；當成「1-2週」範圍會留下殘字
+		t.Errorf("ReplaceDateWords(12-10週三跑步, 12/9) = %q, want %q", j, "12/9 跑步")
+	}
 	if off, st := ParseDayAt(j, dayAtMon); off != -5 || st != DayOK {
 		t.Errorf("ParseDayAt(%q) = (%d, %d), want (-5, DayOK)", j, off, st)
 	}
