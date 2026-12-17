@@ -602,12 +602,33 @@ func TestAnswerOnlyDonePart(t *testing.T) {
 		}
 	})
 	// [F1215-54] 「多久呢」的回答：未來字前面沒有日期錨點 = 之後的計畫，不記（決策 94d9db97，同 0c097103 回到 e4c940c）.
-	for _, a := range []string{"30分鐘 明天繼續", "30分鐘 明天早上", "30分鐘 後天下午"} {
+	// [F1215-58] 中間多一個下週附註也一樣是計畫，不切成「30分鐘」記今天（security-engineer s1215b SE1215B-R2-02）.
+	for _, a := range []string{"30分鐘 明天繼續", "30分鐘 明天早上", "30分鐘 後天下午", "30分鐘 下週三 明天早上", "30分鐘 下週三再游 明天繼續"} {
 		t.Run("duration/"+a, func(t *testing.T) {
 			f := putWorkoutState(t, swim())
 			reply := f.send(t, a)
 			if len(f.workouts.Items) != 0 || reply != dayFutureMessage {
 				t.Errorf("workouts = %d, reply %q; want 0 and dayFutureMessage", len(f.workouts.Items), reply)
+			}
+		})
+	}
+	// [F1215-59] 原句講過日期（「昨天游泳」「今天游泳」）= 錨點：回答裡的明天是附註，記原句那天（決策 22466aff，SE1215B-R2-03）.
+	for _, tt := range []struct {
+		offset  int
+		answer  string
+		wantDay string
+	}{
+		{-1, "30分鐘 明天繼續", "2026-12-13"},
+		{0, "30分鐘 明天早上", "2026-12-14"},
+	} {
+		t.Run("duration/stated "+tt.wantDay+" "+tt.answer, func(t *testing.T) {
+			f := putWorkoutState(t, &conversation.State{
+				Type: conversation.TypeWorkoutDuration, Workout: &conversation.PendingWorkout{Activity: "游泳", DayOffset: tt.offset, DayStated: true},
+			})
+			reply := f.send(t, tt.answer)
+			w := f.oneWorkout(t)
+			if taipeiDay(&w) != tt.wantDay || w.DurationMin != 30 {
+				t.Errorf("workout = %+v (day %s, reply %q), want 30 minutes on %s", w, taipeiDay(&w), reply, tt.wantDay)
 			}
 		})
 	}
@@ -639,6 +660,32 @@ func TestAnswerOnlyDonePart(t *testing.T) {
 			}
 		})
 	}
+	// [F1215-57] 後段寫了早於 14 天的日期也是日期：不切，整段回 14 天固定句，NEVER 丟掉 11/20 記成今天（SE1215B-R2-01）.
+	t.Run("duration/30分鐘 下週三再游 11/20的", func(t *testing.T) {
+		f := putWorkoutState(t, swim())
+		reply := f.send(t, "30分鐘 下週三再游 11/20的")
+		if len(f.workouts.Items) != 0 || reply != dayTooOldMessage {
+			t.Errorf("workouts = %d, reply %q; want 0 and dayTooOldMessage", len(f.workouts.Items), reply)
+		}
+	})
+	t.Run("sets/3組10下 下週再練 11/20做的", func(t *testing.T) {
+		f := newStrengthFixture(t, strengthSampleAnswer)
+		f.setNow(workoutDateNow) // 11/20 要早於 14 天：時鐘釘在 12/14
+		f.send(t, "深蹲60公斤")
+		reply := f.send(t, "3組10下 下週再練 11/20做的")
+		if len(f.workouts.Items) != 0 || reply != dayTooOldMessage {
+			t.Errorf("workouts = %d, reply %q; want 0 and dayTooOldMessage", len(f.workouts.Items), reply)
+		}
+	})
+	t.Run("mealClarify/排骨便當 下週再吃 是11/20的晚餐", func(t *testing.T) {
+		f := newMealFixture(t, bentoClarify, porkBentoText)
+		f.setNow(t, "2026-12-14 12:00") // 11/20 要早於 14 天
+		f.say(t, "晚餐吃便當")
+		reply := f.say(t, "排骨便當 下週再吃 是11/20的晚餐")
+		if len(f.meals.Items) != 0 || !strings.Contains(reply, dayTooOldMessage) {
+			t.Errorf("meals = %d, reply %q; want 0 and dayTooOldMessage", len(f.meals.Items), reply)
+		}
+	})
 	t.Run("sets/3組10下 明天再練 昨天做的", func(t *testing.T) {
 		f := newStrengthFixture(t, strengthSampleAnswer)
 		f.send(t, "深蹲60公斤")

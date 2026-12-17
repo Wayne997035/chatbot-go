@@ -1072,12 +1072,19 @@ func TestParseDayWeekdayLongRunLinear(t *testing.T) {
 }
 
 // TestParseDayWeekdayRunBoundary [F1215-55] 連寫上限的分界：第一個列舉星期字後面直接相連的星期字 ≤ 8 個時與逐步判斷相同
-// （「上週三」+ 8 個「四」+「點跑步」串尾接停字 → 記週三），≥ 9 個算列舉反問（一週只有 7 天，再長是亂打，決策 987d1248 ②）.
+// （「上週三」+ 8 個「四」+「點跑步」/「十分鐘」→ 記週三，串尾接停字或數字都一樣），≥ 9 個算列舉反問（一週只有 7 天，再長是亂打，決策 987d1248 ②）.
 func TestParseDayWeekdayRunBoundary(t *testing.T) {
 	if off, st := ParseDayAt("上週三"+strings.Repeat("四", 8)+"點跑步", dayAtMon); off != -5 || st != DayOK {
 		t.Errorf("ParseDayAt(上週三 + 8 個四 + 點跑步) = (%d, %d), want (-5, DayOK)", off, st)
 	}
 	if off, st := ParseDayAt("上週三"+strings.Repeat("四", 9)+"點跑步", dayAtMon); st != DayVague {
 		t.Errorf("ParseDayAt(上週三 + 9 個四 + 點跑步) = (%d, %d), want DayVague", off, st)
+	}
+	// [F1215-56] 串尾接數字（十分鐘）分界相同：走滿上限停在數字上不算列舉（reviewer s1215b R2-01）.
+	if off, st := ParseDayAt("上週三"+strings.Repeat("四", 8)+"十分鐘", dayAtMon); off != -5 || st != DayOK {
+		t.Errorf("ParseDayAt(上週三 + 8 個四 + 十分鐘) = (%d, %d), want (-5, DayOK)", off, st)
+	}
+	if off, st := ParseDayAt("上週三"+strings.Repeat("四", 9)+"十分鐘", dayAtMon); st != DayVague {
+		t.Errorf("ParseDayAt(上週三 + 9 個四 + 十分鐘) = (%d, %d), want DayVague", off, st)
 	}
 }

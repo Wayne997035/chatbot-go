@@ -393,7 +393,8 @@ func (h *WebhookHandler) handlePendingDuration(ctx context.Context, userID, text
 		_ = h.line.ReplyText(ctx, replyToken, "已取消")
 		return
 	}
-	text = durationAnswerPart(text, h.dailyNow()) // [F1215-46][F1215-54] 「昨天 30分鐘 明天 5公里」只記昨天 30 分鐘；日期也只看這段
+	// [F1215-46][F1215-54] 「昨天 30分鐘 明天 5公里」只記昨天 30 分鐘；日期也只看這段。原句講過日期 = 錨點（[F1215-59] 22466aff）.
+	text = durationAnswerPart(text, h.dailyNow(), pendingWorkoutDay(state.Workout).stated)
 	parsed := fitness.Parse(text)
 	if !parsed.HasAmount() {
 		_ = h.line.ReplyText(ctx, replyToken, "請輸入時間或距離，例如「30分鐘」「1小時」「5公里」", durationQuickReplies(state.Workout.Activity)...)

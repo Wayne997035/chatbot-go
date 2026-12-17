@@ -85,8 +85,9 @@ func answerDonePart(text string, now time.Time) string {
 
 // durationAnswerPart [F1215-54] 「多久呢」的回答：句中未來字要有日期錨點才算附註（決策 94d9db97，同 0c097103）——
 // 「30分鐘 明天早上」「30分鐘 明天繼續」沒有錨點 → 不切，整段交日期判斷判未來不記；「昨天 30分鐘 明天 1公里」照切.
-func durationAnswerPart(text string, now time.Time) string {
-	return answerCut(text, now, true)
+// [F1215-59] stated = 原句講過日期（「昨天游泳」）：那個日期就是錨點，回答裡的明天是附註（決策 22466aff）.
+func durationAnswerPart(text string, now time.Time, stated bool) string {
+	return answerCut(text, now, !stated)
 }
 
 // answerCut 回答的切法：未來字（needAnchor 時要錨點）與「下週X」附註取較前面的切點；
@@ -94,7 +95,10 @@ func durationAnswerPart(text string, now time.Time) string {
 // （一句兩日拒收、出日期卡），不默默丟掉那天（987d1248 ②）.
 func answerCut(text string, now time.Time, needAnchor bool) string {
 	done := text
-	if before, found, anchored := fitness.SplitAtFuture(text, now); found && (anchored || !needAnchor) {
+	if before, found, anchored := fitness.SplitAtFuture(text, now); found {
+		if needAnchor && !anchored {
+			return text // [F1215-58] 沒錨點的明天 = 整句是之後的計畫，不再找下週附註切（「30分鐘 下週三 明天早上」）
+		}
 		done = before
 	}
 	if before, found := fitness.SplitAtWeekNote(done, now); found {
@@ -106,10 +110,10 @@ func answerCut(text string, now time.Time, needAnchor bool) string {
 	return done
 }
 
-// laterPartHasDate [F1215-53] 整句比切完的前段多了日期：一句兩日、說不清楚的日期，或多出一個標準日期.
+// laterPartHasDate [F1215-53][F1215-57] 整句比切完的前段多了日期：一句兩日、說不清楚的日期、早於 14 天的日期（11/20），或多出一個標準日期.
 func laterPartHasDate(text, done string, now time.Time) bool {
 	_, st := fitness.ParseDayAt(text, now)
-	return st == fitness.DayConflict || st == fitness.DayVague ||
+	return st == fitness.DayConflict || st == fitness.DayVague || st == fitness.DayUnsupported ||
 		len(fitness.ExplicitDaysAt(text, now)) > len(fitness.ExplicitDaysAt(done, now))
 }
 

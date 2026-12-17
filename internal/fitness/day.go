@@ -780,7 +780,7 @@ func (s *dayScan) weekdayListStep(pos int) int {
 }
 
 // maxWeekdayRun [F1215-51][F1215-55] 直接相連的列舉星期字最多往後看幾個：一週只有 7 天，再長的連寫是亂打 ——
-// 列舉星期字後面再直接相連 ≤ 8 個時與逐步判斷相同，≥ 9 個算列舉反問.
+// 列舉星期字後面再直接相連 ≤ 8 個時與逐步判斷相同，≥ 9 個算列舉反問（串尾接停字或接數字都一樣）.
 const maxWeekdayRun = 7
 
 // weekdayRunOK [F1215-51] p 起直接相連的星期字（上週三四五 的「四五」）能不能整串算列舉：往後走到串尾，
@@ -798,7 +798,7 @@ func (s *dayScan) weekdayRunOK(p int) bool {
 		}
 		p++
 	}
-	return true
+	return strings.ContainsRune("一二三四五六日", s.at(p)) // [F1215-56] 走滿上限還在星期字上 = 串比上限長；停在數字上就跟下一圈一樣不算
 }
 
 // skipOneSpace [F1215-48] pos 是半形或全形空白就跳過那一個.
