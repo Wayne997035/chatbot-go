@@ -294,7 +294,7 @@ func (h *WebhookHandler) handleWorkoutText(ctx context.Context, userID, text, re
 		return false
 	}
 	// [F1203-13] 含組數句型的重訓句即使規則抓得到時間也交給 stepWorkout 的 AI 路徑；AI 失敗時它會退回這裡本來會記的結果.
-	if strengthRoutable(text) {
+	if strengthRoutable(text, h.dailyNow()) {
 		return false
 	}
 	if parsed.HasAmount() {

@@ -103,8 +103,12 @@ func (h *WebhookHandler) answerDayClarify(ctx context.Context, m *textMessage) b
 		return false
 	}
 	off, ok := fitness.DateOnlyAt(reply, h.dailyNow())
-	if !ok || off < -fitness.DayWindow || off > 0 {
+	if !ok || off > 0 {
 		return false
+	}
+	if off < -fitness.DayWindow { // [F1215-39] 卡片最舊那顆跨過午夜才按（-14 變 -15）：回太舊固定句，不把日期字當新訊息送問答
+		_ = h.line.ReplyText(ctx, m.replyToken, dayTooOldMessage)
+		return true
 	}
 	return h.dispatchDayClarified(ctx, m, p, reply)
 }

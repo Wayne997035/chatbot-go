@@ -213,7 +213,7 @@ func TestMultiDayAndUnsupportedDayReject(t *testing.T) {
 		{"two days on the strength path", "昨天深蹲 3組 前天臥推 3組", conflict, "day_conflict"},
 		{"too old on the strength path", "11/10 去划船 兩組", unsupported, "day_unsupported"},
 		{"too old on the rule path", "11/10 跑步 30 分鐘", unsupported, ""},
-		{"past and future day words together", "昨天去划船 兩組,明天再來兩組", conflict, "day_conflict"},
+		// [F1215-44] 「昨天去划船 兩組,明天再來兩組」不再是一句兩日（75e03ffc ②：句中的明天是附註）→ TestMidSentenceFutureNoteStillRecords 斷言記昨天.
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -257,7 +257,7 @@ func TestFutureDayPlanNotRecorded(t *testing.T) {
 		{"strength sentence with sets", "明天去划船 兩組", true, 1},
 		{"day after tomorrow", "後天深蹲 3組10下", true, 1},
 		{"former hand-off sample with an amount", "明天划船 兩組10下 休息2分鐘", true, 1},
-		{"record then a future word", "跑步 30 分鐘，明天繼續", true, 0},
+		// [F1215-44] 「跑步 30 分鐘，明天繼續」的明天是句中附註（75e03ffc ②）→ TestMidSentenceFutureNoteStillRecords 斷言記今天.
 		{"future chat without a record signal", "明天去健身", false, 0},
 		{"R2-01 non-workout future sentence with an amount", "明天開會 2 小時", false, 0},
 		{"R2-01 non-workout future wait with an amount", "後天等 30 分鐘", false, 0},
@@ -341,6 +341,43 @@ func TestWorkoutConflictKeepsMessage(t *testing.T) {
 			}
 			if len(f.workouts.Items) != 0 || f.fake.callCount() != 0 {
 				t.Errorf("workouts = %+v, strengthAI = %d, want 0 and 0", f.workouts.Items, f.fake.callCount())
+			}
+		})
+	}
+}
+
+// [F1215-44] 句中順帶講明天的打算（不在句首也不在句尾）：做完的那段照記、明天那段不記（決策 0183b061、2a70fb42 ②）；
+// 句首的明天仍是計畫，不記.
+func TestMidSentenceFutureNoteStillRecords(t *testing.T) {
+	for _, tt := range []struct{ text, wantDay string }{
+		{"今天臥推 3組10下 明天再練腿", "2026-12-03"},
+		{"昨天去划船 兩組,明天再來兩組", "2026-12-02"},
+		{"今天深蹲 3組10下 60公斤 明天休息", "2026-12-03"},
+		{"跑步 30 分鐘，明天繼續", "2026-12-03"},
+	} {
+		t.Run(tt.text, func(t *testing.T) {
+			f := newStrengthFixture(t, strengthSampleAnswer)
+			reply := f.send(t, tt.text)
+			if len(f.workouts.Items) != 1 {
+				t.Fatalf("workouts = %d (reply %q), want 1", len(f.workouts.Items), reply)
+			}
+			if got := taipeiDay(&f.workouts.Items[0]); got != tt.wantDay {
+				t.Errorf("day = %s, want %s", got, tt.wantDay)
+			}
+		})
+	}
+	for _, tt := range []struct {
+		text      string
+		wantMeals int
+	}{
+		{"午餐吃了牛肉麵 明天再吃", 1},
+		{"明天午餐吃便當", 0},
+	} {
+		t.Run(tt.text, func(t *testing.T) {
+			f := newMealDateFixture(t, oneMealAnswer("lunch", 0))
+			reply := f.say(t, tt.text)
+			if len(f.meals.Items) != tt.wantMeals {
+				t.Errorf("meals = %d (reply %q), want %d", len(f.meals.Items), reply, tt.wantMeals)
 			}
 		})
 	}

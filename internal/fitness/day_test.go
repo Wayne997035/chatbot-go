@@ -50,8 +50,8 @@ func TestParseDay(t *testing.T) {
 		{"下週 inside 樓下週邊 is a place", "樓下週邊跑步 30分鐘", 0, DayNone},                     // [F1211-10]
 		{"bare weekday is vague", "週六跑步 30分鐘", 0, DayVague},                          // [F1214-20] 42151119：只寫星期字要反問
 		{"future words mixed stay future", "明天 後天 跑步", 0, DayFuture},
-		{"past and future conflict", "昨天去划船 兩組,明天再來兩組", 0, DayConflict},
-		{"today and future conflict", "今天跑步 明天跑步", 0, DayConflict},
+		{"past with a mid-sentence future note", "昨天去划船 兩組,明天再來兩組", -1, DayOK}, // [F1215-32] 75e03ffc ②：句中的明天是附註
+		{"today with a mid-sentence future note", "今天跑步 明天跑步", 0, DayOK},       // [F1215-32] 75e03ffc ②
 		{"empty", "", 0, DayNone},
 	}
 	for _, tt := range tests {

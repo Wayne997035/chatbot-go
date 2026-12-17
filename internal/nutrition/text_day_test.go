@@ -168,3 +168,18 @@ func TestEstimateKeyIgnoresInjectedDate(t *testing.T) {
 		t.Fatalf("calls = %d, want 1 (next day must hit the cache)", c.count())
 	}
 }
+
+// [F1215-45] 份量沒說、份量又會讓熱量差很多（牛肉麵這類）要追問份量，選項依食物、不給「一般份量」；
+// 已寫份量或份量固定的不問（決策 2a70fb42、c21afcc5）. 不追問模式（追問答完的重估）仍直接估.
+func TestTextPromptPortionClarifyRule(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, Taipei)
+	p := capturePrompt(t, now, true)
+	for _, want := range []string{"份量沒說、而且份量不同會讓熱量差很多", `"options":["小碗","大碗","大碗加麵"]`, "不是每樣都有大小碗", "不要給「一般份量」", "份量本來就固定"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("clarify prompt lacks %q", want)
+		}
+	}
+	if n := capturePrompt(t, now, false); !strings.Contains(n, "這次不要追問") {
+		t.Error("no-clarify prompt must still forbid asking")
+	}
+}

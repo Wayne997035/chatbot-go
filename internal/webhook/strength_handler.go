@@ -35,8 +35,13 @@ func (h *WebhookHandler) WithStrength(p *fitness.StrengthParser) *WebhookHandler
 // strengthRoutable [F1203-13] 規則抓得到時間的組數句也要交給 stepWorkout 的 AI 路徑：含組數句型且含重訓動作詞或活動為重訓/划船.
 // 條件與 stepWorkout 的前置（非問句、不含意圖提示字）及 strengthStep 的計畫判斷刻意同值：
 // 交棒了卻被同一條件拒收，這句就沒有人記.
-func strengthRoutable(text string) bool {
-	return !nutrition.LooksLikeQuestion(text) && !intent.PassesGate(text) && !nutrition.LooksLikePlan(text) && fitness.NeedsStrengthAI(text)
+func strengthRoutable(text string, now time.Time) bool {
+	return !nutrition.LooksLikeQuestion(text) && !intent.PassesGate(text) && !looksLikePlanAt(text, now) && fitness.NeedsStrengthAI(text)
+}
+
+// looksLikePlanAt [F1215-44] 計畫句判斷前先拿掉句中的未來附註（「今天臥推 3組10下 明天再練腿」的明天）；句首 / 句尾的未來字照舊算計畫（決策 0183b061）.
+func looksLikePlanAt(text string, now time.Time) bool {
+	return nutrition.LooksLikePlan(fitness.FutureNotesRemoved(text, now))
 }
 
 // ruleRecordable [F1203-13] 規則（fitness.Parse）本來就記得起來：有活動且有明寫的時間、距離或熱量.
@@ -134,7 +139,7 @@ func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool 
 	if !strong {
 		return h.guideOrPass(ctx, m, sport, exitPassed, aiSkipped)
 	}
-	if nutrition.LooksLikePlan(m.text) {
+	if looksLikePlanAt(m.text, h.dailyNow()) { // [F1215-44]
 		return h.guideOrPass(ctx, m, sport, exitPlan, aiSkipped)
 	}
 	// [F1203-53] 動作詞加重量但完全沒有可數的東西（「我今天深蹲60公斤」）：回問組數、不寫入；日期與計畫句已在前面判過.

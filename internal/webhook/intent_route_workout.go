@@ -59,7 +59,7 @@ func (h *WebhookHandler) recordWorkoutIntent(ctx context.Context, m *textMessage
 		return handled
 	}
 	// 規則 6：願望句不寫（guideOrPass 不改，願望句否決在這裡做，裁決 b#9）.
-	if nutrition.LooksLikePlan(m.text) {
+	if looksLikePlanAt(m.text, h.dailyNow()) { // [F1215-44] 句中的未來附註不算願望句
 		return false
 	}
 	// [F1209-08] 非重訓運動句 + 身體資料關鍵字 → 反問（餐點句、日期、願望句都已先處理）；已被通用卡反問過的訊息不再問.

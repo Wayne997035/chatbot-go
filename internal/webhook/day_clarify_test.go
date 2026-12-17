@@ -401,3 +401,38 @@ func TestDayClarifyPickNeverReasks(t *testing.T) {
 		}
 	})
 }
+
+// [F1215-39] 卡片最舊那顆跨過午夜才按（-14 變 -15）：回太舊固定句、不寫入、不把日期字當新訊息送問答；別顆照記.
+func TestDayClarifyMidnightOldButton(t *testing.T) {
+	night := time.Date(2026, 12, 14, 23, 59, 0, 0, nutrition.Taipei)
+	after := time.Date(2026, 12, 15, 0, 1, 0, 0, nutrition.Taipei)
+	t.Run("oldest button after midnight", func(t *testing.T) {
+		f := newAiT3eFix(t, aiT3eHigh(intent.LogWorkout))
+		f.now = night
+		f.say(t, "上上週三跑步 30分鐘")
+		if got := dayCardCount(f.api); got != 1 {
+			t.Fatalf("cards = %d, want 1 (reply %q)", got, lastReplyText(t, f.api))
+		}
+		f.now = after
+		f.tapButton("11/30")
+		if len(f.workouts.Items) != 0 {
+			t.Errorf("workouts = %+v, want none", f.workouts.Items)
+		}
+		if reply := lastReplyText(t, f.api); reply != dayTooOldMessage {
+			t.Errorf("reply = %q, want %q", reply, dayTooOldMessage)
+		}
+		if f.cls.count() != 1 {
+			t.Errorf("classifier calls = %d, want 1 (the button must not go to Q&A)", f.cls.count())
+		}
+	})
+	t.Run("other button after midnight still records", func(t *testing.T) {
+		f := newAiT3eFix(t, aiT3eHigh(intent.LogWorkout))
+		f.now = night
+		f.say(t, "上上週三跑步 30分鐘")
+		f.now = after
+		f.tapButton("12/2")
+		if len(f.workouts.Items) != 1 || taipeiDay(&f.workouts.Items[0]) != "2026-12-02" {
+			t.Errorf("workouts = %+v, want 1 on 2026-12-02 (reply %q)", f.workouts.Items, lastReplyText(t, f.api))
+		}
+	})
+}

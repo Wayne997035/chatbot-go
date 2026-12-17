@@ -189,7 +189,7 @@ func TestParseDayAtBadMDYVariantsAsk(t *testing.T) {
 	runR3Cases(t, []r3Case{
 		{text: "12-10-2026 跑步 30分鐘", wantStatus: DayVague, checkBad: true, wantBad: true},
 		{text: "12.10.2026 跑步 30分鐘", wantStatus: DayVague, checkBad: true, wantBad: true},
-		{text: "12/10/26 跑步 30分鐘", wantStatus: DayNone, checkBad: true, wantBad: false}, // [F1215-19] 10c4920c：兩位年不補，記今天（已知限制，TestParseDayKnownLimitations 釘住）
+		{text: "12/10/26 跑步 30分鐘", wantStatus: DayVague, checkBad: true, wantBad: false}, // [F1215-43] 9a830f41：斜線兩位年與範圍 12/9/10 同形，反問（橫線 12-10-26 仍照 10c4920c 記今天）
 		{text: "12/10/2026 跑步 30分鐘", wantStatus: DayVague, checkBad: true, wantBad: true},
 		{text: "12/10跑步30分鐘", wantOffset: -4, wantStatus: DayOK},
 		{text: "7-11買水", wantStatus: DayVague}, // [F1215-19] 59231199 ②：7-11 遮蔽刪除（沒有非日期單位字），照 M-D 亂打寫法反問（已知代價）

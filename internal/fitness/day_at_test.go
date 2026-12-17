@@ -363,16 +363,21 @@ func TestParseDayAtFrequencyNotDate(t *testing.T) {
 func TestParseDayAtFractionNotDate(t *testing.T) {
 	// 禁字表：NEVER 當量詞，不論分子分母.
 	const banned = "打把對道口段節球張本支客升只尾鍋籃上晚午早中的號日跑吃去回"
+	allUnits := slashUnitChars + strings.Join(slashUnitWords, "") // [F1215-23] 單位拆成整詞與單字兩份
 	for _, r := range banned {
-		if strings.ContainsRune(slashUnits, r) || strings.ContainsRune(slashFractionUnits, r) {
-			t.Errorf("banned unit %q is in slashUnits or slashFractionUnits", r)
+		if strings.ContainsRune(allUnits, r) || strings.ContainsRune(slashFractionUnits, r) {
+			t.Errorf("banned unit %q is in slashUnitWords / slashUnitChars or slashFractionUnits", r)
 		}
 	}
 	var cases []dayAtCase
-	for _, u := range slashUnits + slashFractionUnits {
+	for _, u := range slashUnitChars + slashFractionUnits { // 真分數 + 單字單位 + 漢字：照算份量
 		cases = append(cases, dayAtCase{name: "unit " + string(u), text: "午餐吃了1/2" + string(u) + "香蕉", wantStatus: DayNone})
 	}
-	cases = append(cases,
+	for _, w := range slashUnitWords {
+		cases = append(cases, dayAtCase{name: "unit " + w, text: "跑步 1/2" + w, wantStatus: DayNone})
+	}
+	cases = append(
+		cases,
 		dayAtCase{name: "3/4盤炒飯", text: "午餐吃了3/4盤炒飯", wantStatus: DayNone},
 		dayAtCase{name: "1/3碗飯", text: "晚餐1/3碗飯", wantStatus: DayNone},
 		// 不靠 slashFractionUnits 的內容：這四個字一定要是份量（突變拿掉其中一個字時由這裡守）.
@@ -389,7 +394,8 @@ func TestParseDayAtFractionNotDate(t *testing.T) {
 		cases = append(cases, dayAtCase{name: "date " + text, text: text, wantOffset: -4, wantStatus: DayOK})
 	}
 	// 分子 >= 分母的日期（12/9）後面接量詞字：不是分數，照舊是日期.
-	cases = append(cases,
+	cases = append(
+		cases,
 		dayAtCase{name: "date 11/30串燒配啤酒", text: "11/30串燒配啤酒", wantOffset: -14, wantStatus: DayOK},
 		dayAtCase{name: "date 12/9盤點", text: "12/9盤點", wantOffset: -5, wantStatus: DayOK},
 		dayAtCase{name: "date 12/9串燒配啤酒", text: "12/9串燒配啤酒", wantOffset: -5, wantStatus: DayOK},
@@ -495,7 +501,7 @@ func TestParseDayAtMonthWordDay(t *testing.T) {
 		{name: "這個月10號 asks", text: "這個月10號跑步", wantStatus: DayVague},
 		{name: "本月10號 asks", text: "本月10號跑步", wantStatus: DayVague},
 		{name: "這個月20號 asks", text: "這個月20號跑步", wantStatus: DayVague},
-		{name: "下個月10號放句尾 asks", text: "跑步30分鐘 下個月10號", wantStatus: DayVague}, // 已知代價：未來日期寫法的「10號」也是數字接號
+		{name: "下個月10號放句尾 is future", text: "跑步30分鐘 下個月10號", wantStatus: DayFuture}, // [F1215-33] 句尾的下個月10號 = 未來，不記
 		{name: "上個月31號不存在", text: "上個月31號跑步", wantStatus: DayVague},
 		{name: "上個月底", text: "上個月底跑步", wantStatus: DayVague},
 		{name: "上個月29號太舊", text: "上個月29號跑步", wantStatus: DayUnsupported},

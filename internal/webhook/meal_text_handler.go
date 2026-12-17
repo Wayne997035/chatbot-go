@@ -216,7 +216,7 @@ func (h *WebhookHandler) handleTextMeal(ctx context.Context, userID, text, reply
 		return false
 	}
 	// [F34-20] 願望／計畫句（「我想吃牛肉麵」「明天中午要吃便當」）不記：不呼叫 AI、不計額度、不開狀態；位置在 AI 之前.
-	if nutrition.LooksLikePlan(text) {
+	if looksLikePlanAt(text, h.dailyNow()) { // [F1215-44] 「午餐吃了牛肉麵 明天再吃」的明天是附註，照記
 		_ = h.line.ReplyText(ctx, replyToken, planReply)
 		return true
 	}
@@ -799,7 +799,7 @@ func (h *WebhookHandler) cancelRecentMeal(ctx context.Context, userID, replyToke
 // addToRecentMeal 「再加一顆滷蛋」：加到剛記的那餐；30 分鐘內沒有記錄就記成新的一筆.
 func (h *WebhookHandler) addToRecentMeal(ctx context.Context, userID, food, replyToken string) {
 	// [F34-20] 「再加明天的便當」是計畫句：同 handleTextMeal，不呼叫 AI、不改任何一筆.
-	if nutrition.LooksLikePlan(food) {
+	if looksLikePlanAt(food, h.dailyNow()) { // [F1215-44]
 		_ = h.line.ReplyText(ctx, replyToken, planReply)
 		return
 	}
