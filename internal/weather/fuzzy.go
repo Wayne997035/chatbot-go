@@ -2,6 +2,7 @@ package weather
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	weatherstore "chatbot-go/internal/storage/database/weather"
 )
@@ -30,6 +31,25 @@ func normalizeQuery(s string) string {
 	s = strings.ReplaceAll(s, "臺", "台")
 	s = strings.TrimSpace(s)
 	return strings.ToLower(s)
+}
+
+// NormalizePlace [F1215-60] 地名比對用的正規化（臺→台、去頭尾空白、英文小寫），與 FuzzyMatch 相同.
+func NormalizePlace(s string) string {
+	return normalizeQuery(s)
+}
+
+// PlaceAliases [F1215-60] 一個鄉鎮在句中可能的寫法（已正規化）：鄉鎮全名（士林區）、去掉行政區字尾且至少 2 字（士林；
+// 「東區」去完只剩 1 字不算）、縣市 + 鄉鎮全名（台北市士林區）、兩者都去字尾（台北士林）.
+func PlaceAliases(c DistrictEntry) []string {
+	full := normalizeQuery(c.District)
+	out := []string{full}
+	if short := normalizeQuery(stripAdminSuffix(c.District)); short != full && utf8.RuneCountInString(short) >= 2 {
+		out = append(out, short)
+	}
+	if c.City != "" {
+		out = append(out, normalizeQuery(c.City+c.District), normalizeQuery(stripAdminSuffix(c.City)+stripAdminSuffix(c.District)))
+	}
+	return out
 }
 
 // FuzzyMatch finds all DistrictEntry candidates that contain query as a

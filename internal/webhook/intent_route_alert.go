@@ -6,6 +6,7 @@ import (
 	"chatbot-go/internal/redact"
 	"chatbot-go/internal/storage/database/alertsub"
 	"chatbot-go/internal/subscription"
+	"chatbot-go/internal/weather"
 	"context"
 	"fmt"
 	"log/slog"
@@ -182,11 +183,30 @@ func (h *WebhookHandler) intentConfirmClose(ctx context.Context, m *textMessage,
 func (h *WebhookHandler) intentWeatherQuery(ctx context.Context, m *textMessage, place string) bool {
 	// [F302-01] 與 router.go 對原文的轉換相同（臺→台），否則 AI 回「臺北」時比不上已轉換的 m.text.
 	place = strings.ReplaceAll(strings.TrimSpace(place), "臺", "台")
-	n := utf8.RuneCountInString(place)
-	if n < minPlaceQueryRunes || n > maxPlaceQueryRunes || !strings.Contains(m.text, place) {
-		return false
+	// [F1215-61] 原句有兩個以上官方地名、AI 的地名只涵蓋其中一個（「士林跟內湖的天氣」AI 只抽「士林」或抽成「士林跟內湖」）→ 每個都回.
+	if tokens, _ := h.placeTokens(ctx, m.text); len(tokens) >= 2 && placesCovered(tokens, place) <= 1 &&
+		h.replyManyPlaces(ctx, m.userID, m.replyToken, tokens) {
+		return true
 	}
-	// [F1208-89] 決策 dc4326fb C：本地鄉鎮清單（三峽、五股、八里、萬華）照舊允許含數字字元的地名；外送由 replyWeatherQuery 的 geocodeExtracted 單點用 HasNumeral 把關.
-	// [F30-66][F38-03] 只有 AI 抽出（且是原文子字串）的地名才送地名服務；用 geocodeExtracted（唯一且非公車站直接回天氣）；單打短句原文一律不送地名服務 [F1204-09].
-	return h.replyWeatherQuery(ctx, m.userID, place, m.replyToken, geocodeExtracted)
+	n := utf8.RuneCountInString(place)
+	if n >= minPlaceQueryRunes && n <= maxPlaceQueryRunes && strings.Contains(m.text, place) &&
+		// [F1208-89] 決策 dc4326fb C：本地鄉鎮清單（三峽、五股、八里、萬華）照舊允許含數字字元的地名；外送由 replyWeatherQuery 的 geocodeExtracted 單點用 HasNumeral 把關.
+		// [F30-66][F38-03] 只有 AI 抽出（且是原文子字串）的地名才送地名服務；用 geocodeExtracted（唯一且非公車站直接回天氣）；單打短句原文一律不送地名服務 [F1204-09].
+		h.replyWeatherQuery(ctx, m.userID, place, m.replyToken, geocodeExtracted) {
+		return true
+	}
+	// [F1215-61] AI 的地名查不到或不在原文 → 退回原句裡的官方地名（只走本地官方清單，不送地名服務）；都沒有才交給問答.
+	return h.replyPlacesInText(ctx, m.userID, m.text, m.replyToken, false)
+}
+
+// placesCovered AI 抽出的地名涵蓋了幾個原句官方地名.
+func placesCovered(tokens []weather.PlaceMatch, place string) int {
+	p := weather.NormalizePlace(place)
+	n := 0
+	for _, t := range tokens {
+		if strings.Contains(p, t.Name) {
+			n++
+		}
+	}
+	return n
 }

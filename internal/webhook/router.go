@@ -99,6 +99,8 @@ var textSteps = []textStep{
 	{"conversation", (*WebhookHandler).stepConversation},
 	// [F1204-05] 固定指令：只收程式自己產生的按鈕字與文法（全等，見 fixed_commands.go），直接交給既有處理；手打的別名不在這裡，先經 AI.
 	{"fixedCommand", (*WebhookHandler).stepFixedCommand},
+	// [F1215-60] 只有官方縣市鄉鎮名的訊息（士林、士林區、士林 內湖）不經 AI 直接回天氣：正式環境 AI 把「士林」判成 none/low 落到問答.
+	{"placeOnly", (*WebhookHandler).stepPlaceOnly},
 	// [F1204-04] AI 先判斷意圖再依分派表處理（含問答前的所有意圖）；AI 不可用（未設定、逾時、全失敗、無效輸出、額度、時間不足）時走 legacySteps.
 	// AI 判斷成功後規則不得再搶訊息：handler 回 Declined 就交給後面的 assistant.
 	{"aiIntent", (*WebhookHandler).stepAIIntent},
@@ -264,7 +266,35 @@ func (h *WebhookHandler) stepWeather(ctx context.Context, m *textMessage) bool {
 	}
 	// [F1204-09] 只走官方縣市鄉鎮名的本地比對（精確、模糊），比對不到回 false 交給後面的步驟；
 	// 任何單打短句原文一律不送地名服務（決策 ca1567e6，取代 7334212e 只修游/走別名的做法）. AI 抽出的地名由意圖路徑送，不在這裡.
-	return h.replyWeatherQuery(ctx, m.userID, m.text, m.replyToken, geocodeOff)
+	if h.replyWeatherQuery(ctx, m.userID, m.text, m.replyToken, geocodeOff) {
+		return true
+	}
+	// [F1215-61] AI 不可用（限流、逾時、地名不合格整筆作廢）時「士林內湖的天氣如何」整句比不到：句中明說天氣才用句中的官方地名回；
+	// 沒有天氣字眼的句子（「我住在士林」）不搶，照舊往後交給問答.
+	return mentionsWeather(m.text) && h.replyPlacesInText(ctx, m.userID, m.text, m.replyToken, false)
+}
+
+// weatherWords [F1215-61] 句子明說在問天氣的字眼.
+var weatherWords = []string{"天氣", "下雨", "降雨", "氣溫", "溫度", "幾度"}
+
+// mentionsWeather 句中有 weatherWords 任一個.
+func mentionsWeather(text string) bool {
+	for _, w := range weatherWords {
+		if strings.Contains(text, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// stepPlaceOnly [F1215-60] 整句只由官方縣市鄉鎮名（與分隔字）組成 → 不經 AI 直接回天氣；這種訊息只有查天氣一種意思，
+// 結果不受 AI 判斷或限流影響. 只走本地精確 → 模糊，不送地名服務（決策 ca1567e6）；查不到回 false 照舊交給 AI.
+func (h *WebhookHandler) stepPlaceOnly(ctx context.Context, m *textMessage) bool {
+	n := utf8.RuneCountInString(m.text)
+	if n < minPlaceQueryRunes || n > maxPlaceQueryRunes {
+		return false
+	}
+	return h.replyPlacesInText(ctx, m.userID, m.text, m.replyToken, true)
 }
 
 // stepWorkout [F36-05] 規則優先：走到這裡代表 keyword 步驟的 handleWorkoutText 沒接住.
