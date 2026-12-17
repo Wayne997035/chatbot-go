@@ -1,7 +1,10 @@
 package webhook
 
 import (
+	"chatbot-go/internal/ai"
+	"chatbot-go/internal/conversation"
 	"chatbot-go/internal/fitness"
+	"chatbot-go/internal/intent"
 	"chatbot-go/internal/nutrition"
 	"chatbot-go/internal/storage/database/profile"
 	"chatbot-go/internal/storage/database/workout"
@@ -257,7 +260,7 @@ func TestFutureDayPlanNotRecorded(t *testing.T) {
 		{"strength sentence with sets", "明天去划船 兩組", true, 1},
 		{"day after tomorrow", "後天深蹲 3組10下", true, 1},
 		{"former hand-off sample with an amount", "明天划船 兩組10下 休息2分鐘", true, 1},
-		// [F1215-44] 「跑步 30 分鐘，明天繼續」的明天是句中附註（75e03ffc ②）→ TestMidSentenceFutureNoteStillRecords 斷言記今天.
+		{"record then a future word", "跑步 30 分鐘，明天繼續", true, 0}, // [F1215-47] 前面沒有今天 / 過去日期：明天不是附註
 		{"future chat without a record signal", "明天去健身", false, 0},
 		{"R2-01 non-workout future sentence with an amount", "明天開會 2 小時", false, 0},
 		{"R2-01 non-workout future wait with an amount", "後天等 30 分鐘", false, 0},
@@ -353,7 +356,6 @@ func TestMidSentenceFutureNoteStillRecords(t *testing.T) {
 		{"今天臥推 3組10下 明天再練腿", "2026-12-03"},
 		{"昨天去划船 兩組,明天再來兩組", "2026-12-02"},
 		{"今天深蹲 3組10下 60公斤 明天休息", "2026-12-03"},
-		{"跑步 30 分鐘，明天繼續", "2026-12-03"},
 	} {
 		t.Run(tt.text, func(t *testing.T) {
 			f := newStrengthFixture(t, strengthSampleAnswer)
@@ -381,4 +383,252 @@ func TestMidSentenceFutureNoteStillRecords(t *testing.T) {
 			}
 		})
 	}
+}
+
+// donePromptRecorder [F1215-46] 記下送給重訓 AI 的請求，驗句中未來字之後那段沒被送去記錄.
+type donePromptRecorder struct {
+	next interface {
+		Complete(context.Context, *ai.Request) ai.Result
+	}
+	prompts []string
+}
+
+func (p *donePromptRecorder) Complete(ctx context.Context, req *ai.Request) ai.Result {
+	p.prompts = append(p.prompts, req.Prompt)
+	return p.next.Complete(ctx, req)
+}
+
+// TestOnlyDonePartRecorded [F1215-46] 只記做完的那段（決策 2a70fb42 ②）：句中未來字之後的內容不送 AI、不記；
+// 切完前段沒有可記的東西 = 計畫，不記（reviewer R2-01、testing-reality-checker TRC-S1215-R2-01 的句子）.
+func TestOnlyDonePartRecorded(t *testing.T) {
+	for _, tt := range []struct{ text, wantAI string }{
+		{"今天臥推 3組10下 明天再練腿", `"今天臥推 3組10下"`},
+		{"昨天去划船 兩組,明天再來兩組", `"昨天去划船 兩組"`},
+		{"今天划船 3組10下 20分鐘 明天休息", `"今天划船 3組10下 20分鐘"`}, // 規則抓得到時間的組數句照舊走重訓 AI（F1203-13）
+	} {
+		t.Run("done/"+tt.text, func(t *testing.T) {
+			f := newStrengthFixture(t, strengthSampleAnswer)
+			rec := &donePromptRecorder{next: f.fake}
+			f.h.WithStrength(fitness.NewStrengthParser(rec))
+			reply := f.send(t, tt.text)
+			if len(f.workouts.Items) != 1 || len(rec.prompts) != 1 {
+				t.Fatalf("workouts = %d, AI calls = %d (reply %q), want 1 and 1", len(f.workouts.Items), len(rec.prompts), reply)
+			}
+			if p := rec.prompts[0]; !strings.Contains(p, tt.wantAI) || strings.Contains(p, "明天") {
+				t.Errorf("AI prompt %q: want only %s, no 明天", p, tt.wantAI)
+			}
+		})
+	}
+	// 做完的那段規則記得起來：只記那段的量（明天那段的距離 / 重訓不算進今天）.
+	// 句中「下週X」附註：前面那段自己記得起來才切（F1215-46；前面沒訊號的整句照記，見 TestDayClarifyPickNeverReasks 的 ea8ee93a ②）.
+	for _, text := range []string{"今天跑步30分鐘 明天游泳1公里", "今天跑步 30分鐘 明天深蹲 3組10下", "昨天跑步30分鐘 下週三跑5公里"} {
+		t.Run("rule/"+text, func(t *testing.T) {
+			f := newStrengthFixture(t, strengthSampleAnswer)
+			reply := f.send(t, text)
+			if len(f.workouts.Items) != 1 || f.workouts.Items[0].DurationMin != 30 || f.workouts.Items[0].DistanceKM != 0 || f.fake.calls != 0 {
+				t.Errorf("workouts = %+v, AI calls = %d (reply %q); want one 30-minute run, no distance, no AI", f.workouts.Items, f.fake.calls, reply)
+			}
+		})
+	}
+	// 做完的那段規則記不起來（游泳沒有時間）：明天那段的 30 分鐘、3組10下 不能補進來.
+	for _, text := range []string{"今天游泳 3次 明天跑步 30分鐘", "今天游泳 3次 明天深蹲 3組10下"} {
+		t.Run("nothing/"+text, func(t *testing.T) {
+			f := newStrengthFixture(t, strengthSampleAnswer)
+			reply := f.send(t, text)
+			if len(f.workouts.Items) != 0 || f.fake.calls != 0 {
+				t.Errorf("workouts = %d, AI calls = %d (reply %q), want 0 and 0", len(f.workouts.Items), f.fake.calls, reply)
+			}
+		})
+	}
+	plans := []string{
+		"今天休息 明天跑步 30分鐘",
+		"昨天沒運動 明天去跑步30分鐘",
+		"今天沒跑 明天會跑步30分鐘",
+		"今天不練 明天深蹲 3組10下",
+	}
+	for _, text := range plans {
+		t.Run("plan/"+text, func(t *testing.T) {
+			f := newStrengthFixture(t, strengthSampleAnswer)
+			reply := f.send(t, text)
+			if len(f.workouts.Items) != 0 || f.fake.calls != 0 || reply != dayFutureMessage {
+				t.Errorf("workouts = %d, AI calls = %d, reply %q; want 0, 0, dayFutureMessage", len(f.workouts.Items), f.fake.calls, reply)
+			}
+		})
+		t.Run("intent/"+text, func(t *testing.T) {
+			f := aiT3bFixture(t, intent.LogWorkout, false, strengthSampleAnswer)
+			turn := aiT3bSend(t, f, text)
+			if len(f.workouts.Items) != 0 || f.strength.calls != 0 || len(turn.Replies) != 1 || turn.Replies[0][0].Text != dayFutureMessage {
+				t.Errorf("workouts = %d, AI calls = %d, replies %+v; want 0, 0, dayFutureMessage", len(f.workouts.Items), f.strength.calls, turn.Replies)
+			}
+		})
+	}
+	t.Run("intent/今天跑步30分鐘 明天游泳1公里", func(t *testing.T) {
+		f := aiT3bFixture(t, intent.LogWorkout, false, "")
+		aiT3bSend(t, f, "今天跑步30分鐘 明天游泳1公里")
+		if len(f.workouts.Items) != 1 || f.workouts.Items[0].DurationMin != 30 || f.workouts.Items[0].DistanceKM != 0 {
+			t.Errorf("workouts = %+v, want one 30-minute run without the 1 km", f.workouts.Items)
+		}
+	})
+	for _, tt := range []struct{ text, wantAI, notAI string }{
+		{"今天吃了便當 明天吃牛肉麵", "今天吃了便當", "牛肉麵"},
+		{"今天午餐吃了便當 明天要吃火鍋", "今天午餐吃了便當", "火鍋"},
+		{"今天午餐吃了便當 下週要吃火鍋", "今天午餐吃了便當", "火鍋"},
+	} {
+		t.Run("meal/"+tt.text, func(t *testing.T) {
+			f := newMealDateFixture(t, oneMealAnswer("lunch", 0))
+			reply := f.say(t, tt.text)
+			if len(f.ai.reqs) != 1 {
+				t.Fatalf("AI calls = %d (reply %q), want 1", len(f.ai.reqs), reply)
+			}
+			p := f.ai.last().Prompt
+			p = p[strings.LastIndex(p, "【使用者描述】")+len("【使用者描述】"):] // 系統指令本身有牛肉麵、火鍋的例子，只看使用者那段
+			if strings.TrimSpace(p) != tt.wantAI || strings.Contains(p, tt.notAI) {
+				t.Errorf("AI prompt %q: want %q, not %q", p, tt.wantAI, tt.notAI)
+			}
+		})
+	}
+	// 句中「下週X」附註前面只有日期、不像一餐：不切，整句照記（與運動的 ea8ee93a ② 同一條線）.
+	t.Run("meal/昨天 下週要比賽 晚餐吃了雞腿便當", func(t *testing.T) {
+		f := newMealDateFixture(t, oneMealAnswer("dinner", -1))
+		reply := f.say(t, "昨天 下週要比賽 晚餐吃了雞腿便當")
+		if len(f.ai.reqs) != 1 {
+			t.Fatalf("AI calls = %d (reply %q), want 1", len(f.ai.reqs), reply)
+		}
+		p := f.ai.last().Prompt
+		if p = p[strings.LastIndex(p, "【使用者描述】")+len("【使用者描述】"):]; !strings.Contains(p, "雞腿便當") {
+			t.Errorf("AI prompt %q: want the whole sentence with 雞腿便當", p)
+		}
+	})
+	// 切完只剩日期與餐別、或前面沒說吃過：是計畫，不叫 AI、不記.
+	for _, text := range []string{"今天午餐 明天吃雞腿便當", "午餐 明天 吃雞腿便當", "午餐沒吃 明天吃牛肉麵"} {
+		t.Run("mealPlan/"+text, func(t *testing.T) {
+			f := newMealDateFixture(t, oneMealAnswer("lunch", 0))
+			reply := f.say(t, text)
+			if len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 || !strings.Contains(reply, planReply) {
+				t.Errorf("meals = %d, AI calls = %d, reply %q; want 0, 0, planReply", len(f.meals.Items), len(f.ai.reqs), reply)
+			}
+		})
+	}
+	// 日期照整句判：未來字之後還寫了別天 = 一句兩日，照舊拒收（不默默丟掉昨天那筆）.
+	t.Run("twoDays/workout", func(t *testing.T) {
+		f := newStrengthFixture(t, strengthSampleAnswer)
+		reply := f.send(t, "今天跑步30分鐘 明天休息 昨天也跑了20分鐘")
+		if len(f.workouts.Items) != 0 || reply != dayConflictMessage {
+			t.Errorf("workouts = %d, reply %q; want 0, dayConflictMessage", len(f.workouts.Items), reply)
+		}
+	})
+	t.Run("twoDays/intent", func(t *testing.T) {
+		f := aiT3bFixture(t, intent.LogWorkout, false, strengthSampleAnswer)
+		turn := aiT3bSend(t, f, "今天跑步30分鐘 明天休息 昨天也跑了20分鐘")
+		if len(f.workouts.Items) != 0 || len(turn.Replies) != 1 || turn.Replies[0][0].Text != dayConflictMessage {
+			t.Errorf("workouts = %d, replies %+v; want 0, dayConflictMessage", len(f.workouts.Items), turn.Replies)
+		}
+	})
+	t.Run("twoDays/meal", func(t *testing.T) {
+		f := newMealDateFixture(t, oneMealAnswer("lunch", 0))
+		reply := f.say(t, "今天吃了便當 明天吃麵 昨天吃了水餃")
+		if len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 || !strings.Contains(reply, mealDayConflictMessage) {
+			t.Errorf("meals = %d, AI calls = %d, reply %q; want 0, 0, mealDayConflictMessage", len(f.meals.Items), len(f.ai.reqs), reply)
+		}
+	})
+	// 重送同一則（10 分鐘內）：只記一次（重送比對的是同一段文字）.
+	t.Run("resend/今天吃了便當 明天吃牛肉麵", func(t *testing.T) {
+		f := newMealDateFixture(t, oneMealAnswer("lunch", 0), oneMealAnswer("lunch", 0))
+		f.say(t, "今天吃了便當 明天吃牛肉麵")
+		f.say(t, "今天吃了便當 明天吃牛肉麵")
+		if len(f.meals.Items) != 1 || len(f.ai.reqs) != 1 {
+			t.Errorf("meals = %d, AI calls = %d, want 1 and 1", len(f.meals.Items), len(f.ai.reqs))
+		}
+	})
+	t.Run("add/再加一顆滷蛋 剛吃完 明天再吃", func(t *testing.T) {
+		f := newMealFixture(t, noodleText, eggText)
+		f.say(t, "午餐吃了牛肉麵")
+		f.say(t, "再加一顆滷蛋 剛吃完 明天再吃")
+		p := f.ai.last().Prompt
+		if got := strings.TrimSpace(p[strings.LastIndex(p, "【使用者描述】")+len("【使用者描述】"):]); got != "吃了一顆滷蛋 剛吃完" {
+			t.Errorf("add estimate got %q, want 吃了一顆滷蛋 剛吃完", got)
+		}
+	})
+}
+
+// TestFutureWithoutAnchorNotRecorded [F1215-47] 句中「明天」前面沒有今天 / 過去的日期（記餐另認「吃了 / 喝了」這類明說吃過的字）= 不是附註，
+// 整句照舊判未來不記（security-engineer SE1215-R2-01 的句子；決策 10c4920c A1 的附註前提是「標準日期旁邊」）.
+func TestFutureWithoutAnchorNotRecorded(t *testing.T) {
+	for _, text := range []string{
+		"那明天跑步30分鐘", "好 明天跑步30分鐘", "跑步30分鐘 明天早上", "跑步30分鐘 明天吧", "跑步30分鐘明天😀",
+		"臥推 3組10下 明天做", "深蹲 3組10下 明天吧",
+	} {
+		t.Run(text, func(t *testing.T) {
+			f := newStrengthFixture(t, strengthSampleAnswer)
+			reply := f.send(t, text)
+			if len(f.workouts.Items) != 0 || f.fake.calls != 0 {
+				t.Errorf("workouts = %d, AI calls = %d (reply %q), want 0 and 0", len(f.workouts.Items), f.fake.calls, reply)
+			}
+		})
+	}
+	for _, text := range []string{"午餐 明天吃牛肉麵", "晚餐吃牛肉麵 明天晚上"} {
+		t.Run(text, func(t *testing.T) {
+			f := newMealDateFixture(t, oneMealAnswer("lunch", 0))
+			reply := f.say(t, text)
+			if len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 || !strings.Contains(reply, planReply) {
+				t.Errorf("meals = %d, AI calls = %d, reply %q; want 0, 0, planReply", len(f.meals.Items), len(f.ai.reqs), reply)
+			}
+		})
+	}
+}
+
+// TestAnswerOnlyDonePart [F1215-46] 追問的回答（多久呢、做了幾組、份量補充）只取句中「明天…」之前那段：
+// 前一句已經說了做過 / 吃過，回答裡的明天之後不送解析、不送 AI、不記（spec-verifier r1 入口 A / B / C）.
+func TestAnswerOnlyDonePart(t *testing.T) {
+	swim := func() *conversation.State {
+		return &conversation.State{Type: conversation.TypeWorkoutDuration, Workout: &conversation.PendingWorkout{Activity: "游泳"}}
+	}
+	t.Run("duration/昨天 30分鐘 明天 1公里", func(t *testing.T) {
+		f := putWorkoutState(t, swim())
+		reply := f.send(t, "昨天 30分鐘 明天 1公里")
+		w := f.oneWorkout(t)
+		if taipeiDay(&w) != "2026-12-13" || w.DurationMin != 30 || w.DistanceKM != 0 {
+			t.Errorf("workout = %+v (day %s, reply %q), want 30 minutes on 12/13 without the 1 km", w, taipeiDay(&w), reply)
+		}
+	})
+	t.Run("duration/30分鐘 下週三再游 1公里", func(t *testing.T) {
+		f := putWorkoutState(t, swim())
+		reply := f.send(t, "30分鐘 下週三再游 1公里")
+		w := f.oneWorkout(t)
+		if taipeiDay(&w) != "2026-12-14" || w.DurationMin != 30 || w.DistanceKM != 0 {
+			t.Errorf("workout = %+v (day %s, reply %q), want 30 minutes today without the 1 km", w, taipeiDay(&w), reply)
+		}
+	})
+	t.Run("duration/30分鐘 明天繼續", func(t *testing.T) {
+		f := putWorkoutState(t, swim())
+		reply := f.send(t, "30分鐘 明天繼續")
+		w := f.oneWorkout(t)
+		if taipeiDay(&w) != "2026-12-14" || w.DurationMin != 30 {
+			t.Errorf("workout = %+v (day %s, reply %q), want 30 minutes today", w, taipeiDay(&w), reply)
+		}
+	})
+	t.Run("sets/3組10下 明天再練", func(t *testing.T) {
+		f := newStrengthFixture(t, strengthSampleAnswer)
+		rec := &donePromptRecorder{next: f.fake}
+		f.h.WithStrength(fitness.NewStrengthParser(rec))
+		if reply := f.send(t, "深蹲60公斤"); reply != strengthSetsAskMessage {
+			t.Fatalf("first reply = %q, want strengthSetsAskMessage", reply)
+		}
+		reply := f.send(t, "3組10下 明天再練")
+		if len(f.workouts.Items) != 1 || len(rec.prompts) != 1 {
+			t.Fatalf("workouts = %d, AI calls = %d (reply %q), want 1 and 1", len(f.workouts.Items), len(rec.prompts), reply)
+		}
+		if p := rec.prompts[0]; !strings.Contains(p, "深蹲60公斤（補充：3組10下）") || strings.Contains(p, "明天") {
+			t.Errorf("AI prompt %q: want the answer cut before 明天", p)
+		}
+	})
+	t.Run("mealClarify/排骨便當 明天吃雞腿便當", func(t *testing.T) {
+		f := newMealFixture(t, bentoClarify, porkBentoText)
+		f.say(t, "晚餐吃便當")
+		f.say(t, "排骨便當 明天吃雞腿便當")
+		p := f.ai.last().Prompt
+		if got := strings.TrimSpace(p[strings.LastIndex(p, "【使用者描述】")+len("【使用者描述】"):]); got != "晚餐吃便當（補充：排骨便當）" {
+			t.Errorf("clarify estimate got %q, want 晚餐吃便當（補充：排骨便當）", got)
+		}
+	})
 }

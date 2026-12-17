@@ -208,6 +208,7 @@ type dayScan struct {
 	thisWkend                                bool  // 週六日當天問「這週末」
 	mentioned                                []int // [F1215-37] 句中提到的日子（列舉、範圍兩端）：按鈕排最前
 	fracQty                                  bool  // [F1215-42] 有分不出日期還是份量的真分數（1/2 碗飯）：按鈕要有「今天」
+	weekNotes                                []int // [F1215-46] 句中「下週X / 下個月10號」附註的起點（排除片段，ParseDayAt 不當日期）
 }
 
 func civilDay(t time.Time) time.Time {
@@ -549,9 +550,11 @@ func (s *dayScan) slashDate(m []int) (consumedEnd int, fill rune) {
 		return -1, 0
 	}
 	mo, d := zhNumber(s.sub(m, 1)), zhNumber(s.sub(m, 2))
-	if end, d2, ok := s.slashRangeTail(m[1], d); ok { // [F1215-43] 12/9／10、12/9/10：斜線接日是範圍 → 反問，兩端都是提到的日子
+	if end, days, ok := s.slashRangeTail(m[1], d); ok { // [F1215-43][F1215-49] 12/9／10、12/9/10/11：斜線接日是範圍 → 反問，每一段都是提到的日子
 		s.mentionCalendar(mo, d)
-		s.mentionCalendar(mo, d2)
+		for _, dd := range days {
+			s.mentionCalendar(mo, dd)
+		}
 		return s.clue(m[0], end)
 	}
 	if properFraction(mo, d) && s.fracWordAmbiguous(m[1]) { // [F1215-42] 1/5下雨、2/9杯麵：窗口內分不出日期還是份量 → 反問
@@ -658,24 +661,26 @@ func (s *dayScan) mentionCalendar(mo, d int) bool {
 	return true
 }
 
-// slashRangeTail [F1215-43] M/D 後面緊接 / 或 ／ 再接 1-2 位數、且這個數比 D 大、不超過 31（12/9／10、12/9/10）：
-// 後半截省略月份的範圍（決策 0e1f1a54）. 數字後面還接數字或 / . - 的（12/9/2026、5/30/10/5）不算；比 D 小的是比值（配速 5/30/10）.
-func (s *dayScan) slashRangeTail(pos, d int) (end, d2 int, ok bool) {
-	if r := s.at(pos); r != '/' && r != '／' {
-		return 0, 0, false
+// slashRangeTail [F1215-43][F1215-49] M/D 後面緊接一段以上「/ 或 ／ + 1-2 位數」、每段都比 D 大（12/9／10、12/9/10/11、兩位年 12/9/99）：
+// 後半截省略月份的範圍或兩位年（決策 0e1f1a54 ②、9a830f41）；回傳結尾與各段的數. 任一段不合就整串不算：3 位數以上（12/9/2026）、
+// 比 D 小（比值：配速 5/30/10/5）；最後一段後面接 . - 或份量 / 組數單位（3組 8/10/12/14下、8/10/12公斤）也不算.
+func (s *dayScan) slashRangeTail(pos, d int) (end int, days []int, ok bool) {
+	end = pos
+	for r := s.at(end); r == '/' || r == '／'; r = s.at(end) {
+		e := end + 1
+		for e < len(s.work) && e < end+3 && isASCIIDigit(s.work[e]) {
+			e++
+		}
+		n, okN := asciiNumber(string(s.work[end+1 : e]))
+		if e == end+1 || isASCIIDigit(s.at(e)) || !okN || n <= d {
+			return 0, nil, false
+		}
+		days, end = append(days, n), e
 	}
-	end = pos + 1
-	for end < len(s.work) && end < pos+3 && isASCIIDigit(s.work[end]) {
-		end++
+	if len(days) == 0 || strings.ContainsRune(".-－", s.at(end)) || s.slashUnitFollows(end, false) {
+		return 0, nil, false
 	}
-	if end == pos+1 || isASCIIDigit(s.at(end)) || strings.ContainsRune("/／.-－", s.at(end)) {
-		return 0, 0, false
-	}
-	d2, okN := asciiNumber(string(s.work[pos+1 : end]))
-	if !okN || d2 <= d || d2 > 31 || s.slashUnitFollows(end, false) { // 3組 8/10/12下、8/10/12公斤：次數 / 重量，不是範圍
-		return 0, 0, false
-	}
-	return end, d2, true
+	return end, days, true
 }
 
 // scanFutureNotes 「下週…」「下個月」：句尾的記成 fragTail（沒有其他日期時才算未來）；句中的是未來附註，
@@ -684,6 +689,8 @@ func (s *dayScan) scanFutureNotes() {
 	s.find(reFutureNote, func(m []int) (int, rune) {
 		if m[0] == s.tailStart {
 			s.add(fragTail, m[0], m[1], 0)
+		} else {
+			s.weekNotes = append(s.weekNotes, m[0])
 		}
 		return m[1], fillExcl
 	})
@@ -743,31 +750,41 @@ func (s *dayScan) scanWeekDigits() {
 	})
 }
 
-// weekdayListStop [F1215-21] 列舉星期字的後一字若是這些字，那個「星期字」其實是別的詞（四點、五公里、三組、六月…），不算列舉.
+// weekdayListStop [F1215-21] 列舉星期字的後一字若是這些字，那個「星期字」其實是別的詞（四點、五公里、三組、六月、一小時…），不算列舉.
 // [F1215-36] 「下」不在停字表：「三、四下午」的「下」接 午 班 課 週… 時是時段，照算列舉；只有「三、四下」這種次數寫法才停.
-const weekdayListStop = "起點点分公組個个次趟號号月年天日"
+const weekdayListStop = "起點点分公組個个次趟號号月年天日小"
 
-// weekdayListSeps [F1215-36] 列舉的分隔字：「、」與 跟 和 及 或 與（上週三跟四）；也可直接相連（上週三四），見 weekdayListStep.
-const weekdayListSeps = "、跟和及或與与"
+// weekdayListSeps [F1215-36][F1215-48] 列舉與範圍的分隔字：「、」與 跟 和 及 或 與（上週三跟四）、範圍字（上週三到五、三~五）、
+// 斜線與逗號（上週三/四、上週三，四）；也可直接相連（上週三四）或只隔一個空白（上週三 四），見 weekdayListStep（決策 987d1248 ①）.
+const weekdayListSeps = "、跟和及或與与，," + rangeSeparators + "/／"
 
-// weekdayListStep [F1215-21][F1215-36] pos 位置是不是「（分隔字）+ 列舉星期字」（一二三四五六日單字；不含「天」，「、天氣」不是列舉），
-// 且該字的下一個字不是數字、也不是停字；是 → 回這一步的長度（有分隔字 2、直接相連 1），不是 → 0.
+// weekdayListStep [F1215-21][F1215-36][F1215-48] pos 起是不是「（一個空白）（分隔字）（一個空白）+ 列舉星期字」（一二三四五六日單字；
+// 不含「天」，「、天氣」不是列舉），且該字的下一個字不是數字、也不是停字；是 → 回這一步的長度，不是 → 0.
 func (s *dayScan) weekdayListStep(pos int) int {
-	step := 1
-	if strings.ContainsRune(weekdayListSeps, s.at(pos)) {
-		step = 2
+	i := s.skipOneSpace(pos)
+	if strings.ContainsRune(weekdayListSeps, s.at(i)) {
+		i = s.skipOneSpace(i + 1)
 	}
-	if !strings.ContainsRune("一二三四五六日", s.at(pos+step-1)) {
+	if !strings.ContainsRune("一二三四五六日", s.at(i)) {
 		return 0
 	}
-	next := s.at(pos + step)
-	if isNumRune(next) || strings.ContainsRune(weekdayListStop, next) {
+	next := s.at(i + 1)
+	// 下一個字是數字就不是星期字（三四十分鐘）；但它自己又是下一步列舉的星期字（上週三四五）就照算列舉.
+	if isNumRune(next) && s.weekdayListStep(i+1) == 0 || strings.ContainsRune(weekdayListStop, next) {
 		return 0
 	}
-	if next == '下' && !strings.ContainsRune("午班課週周星禮個", s.at(pos+step+1)) { // 「三、四下」是次數
+	if next == '下' && !strings.ContainsRune("午班課週周星禮個", s.at(i+2)) { // 「三、四下」是次數
 		return 0
 	}
-	return step
+	return i + 1 - pos
+}
+
+// skipOneSpace [F1215-48] pos 是半形或全形空白就跳過那一個.
+func (s *dayScan) skipOneSpace(pos int) int {
+	if r := s.at(pos); r == ' ' || r == '\u3000' {
+		return pos + 1
+	}
+	return pos
 }
 
 // weekdayListEnd [F1215-21] 從 pos 起連續列舉的結尾位置；沒有列舉回 pos.
@@ -787,7 +804,7 @@ func (s *dayScan) listWeekdays(from, to int) []int {
 		if step == 0 {
 			break
 		}
-		out = append(out, weekdayFromCh(string(s.work[i+step-1])))
+		out = append(out, weekdayFromCh(string(s.work[i+step-1]))) // 每一步的最後一個字就是星期字
 		i += step
 	}
 	return out
@@ -986,41 +1003,77 @@ func (s *dayScan) hasKind(kind dayFragKind) bool {
 	return false
 }
 
-// hasFuture [F1215-32] 句首或句尾的未來標記（明天跑步、跑步 明天、這週五跑步）；句中的未來字是附註，不算（決策 10c4920c A1、75e03ffc ②：
-// 「今天跑步30分鐘 明天休息」記今天、「跑步30分鐘 明天要比賽」記今天）.
+// hasFuture [F1215-32] 句子帶未來標記（明天跑步、跑步 明天、這週五跑步）；句中附註（isNote）不算.
 func (s *dayScan) hasFuture() bool {
 	for _, f := range s.frags {
-		if f.kind == fragFuture && (s.atHead(f.start) || s.atTail(f.end)) {
+		if f.kind == fragFuture && !s.isNote(f) {
 			return true
 		}
 	}
 	return false
 }
 
-// FutureNotesRemoved [F1215-44] 句中的未來附註（不在句首也不在句尾的 明天 / 後天 / 三天後 / 這週X，ParseDayAt 不算日期的那些）換成空白.
-// 計畫句判斷先過這裡：「今天臥推 3組10下 明天再練腿」不會因為「明天」整句被當計畫（決策 0183b061）；句首 / 句尾的未來字原樣保留.
-func FutureNotesRemoved(text string, now time.Time) string {
-	s := scanDays(text, now)
-	out, changed := []rune(text), false
-	for _, f := range s.frags {
-		if f.kind != fragFuture || s.atHead(f.start) || s.atTail(f.end) || f.end > len(out) {
-			continue
-		}
-		for i := f.start; i < f.end; i++ {
-			out[i] = ' '
-		}
-		changed = true
-	}
-	if !changed {
-		return text
-	}
-	return string(out)
+// isNote [F1215-47] 句中的未來附註：不在句尾，而且前面已經有今天或過去的標準日期（錨點）——
+// user 定案 10c4920c A1 的附註前提是「標準日期旁邊」：「今天跑步30分鐘 明天休息」記今天（75e03ffc ②）；
+// 沒有錨點（「跑步30分鐘 明天早上」「那明天跑步」「跑步 30 分鐘，明天繼續」）照舊是整句的日期 = 未來.
+func (s *dayScan) isNote(f dayFrag) bool {
+	return f.kind == fragFuture && !s.atTail(f.end) && s.anchoredBefore(f.start)
 }
 
-// atHead [F1215-32] pos 前面只有空白或「我 / 我們」：句首（同 nextPeriodHead）.
-func (s *dayScan) atHead(pos int) bool {
-	head := strings.TrimSpace(string(s.orig[:pos]))
-	return head == "" || head == "我" || head == "我們" || head == "我们"
+// anchoredBefore [F1215-47] pos 前面有標準日期（標準寫法一律是今天或過去：月日取不晚於今天，未來說法是 fragFuture）.
+func (s *dayScan) anchoredBefore(pos int) bool {
+	for _, g := range s.frags {
+		if g.kind == fragStd && g.end <= pos {
+			return true
+		}
+	}
+	return false
+}
+
+// SplitAtFuture [F1215-46] 第一個不在句尾、前面還有字的未來字把句子切開：回傳它前面那段（去掉尾端空白與標點）、有沒有切點、
+// 切點前面有沒有今天或過去的標準日期（anchored = 它是句中附註）. 沒有切點 → 原句、false、false.
+func SplitAtFuture(text string, now time.Time) (before string, found, anchored bool) {
+	s := scanDays(text, now)
+	for _, f := range s.frags { // frags 依起點排序：第一個命中的就是最前面的
+		if f.kind != fragFuture || s.atTail(f.end) {
+			continue
+		}
+		before = s.trimmedBefore(f.start)
+		if before == "" { // 句首的未來字是整句的日期
+			break
+		}
+		return before, true, s.anchoredBefore(f.start)
+	}
+	return text, false, false
+}
+
+// SplitAtWeekNote [F1215-46] 第一個句中「下週X / 下個月10號」附註（前面有字、不在句尾）之前那段；沒有回原句與 false.
+// 這種附註照 F1211-10 / ea8ee93a ② 不影響日期、後面的內容可能才是做完的事（前幾天 下週要比賽 跑步 30分鐘），所以只給呼叫端在
+// 「前面那段自己就記得起來」時拿來切掉後段（昨天跑步30分鐘 下週三跑5公里）.
+func SplitAtWeekNote(text string, now time.Time) (string, bool) {
+	s := scanDays(text, now)
+	for _, pos := range s.weekNotes {
+		if before := s.trimmedBefore(pos); before != "" {
+			return before, true
+		}
+	}
+	return text, false
+}
+
+// trimmedBefore [F1215-46] pos 之前的原句，去掉尾端空白與標點.
+func (s *dayScan) trimmedBefore(pos int) string {
+	return strings.TrimRightFunc(string(s.orig[:pos]), func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsPunct(r)
+	})
+}
+
+// DonePart [F1215-46] 只記做完的那段（決策 2a70fb42 ②）：句中附註（isNote）之前那段與 true；附註之後是還沒做的事，不拿去記.
+// 沒有句中附註 → 原句與 false.
+func DonePart(text string, now time.Time) (string, bool) {
+	if before, found, anchored := SplitAtFuture(text, now); found && anchored {
+		return before, true
+	}
+	return text, false
 }
 
 // atTail [F1215-32] pos 之後只有空白或標點：句尾.
@@ -1245,12 +1298,16 @@ func ReplaceDateWords(text string, now time.Time, date string) string {
 	b.WriteString(string(s.orig[last:]))
 	out := collapseSpaces(b.String())
 	// [F1215-24] 接回後自驗：按鈕日期 date 本身換得出 off，接回句卻不是 (off, DayOK)（被別的規則吃掉或又冒出線索）→
-	// 改成「date，」開頭、刪掉所有日期片段的句子；仍不成立就回原接法（不比原本更差）.
+	// 改成「date，」開頭、刪掉所有日期片段的句子；[F1215-50] 刪完殘字又黏成新線索（「31前幾天週三」刪完剩「31 週」）→
+	// 對接回句再刪一次片段，最多兩次；仍不成立就回原接法（不比原本更差）.
 	if off, ok := DateOnlyAt(date, now); ok {
 		if got, st := ParseDayAt(out, now); got != off || st != DayOK {
 			alt := collapseSpaces(date + "，" + stripFrags(s))
-			if got2, st2 := ParseDayAt(alt, now); got2 == off && st2 == DayOK {
-				return alt
+			for range 2 {
+				if got2, st2 := ParseDayAt(alt, now); got2 == off && st2 == DayOK {
+					return alt
+				}
+				alt = collapseSpaces(date + "，" + stripFrags(scanDays(alt, now)))
 			}
 		}
 	}

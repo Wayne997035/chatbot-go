@@ -204,6 +204,30 @@ func LooksLikeMealLog(text string) bool {
 	return false
 }
 
+// eatenVerbs [F1215-47] 明說已經吃過、喝過的字（eatVerbs 的完成式那幾個）.
+var eatenVerbs = []string{"吃了", "喝了", "吃完", "喝完", "吃過", "喝過"}
+
+// SaysEaten [F1215-47] 句子明說已經吃過或喝過（「午餐吃了牛肉麵」）：句中「明天」前面那段若這樣說，那段就是吃過的（決策 0183b061 例句）.
+func SaysEaten(text string) bool {
+	return containsAny(compact(text), eatenVerbs)
+}
+
+// HasMealContent [F1215-46] 去掉句首日期字、餐別詞與吃喝字之後還剩東西（可能是食物，交給 AI 判）；「午餐」「今天晚餐」只剩日期與餐別 = false.
+// 給「只記吃過的那段」用：切掉句中未來字之後只剩這種東西，整句就是計畫.
+func HasMealContent(text string) bool {
+	s := compact(text)
+	for _, d := range dayWords {
+		s = strings.TrimPrefix(s, d)
+	}
+	for _, w := range mealWords {
+		if rest, ok := strings.CutPrefix(s, w); ok {
+			s = rest
+			break
+		}
+	}
+	return hasFood(s)
+}
+
 // MentionsMeal [F1211-01] 句子任何位置提到吃喝就算（餐別詞、「吃」「喝」、「點了」「買了」），有沒有空白分隔、是不是問句都一樣.
 // 比 LooksLikeMealLog 寬：那支判整句是不是在記餐，餐別詞只認句首；這支給守門用，寧可多認也不要漏掉餐點.
 func MentionsMeal(text string) bool {

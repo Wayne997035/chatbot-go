@@ -73,7 +73,7 @@ func (h *WebhookHandler) answerStrengthSets(ctx context.Context, m *textMessage)
 	}
 	// 合併句不超過 router 的輸入上限（只回次數又被再問時，合併句會存回狀態、逐輪變長）；
 	// 截的是原句的尾巴，答案留著（沿用 truncateRunes，不另寫截斷）.
-	suffix := "（補充：" + m.text + "）"
+	suffix := "（補充：" + answerDonePart(m.text, h.dailyNow()) + "）" // [F1215-46] 回答裡「明天…」之後不算
 	// 答案已被 looksLikeNewTopic 限在 strengthSetsAnswerMaxRunes 以內，suffix 不會吃光預算.
 	combined := truncateRunes(p.Text, maxInputRunes-utf8.RuneCountInString(suffix)) + suffix
 	if !fitness.HasRecordSignal(combined) {

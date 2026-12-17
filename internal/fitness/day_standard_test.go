@@ -3,6 +3,7 @@ package fitness
 import (
 	"chatbot-go/internal/nutrition"
 	"fmt"
+	"math/rand"
 	"reflect"
 	"strings"
 	"testing"
@@ -419,6 +420,8 @@ var askCorpus = func() []askCorpusItem {
 		"上上個月28號跑步", "上上個月30號跑步", "幾日前晚上跑步 30分鐘", "12-10-2026 跑步", "2025年12/10跑步", "去年的12/10跑步",
 		"十來天前30分鐘", "前些週吃了火鍋", "前幾天深蹲 60公斤", "三天多前跑步30分鐘", "兩週半前跑步30分鐘",
 		"上週三、四跑步 30分鐘", "週一、三跑步 30分鐘", // [F1215-21]
+		"上週三到五跑步 30分鐘", "上週三/四跑步 30分鐘", "上週三，四跑步", "上週三 四跑步", "上週三-五跑步", "上週三四五跑步 30分鐘", // [F1215-48]
+		"12/9/10/11跑步 30分鐘", "12/9/99 跑步", // [F1215-49]
 	} {
 		items = append(items, askCorpusItem{text: s})
 	}
@@ -727,8 +730,15 @@ func TestParseDayMidFutureIsNote(t *testing.T) {
 	runDayAtCases(t, []dayAtCase{
 		{name: "今天 + 明天休息", text: "今天跑步30分鐘 明天休息", wantOffset: 0, wantStatus: DayOK},
 		{name: "昨天 + 明天", text: "昨天跑步 明天跑步", wantOffset: -1, wantStatus: DayOK},
-		{name: "明天要比賽", text: "跑步30分鐘 明天要比賽", wantStatus: DayNone},
-		{name: "明天繼續", text: "跑步 30 分鐘，明天繼續", wantStatus: DayNone},
+		// [F1215-47] 句中附註要有今天 / 過去的日期錨點（10c4920c A1「標準日期旁邊」）；沒錨點照舊是未來.
+		{name: "明天要比賽", text: "跑步30分鐘 明天要比賽", wantStatus: DayFuture, skipOffset: true},
+		{name: "明天繼續", text: "跑步 30 分鐘，明天繼續", wantStatus: DayFuture, skipOffset: true},
+		{name: "那明天", text: "那明天跑步30分鐘", wantStatus: DayFuture, skipOffset: true},
+		{name: "好 明天", text: "好 明天跑步30分鐘", wantStatus: DayFuture, skipOffset: true},
+		{name: "明天早上", text: "跑步30分鐘 明天早上", wantStatus: DayFuture, skipOffset: true},
+		{name: "明天表情", text: "跑步30分鐘明天😀", wantStatus: DayFuture, skipOffset: true},
+		{name: "明天做", text: "臥推 3組10下 明天做", wantStatus: DayFuture, skipOffset: true},
+		{name: "錨點 + 明天早上", text: "今天跑步30分鐘 明天早上再跑", wantOffset: 0, wantStatus: DayOK},
 		{name: "這週末要比賽", text: "昨天跑步 30分鐘 這週末要比賽", wantOffset: -1, wantStatus: DayOK},
 		// 負例：句首 / 句尾仍是未來；句首未來 + 日期仍衝突；線索照舊反問.
 		{name: "明天跑步", text: "明天跑步", wantStatus: DayFuture, skipOffset: true},
@@ -742,7 +752,7 @@ func TestParseDayMidFutureIsNote(t *testing.T) {
 // [F1215-33] N天後是未來說法（句首 = 未來、句中 = 附註），不是線索；「下個月10號」整段同下週類.
 func TestParseDayDaysLaterIsFuture(t *testing.T) {
 	runDayAtCases(t, []dayAtCase{
-		{name: "三天後比賽", text: "跑步 30分鐘 三天後比賽", wantStatus: DayNone},
+		{name: "三天後比賽", text: "跑步 30分鐘 三天後比賽", wantStatus: DayFuture, skipOffset: true}, // [F1215-47] 沒錨點
 		{name: "一週後比賽", text: "今天跑步30分鐘 一週後比賽", wantOffset: 0, wantStatus: DayOK},
 		{name: "下個月10號要比賽", text: "今天跑步 30分鐘 下個月10號要比賽", wantOffset: 0, wantStatus: DayOK},
 		{name: "三天後跑步", text: "三天後跑步", wantStatus: DayFuture, skipOffset: true},
@@ -786,6 +796,9 @@ func TestParseDayWeekdayListNoComma(t *testing.T) {
 	for _, text := range []string{
 		"上週三跟四跑步 30分鐘", "上週三和四跑步 30分鐘", "上週三及四跑步", "上週三或四跑步", "上週三四跑步",
 		"上週三、四下午跑步 30分鐘", "上禮拜三、四下班後跑步 30分鐘", "週一跟三跑步",
+		// [F1215-48] 範圍字、斜線、逗號、單一空白也是列舉 / 範圍（決策 987d1248 ①；security-engineer SE1215-R2-02）.
+		"上週三到五跑步 30分鐘", "上週三/四跑步 30分鐘", "上週三至五跑步", "上週三~五跑步", "上週三-五跑步", "上週三，四跑步", "上週三 四跑步",
+		"上週三四五跑步 30分鐘", "上週二三四跑步", "上週三四五六跑步", // 三個以上直接連寫
 	} {
 		t.Run(text, func(t *testing.T) {
 			if off, st := ParseDayAt(text, dayAtMon); st != DayVague || off != 0 {
@@ -799,7 +812,17 @@ func TestParseDayWeekdayListNoComma(t *testing.T) {
 		{name: "跟四個朋友", text: "上週三跟四個朋友跑步", wantOffset: -5, wantStatus: DayOK},
 		{name: "、五公里", text: "上週三、五公里慢跑", wantOffset: -5, wantStatus: DayOK},
 		{name: "、六點", text: "上週三、六點跑步", wantOffset: -5, wantStatus: DayOK},
+		{name: "到五點", text: "上週三到五點跑步", wantOffset: -5, wantStatus: DayOK}, // [F1215-48] 五點是時刻
+		{name: "一小時", text: "上週三 一小時跑步", wantOffset: -5, wantStatus: DayOK},
+		{name: "四十分鐘", text: "上週三四十分鐘跑步", wantOffset: -5, wantStatus: DayOK}, // 四十是數字，不是星期字
+		{name: "五點", text: "上週三五點跑步", wantOffset: -5, wantStatus: DayOK},
 	})
+	if got := DayCandidatesAt("上週三四五跑步", dayAtMon); len(got) < 3 || !reflect.DeepEqual(got[:3], []int{-5, -4, -3}) {
+		t.Errorf("DayCandidatesAt(上週三四五跑步) = %v, want first [-5 -4 -3]", got)
+	}
+	if got := DayCandidatesAt("上週三到五跑步", dayAtMon); len(got) < 2 || !reflect.DeepEqual(got[:2], []int{-5, -3}) {
+		t.Errorf("DayCandidatesAt(上週三到五跑步) = %v, want first [-5 -3]", got)
+	}
 }
 
 // [F1215-37] 句中提到的日子（列舉每一天、範圍兩端）排在按鈕最前面（決策 987d1248）.
@@ -892,7 +915,15 @@ func TestParseDaySlashRangeAsks(t *testing.T) {
 		// 後面接單位是次數 / 重量（決策 10c4920c 的理由：會撞 3組 8/10/12下），照舊記今天.
 		{name: "3組 8/10/12下", text: "臥推 3組 8/10/12下", wantStatus: DayNone},
 		{name: "8/10/12公斤", text: "8/10/12公斤", wantStatus: DayNone},
+		// [F1215-49] 斜線連串一段比一段大是範圍（security-engineer SE1215-R2-03）；變小是比值、接單位是次數.
+		{name: "12/9/10/11", text: "12/9/10/11跑步 30分鐘", wantStatus: DayVague},
+		{name: "12/9/99 兩位年", text: "12/9/99 跑步", wantStatus: DayVague}, // 9a830f41：斜線兩位年反問
+		{name: "配速 5/30/10/5", text: "跑步 30分鐘 配速 5/30/10/5", wantStatus: DayNone},
+		{name: "3組 8/10/12/14下", text: "臥推 3組 8/10/12/14下", wantStatus: DayNone},
 	})
+	if got := DayCandidatesAt("12/9/10/11跑步", dayAtMon); len(got) < 3 || !reflect.DeepEqual(got[:3], []int{-5, -4, -3}) {
+		t.Errorf("DayCandidatesAt(12/9/10/11跑步) = %v, want first [-5 -4 -3]", got)
+	}
 	if got := DayCandidatesAt("12/9／10跑步", dayAtMon); len(got) < 2 || !reflect.DeepEqual(got[:2], []int{-5, -4}) {
 		t.Errorf("DayCandidatesAt(12/9／10跑步) = %v, want first [-5 -4]", got)
 	}
@@ -909,15 +940,99 @@ func TestParseDayReviewHandoffPins(t *testing.T) {
 }
 
 // [F1215-44] 只拿掉句中的未來附註；句首 / 句尾的未來字原樣（那是真的計畫）.
-func TestFutureNotesRemoved(t *testing.T) {
-	for _, tt := range []struct{ text, want string }{
-		{"今天臥推 3組10下 明天再練腿", "今天臥推 3組10下   再練腿"},
-		{"明天跑步 30分鐘", "明天跑步 30分鐘"},
-		{"跑步 30分鐘 明天要比賽", "跑步 30分鐘   要比賽"}, // 明天後面還有字：句中附註（75e03ffc ②，ParseDayAt 記今天）
-		{"跑步 30分鐘 明天", "跑步 30分鐘 明天"},
+// TestDonePart [F1215-46] 只記做完的那段（決策 2a70fb42 ②）：從第一個句中未來字切開，前段去掉尾端空白與標點；句首 / 句尾的未來字不切.
+func TestDonePart(t *testing.T) {
+	for _, tt := range []struct {
+		text, want string
+		cut        bool
+	}{
+		{"今天臥推 3組10下 明天再練腿", "今天臥推 3組10下", true},
+		{"昨天去划船 兩組,明天再來兩組", "昨天去划船 兩組", true},
+		{"跑步 30分鐘 明天要比賽", "跑步 30分鐘 明天要比賽", false}, // [F1215-47] 前面沒有日期錨點：不是附註
+		{"那明天跑步30分鐘", "那明天跑步30分鐘", false},
+		{"今天休息 明天跑步 30分鐘", "今天休息", true},
+		{"今天游泳 1公里 後天再游", "今天游泳 1公里", true},
+		{"今天跑步30分鐘 這週五再跑", "今天跑步30分鐘", true}, // 時鐘週一：這週五未到 = 未來字
+		{"明天跑步 30分鐘", "明天跑步 30分鐘", false},
+		{"跑步 30分鐘 明天", "跑步 30分鐘 明天", false},
+		{"今天跑步30分鐘", "今天跑步30分鐘", false},
 	} {
-		if got := FutureNotesRemoved(tt.text, dayAtMon); got != tt.want {
-			t.Errorf("FutureNotesRemoved(%q) = %q, want %q", tt.text, got, tt.want)
+		if got, cut := DonePart(tt.text, dayAtMon); got != tt.want || cut != tt.cut {
+			t.Errorf("DonePart(%q) = (%q, %v), want (%q, %v)", tt.text, got, cut, tt.want, tt.cut)
+		}
+	}
+}
+
+// TestSplitAtFuture [F1215-46] 第一個不在句尾、前面有字的未來字切開；anchored = 前面有今天 / 過去的日期（句中附註）.
+func TestSplitAtFuture(t *testing.T) {
+	for _, tt := range []struct {
+		text, want      string
+		found, anchored bool
+	}{
+		{"今天跑步30分鐘 明天休息", "今天跑步30分鐘", true, true},
+		{"午餐吃了牛肉麵 明天再吃", "午餐吃了牛肉麵", true, false},
+		{"那明天跑步30分鐘", "那", true, false},
+		{"明天跑步 30分鐘", "明天跑步 30分鐘", false, false},
+		{"跑步 30分鐘 明天", "跑步 30分鐘 明天", false, false},
+	} {
+		got, found, anchored := SplitAtFuture(tt.text, dayAtMon)
+		if got != tt.want || found != tt.found || anchored != tt.anchored {
+			t.Errorf("SplitAtFuture(%q) = (%q, %v, %v), want (%q, %v, %v)", tt.text, got, found, anchored, tt.want, tt.found, tt.anchored)
+		}
+	}
+}
+
+// TestReplaceDateWordsRejoinsAgain [F1215-50] 接回自驗：刪掉日期片段後殘字黏成新線索（「31前幾天週三」刪完剩「31 週」）→ 再刪一次，
+// 每顆按鈕接回都是 (該日, DayOK)，不出第二張卡（reviewer r2 終止回報的觀察）；固定種子的亂拼句全部成立.
+func TestReplaceDateWordsRejoinsAgain(t *testing.T) {
+	check := func(text string) int {
+		bad := 0
+		for _, off := range DayCandidatesAt(text, dayAtMon) {
+			joined := ReplaceDateWords(text, dayAtMon, mdText(dayAtMon, off))
+			if got, st := ParseDayAt(joined, dayAtMon); got != off || st != DayOK {
+				bad++
+				if bad == 1 {
+					t.Errorf("ReplaceDateWords(%q, %s) = %q -> (%d, %d), want (%d, DayOK)", text, mdText(dayAtMon, off), joined, got, st, off)
+				}
+			}
+		}
+		return bad
+	}
+	if _, st := ParseDayAt("三天後 31前幾天週三三天後飯", dayAtMon); st != DayVague {
+		t.Fatalf("status = %d, want DayVague", st)
+	}
+	check("三天後 31前幾天週三三天後飯")
+	toks := []string{"三天後", "前幾天", "週三", "31", "今天", "昨天", "明天", "上週", "12/9", "3", "飯", "跑步", "30分鐘", " ", "，", "1/5", "下週三", "這週五", "兩週前", "號", "三", "天", "前", "後"}
+	r := rand.New(rand.NewSource(1215))
+	badSentences := 0
+	for range 20000 {
+		var b strings.Builder
+		for range 3 + r.Intn(6) {
+			b.WriteString(toks[r.Intn(len(toks))])
+		}
+		if text := b.String(); func() bool { _, st := ParseDayAt(text, dayAtMon); return st == DayVague }() && check(text) > 0 {
+			badSentences++
+		}
+	}
+	if badSentences > 0 {
+		t.Errorf("random sentences with a bad button: %d, want 0", badSentences)
+	}
+}
+
+// TestSplitAtWeekNote [F1215-46] 句中「下週X / 下個月10號」附註（前面有字、不在句尾）之前那段；句首 / 句尾的不切.
+func TestSplitAtWeekNote(t *testing.T) {
+	for _, tt := range []struct {
+		text, want string
+		found      bool
+	}{
+		{"昨天跑步30分鐘 下週三跑5公里", "昨天跑步30分鐘", true},
+		{"前幾天 下週要比賽 跑步 30分鐘", "前幾天", true},
+		{"今天跑步 30分鐘 下個月10號要比賽", "今天跑步 30分鐘", true},
+		{"下週要比賽 跑步30分鐘", "下週要比賽 跑步30分鐘", false},
+		{"跑步30分鐘 下週三", "跑步30分鐘 下週三", false},
+	} {
+		if got, found := SplitAtWeekNote(tt.text, dayAtMon); got != tt.want || found != tt.found {
+			t.Errorf("SplitAtWeekNote(%q) = (%q, %v), want (%q, %v)", tt.text, got, found, tt.want, tt.found)
 		}
 	}
 }

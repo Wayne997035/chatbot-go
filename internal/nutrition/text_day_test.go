@@ -183,3 +183,39 @@ func TestTextPromptPortionClarifyRule(t *testing.T) {
 		t.Error("no-clarify prompt must still forbid asking")
 	}
 }
+
+// TestHasMealContent [F1215-46] 切掉句中未來字之後只剩日期與餐別 = 沒有吃過的東西可記；其餘（含「沒吃」）交給 AI 判.
+func TestHasMealContent(t *testing.T) {
+	for _, tt := range []struct {
+		text string
+		want bool
+	}{
+		{"午餐", false},
+		{"今天晚餐", false},
+		{"昨天 早餐", false},
+		{"今天吃了便當", true},
+		{"便當", true},
+		{"午餐沒吃", true},
+	} {
+		if got := HasMealContent(tt.text); got != tt.want {
+			t.Errorf("HasMealContent(%q) = %v, want %v", tt.text, got, tt.want)
+		}
+	}
+}
+
+// TestSaysEaten [F1215-47] 明說已經吃過喝過（吃了 / 喝了 / 吃完 / 喝完 / 吃過 / 喝過）；「吃牛肉麵」「沒吃」不算.
+func TestSaysEaten(t *testing.T) {
+	for _, tt := range []struct {
+		text string
+		want bool
+	}{
+		{"午餐吃了牛肉麵", true},
+		{"珍奶 喝完了", true},
+		{"晚餐吃牛肉麵", false},
+		{"午餐沒吃", false},
+	} {
+		if got := SaysEaten(tt.text); got != tt.want {
+			t.Errorf("SaysEaten(%q) = %v, want %v", tt.text, got, tt.want)
+		}
+	}
+}

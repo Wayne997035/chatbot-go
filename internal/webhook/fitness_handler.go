@@ -314,6 +314,12 @@ func (h *WebhookHandler) handleWorkoutText(ctx context.Context, userID, text, re
 			h.rejectDay(ctx, replyToken, text, day)
 			return true
 		}
+		// [F1215-46] 只記做完的那段：「跑步 30 分鐘，明天繼續」只拿「跑步 30 分鐘」；那段規則記不起來就交給後面的步驟（它們同樣只看這段）.
+		if done, cut := workoutDone(text, h.dailyNow()); cut {
+			if parsed = fitness.Parse(done); !ruleRecordable(parsed) {
+				return false
+			}
+		}
 		// [F1214-48] 帶著原句有沒有講日期（含今天）
 		wd := workoutDay{offset: offset, stated: day == fitness.DayOK}
 		h.recordWorkout(ctx, userID, replyToken, parsed, workout.SourceText, wd)
@@ -387,6 +393,7 @@ func (h *WebhookHandler) handlePendingDuration(ctx context.Context, userID, text
 		_ = h.line.ReplyText(ctx, replyToken, "已取消")
 		return
 	}
+	text = answerDonePart(text, h.dailyNow()) // [F1215-46] 「昨天 30分鐘 明天 5公里」只記昨天 30 分鐘；日期也只看這段
 	parsed := fitness.Parse(text)
 	if !parsed.HasAmount() {
 		_ = h.line.ReplyText(ctx, replyToken, "請輸入時間或距離，例如「30分鐘」「1小時」「5公里」", durationQuickReplies(state.Workout.Activity)...)

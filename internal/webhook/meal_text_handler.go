@@ -216,7 +216,9 @@ func (h *WebhookHandler) handleTextMeal(ctx context.Context, userID, text, reply
 		return false
 	}
 	// [F34-20] 願望／計畫句（「我想吃牛肉麵」「明天中午要吃便當」）不記：不呼叫 AI、不計額度、不開狀態；位置在 AI 之前.
-	if looksLikePlanAt(text, h.dailyNow()) { // [F1215-44] 「午餐吃了牛肉麵 明天再吃」的明天是附註，照記
+	// [F1215-46] 只記吃過的那段：「今天吃了便當 明天吃牛肉麵」只拿「今天吃了便當」估算與存；「午餐 明天 吃雞腿便當」切完只剩餐別 = 計畫.
+	done, plan := mealDonePart(text, h.dailyNow())
+	if plan {
 		_ = h.line.ReplyText(ctx, replyToken, planReply)
 		return true
 	}
@@ -228,10 +230,10 @@ func (h *WebhookHandler) handleTextMeal(ctx context.Context, userID, text, reply
 		return true
 	}
 	// [F34-24] 10 分鐘內重送同一則：提醒已記過、不重複記；同樣在 AI 之前，不花估算額度.
-	if h.replyIfResend(ctx, userID, text, replyToken) {
+	if h.replyIfResend(ctx, userID, done, replyToken) {
 		return true
 	}
-	// [F1214-23] 日期由程式決定：沒說清楚 / 兩個日期 / 太舊都在 AI 與估算額度之前處理掉.
+	// [F1214-23] 日期由程式決定：沒說清楚 / 兩個日期 / 太舊都在 AI 與估算額度之前處理掉；[F1215-46] 日期照整句判（未來字之後還寫了別天 → 照舊一句兩日拒收）.
 	dayOffset, programDay, handled := h.mealDayGate(ctx, userID, text, replyToken)
 	if handled {
 		return true
@@ -240,7 +242,7 @@ func (h *WebhookHandler) handleTextMeal(ctx context.Context, userID, text, reply
 	if !ai.CanSpend(ctx, false) {
 		return false
 	}
-	est, ok := h.estimateText(ctx, userID, text, replyToken, true)
+	est, ok := h.estimateText(ctx, userID, done, replyToken, true)
 	if !ok {
 		return true
 	}
@@ -255,7 +257,7 @@ func (h *WebhookHandler) handleTextMeal(ctx context.Context, userID, text, reply
 		h.replyMealTooOld(ctx, replyToken)
 		return true
 	}
-	return h.routeTextEstimate(ctx, userID, text, replyToken, explicit, est)
+	return h.routeTextEstimate(ctx, userID, done, replyToken, explicit, est)
 }
 
 // multiMealTooOld [F1214-39] 多餐（AI 原始 ≥2 餐）有一餐太舊.
@@ -378,7 +380,7 @@ func (h *WebhookHandler) answerMealClarify(ctx context.Context, userID, text, re
 	if p == nil || h.nutrition == nil || looksLikeNewTopic(text, maxClarifyAnswerRunes) {
 		return false
 	}
-	combined := p.Text + "（補充：" + text + "）"
+	combined := p.Text + "（補充：" + answerDonePart(text, h.dailyNow()) + "）" // [F1215-46] 補充裡「明天…」之後不算
 	// [F1214-24] 判別鍵只看合併後句子的 ParseDayAt（PendingMeal 沒有日期來源旗標）.
 	dayOffset, programDay, handled := h.mealDayGate(ctx, userID, combined, replyToken)
 	if handled {
@@ -799,7 +801,8 @@ func (h *WebhookHandler) cancelRecentMeal(ctx context.Context, userID, replyToke
 // addToRecentMeal 「再加一顆滷蛋」：加到剛記的那餐；30 分鐘內沒有記錄就記成新的一筆.
 func (h *WebhookHandler) addToRecentMeal(ctx context.Context, userID, food, replyToken string) {
 	// [F34-20] 「再加明天的便當」是計畫句：同 handleTextMeal，不呼叫 AI、不改任何一筆.
-	if looksLikePlanAt(food, h.dailyNow()) { // [F1215-44]
+	food, plan := mealDonePart(food, h.dailyNow()) // [F1215-46]
+	if plan {
 		_ = h.line.ReplyText(ctx, replyToken, planReply)
 		return
 	}
