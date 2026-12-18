@@ -101,8 +101,9 @@ const maxQuestionPlaces = 5
 
 // ForQuestion [F1215-62] 問題裡提到的官方鄉鎮（士林、內湖、台北市大安區…）各自的天氣摘要，最多 maxQuestionPlaces 個；
 // 沒提到任何官方地名、或讀不到時回空字串（呼叫端改帶上次查詢的地點）. 地名只比對本地官方清單，不送地名服務.
+// [F1215-63] 句中沒有天氣字眼就不算「問到地點的天氣」：「我要怎麼成功減重」「永和豆漿熱量」的成功、永和是同形字，不帶那裡的天氣.
 func (u *UserLocations) ForQuestion(ctx context.Context, question string) string {
-	if u == nil || u.lookup == nil || u.lookup.weatherRepo == nil {
+	if u == nil || u.lookup == nil || u.lookup.weatherRepo == nil || !MentionsWeather(question) {
 		return ""
 	}
 	candidates, err := u.lookup.weatherRepo.FindAllDistricts(ctx)

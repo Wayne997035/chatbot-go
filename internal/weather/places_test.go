@@ -60,6 +60,47 @@ func TestForQuestionUsesPlacesInQuestion(t *testing.T) {
 	}
 }
 
+// [F1215-63] 沒有天氣字眼的問題不算問到地點的天氣：成功、永和、大同、清水是同形字（reviewer s1215b R3-01）.
+func TestForQuestionNeedsWeatherWord(t *testing.T) {
+	entries := append(
+		taipeiEntries(),
+		weatherstore.DistrictEntry{City: "台東縣", District: "成功鎮"},
+		weatherstore.DistrictEntry{City: "新北市", District: "永和區"},
+		weatherstore.DistrictEntry{City: "台北市", District: "大同區"},
+		weatherstore.DistrictEntry{City: "台中市", District: "清水區"},
+	)
+	u := NewUserLocations(nil, NewLookup(&placesRepo{entries: entries}, nil, 60))
+	ctx := context.Background()
+	for _, q := range []string{"我要怎麼成功減重", "永和豆漿熱量", "大同電鍋煮飯要加多少水", "清水煮蛋熱量", "士林夜市有什麼好吃的"} {
+		if got := u.ForQuestion(ctx, q); got != "" {
+			t.Errorf("%q has no weather word, must not carry a place forecast: %s", q, got)
+		}
+	}
+	for q, want := range map[string]string{
+		"士林明天會下雨嗎": "台北市士林區", "永和天氣如何": "新北市永和區", "成功鎮現在幾度": "台東縣成功鎮",
+		// spec-verifier s1215b r3fix 第 5 條：不含「天氣」兩字的常見問法也算問天氣.
+		"士林會冷嗎": "台北市士林區", "內湖要帶傘嗎": "台北市內湖區", "士林颱風影響大嗎": "台北市士林區",
+		"士林氣象": "台北市士林區", "士林預報": "台北市士林區", "士林濕度": "台北市士林區",
+	} {
+		if got := u.ForQuestion(ctx, q); !strings.Contains(got, want) {
+			t.Errorf("%q asks the weather of %s: %s", q, want, got)
+		}
+	}
+	for _, q := range []string{"士林夜市很熱門嗎", "內湖哪裡有冷凍水餃"} {
+		if got := u.ForQuestion(ctx, q); got != "" {
+			t.Errorf("%q is not a weather question: %s", q, got)
+		}
+	}
+}
+
+// [F1215-64] 地名與查天氣用語同字同長時地名勝：用語表裡就算混進一個地名，句中的地名也不會被當成用語吃掉.
+func TestScanPrefersPlaceOverSameFiller(t *testing.T) {
+	tokens, only := scanWith("士林天氣", taipeiEntries(), []string{"士林", "天氣"})
+	if !only || len(tokens) != 1 || tokens[0].Name != "士林" {
+		t.Errorf("tokens = %+v only = %v, want the place 士林 kept", tokens, only)
+	}
+}
+
 // [F1215-62] 上次查詢的地點那一行要寫明「不一定是這次問的地點」：問答以前把它當成唯一的天氣資料.
 func TestForUserSaysItIsTheLastQueriedPlace(t *testing.T) {
 	ctx := context.Background()

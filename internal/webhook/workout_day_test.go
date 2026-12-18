@@ -603,6 +603,8 @@ func TestAnswerOnlyDonePart(t *testing.T) {
 	})
 	// [F1215-54] 「多久呢」的回答：未來字前面沒有日期錨點 = 之後的計畫，不記（決策 94d9db97，同 0c097103 回到 e4c940c）.
 	// [F1215-58] 中間多一個下週附註也一樣是計畫，不切成「30分鐘」記今天（security-engineer s1215b SE1215B-R2-02）.
+	// 守 F1215-58 的是「30分鐘 下週三再游 明天繼續」（與前三列）：還原 answerCut 的錨點判斷，這幾列會紅.
+	// 「30分鐘 下週三 明天早上」只守結果（不記），不守 F1215-58 也不守後段有日期那條 —— 兩者還原都照樣綠（testing-reality-checker s1215b TRC-S1215B-R3-02）.
 	for _, a := range []string{"30分鐘 明天繼續", "30分鐘 明天早上", "30分鐘 後天下午", "30分鐘 下週三 明天早上", "30分鐘 下週三再游 明天繼續"} {
 		t.Run("duration/"+a, func(t *testing.T) {
 			f := putWorkoutState(t, swim())

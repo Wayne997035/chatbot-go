@@ -14,13 +14,24 @@ const maxPlaceForecasts = 5
 // tooManyPlacesNote [F1215-61] 地點超過上限時附在最後一行.
 const tooManyPlacesNote = "一次最多查 5 個地點，其餘請分開傳"
 
-// replyPlacesInText [F1215-60][F1215-61] 用原句裡的官方鄉鎮名回天氣（只走本地官方清單，不送地名服務，決策 ca1567e6）.
-// onlyPlaces：句子必須只有地名（AI 判意圖之前的單打地名）；否則句中任何官方地名都算（AI 已判成查天氣）.
-// 一個地名 → 照 replyWeatherQuery 的精確 → 模糊（同名多處出候選卡）；兩個以上 → 各地點的天氣合成一則（上限 maxPlaceForecasts）.
-// 回傳 true 表示已回覆.
-func (h *WebhookHandler) replyPlacesInText(ctx context.Context, userID, text, replyToken string, onlyPlaces bool) bool {
-	tokens, only := h.placeTokens(ctx, text)
-	if len(tokens) == 0 || onlyPlaces && !only {
+// placeScope 原句裡哪些官方地名算數.
+type placeScope int
+
+const (
+	// placesOnlyMessage [F1215-60] 整句只有地名與分隔字（AI 判意圖之前的單打地名）.
+	placesOnlyMessage placeScope = iota
+	// placesInWeatherQuery [F1215-64] 整句只有地名、分隔字與查天氣用語，且有天氣字眼（AI 不可用時的退路）.
+	placesInWeatherQuery
+	// placesAnywhere [F1215-61] 句中任何官方地名（AI 已判成查天氣）.
+	placesAnywhere
+)
+
+// replyPlacesInText [F1215-60][F1215-61] 用原句裡的官方鄉鎮名回天氣（只走本地官方清單，不送地名服務，決策 ca1567e6）；
+// 哪些地名算數看 scope. 一個地名 → 照 replyWeatherQuery 的精確 → 模糊（同名多處出候選卡）；兩個以上 → 各地點的天氣合成一則
+// （上限 maxPlaceForecasts）. 回傳 true 表示已回覆.
+func (h *WebhookHandler) replyPlacesInText(ctx context.Context, userID, text, replyToken string, scope placeScope) bool {
+	tokens := h.placeTokens(ctx, text, scope)
+	if len(tokens) == 0 {
 		return false
 	}
 	if len(tokens) == 1 {
@@ -29,17 +40,24 @@ func (h *WebhookHandler) replyPlacesInText(ctx context.Context, userID, text, re
 	return h.replyManyPlaces(ctx, userID, replyToken, tokens)
 }
 
-// placeTokens 原句裡的官方地名（去重）；官方清單讀不到或沒有天氣資料庫時回空.
-func (h *WebhookHandler) placeTokens(ctx context.Context, text string) ([]weather.PlaceMatch, bool) {
+// placeTokens 原句裡依 scope 算數的官方地名（去重）；不合 scope、官方清單讀不到或沒有天氣資料庫時回空.
+func (h *WebhookHandler) placeTokens(ctx context.Context, text string, scope placeScope) []weather.PlaceMatch {
 	if h.weatherRepo == nil {
-		return nil, false
+		return nil
 	}
 	candidates, err := h.weatherRepo.FindAllDistricts(ctx)
 	if err != nil {
 		slog.ErrorContext(ctx, "find all districts", "error", err)
-		return nil, false
+		return nil
 	}
-	return weather.FindPlaces(text, candidates)
+	if scope == placesInWeatherQuery {
+		return weather.WeatherQueryPlaces(text, candidates)
+	}
+	tokens, only := weather.FindPlaces(text, candidates)
+	if scope == placesOnlyMessage && !only {
+		return nil
+	}
+	return tokens
 }
 
 // replyManyPlaces [F1215-61] 兩個以上地名：依出現順序查每個鄉鎮的天氣，合成一則回覆.

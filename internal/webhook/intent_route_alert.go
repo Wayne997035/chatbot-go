@@ -184,7 +184,7 @@ func (h *WebhookHandler) intentWeatherQuery(ctx context.Context, m *textMessage,
 	// [F302-01] 與 router.go 對原文的轉換相同（臺→台），否則 AI 回「臺北」時比不上已轉換的 m.text.
 	place = strings.ReplaceAll(strings.TrimSpace(place), "臺", "台")
 	// [F1215-61] 原句有兩個以上官方地名、AI 的地名只涵蓋其中一個（「士林跟內湖的天氣」AI 只抽「士林」或抽成「士林跟內湖」）→ 每個都回.
-	if tokens, _ := h.placeTokens(ctx, m.text); len(tokens) >= 2 && placesCovered(tokens, place) <= 1 &&
+	if tokens := h.placeTokens(ctx, m.text, placesAnywhere); len(tokens) >= 2 && placesCovered(tokens, place) <= 1 &&
 		h.replyManyPlaces(ctx, m.userID, m.replyToken, tokens) {
 		return true
 	}
@@ -196,7 +196,7 @@ func (h *WebhookHandler) intentWeatherQuery(ctx context.Context, m *textMessage,
 		return true
 	}
 	// [F1215-61] AI 的地名查不到或不在原文 → 退回原句裡的官方地名（只走本地官方清單，不送地名服務）；都沒有才交給問答.
-	return h.replyPlacesInText(ctx, m.userID, m.text, m.replyToken, false)
+	return h.replyPlacesInText(ctx, m.userID, m.text, m.replyToken, placesAnywhere)
 }
 
 // placesCovered AI 抽出的地名涵蓋了幾個原句官方地名.

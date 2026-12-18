@@ -13,8 +13,52 @@ func FindPlaces(text string, candidates []DistrictEntry) ([]PlaceMatch, bool) {
 	return distinctPlaces(tokens), only
 }
 
-// placeListSeparators [F1215-60] 只有地名的訊息裡，地名之間允許出現的字（「士林 內湖」「士林、內湖」「士林跟內湖」）.
-const placeListSeparators = " 　、,，/／跟和與与及"
+// placeListSeparators [F1215-60] 只有地名的訊息裡，地名之間允許出現的字（「士林 內湖」「士林、內湖」「士林跟內湖」）；
+// [F1215-65] 手機上換行分隔的「士林\n內湖」也是只有地名.
+const placeListSeparators = " 　、,，/／跟和與与及\n\r\t"
+
+// weatherWords [F1215-63][F1215-64] 句子明說在問天氣的字眼（封閉清單）. 冷、熱只收問句寫法（會冷、冷不冷），
+// 不收單字 —— 「熱量」「熱門」「冷凍」不是問天氣. 不在清單的問法（「士林會不會很悶」）問答照舊帶上次查詢的地點那一行
+// （已標明不一定是這次問的），規則 5 禁止拿它代替，會請使用者單獨傳地名.
+var weatherWords = []string{
+	"天氣", "下雨", "降雨", "氣溫", "溫度", "幾度", "預報", "氣象", "濕度", "紫外線", "颱風", "寒流", "下雪", "降溫", "帶傘",
+	"會冷", "冷不冷", "會熱", "熱不熱",
+}
+
+// MentionsWeather 句中有 weatherWords 任一個.
+func MentionsWeather(text string) bool {
+	for _, w := range weatherWords {
+		if strings.Contains(text, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// weatherQueryWords [F1215-64] 查天氣句型裡，地名與分隔字以外允許出現的字詞（閉集）. 句子只要多一個不在這裡的字，
+// 就不是單純查天氣（「我在內湖 體溫幾度算發燒」「天氣好冷 士林有什麼好吃的」），AI 不可用時不搶，交給問答.
+// 地名與用語同字、同長時地名勝（scanWith 先登記地名，同分同 token 數不覆寫）；用語 NEVER 收「地名 + 別的字」這種會整段吞掉地名的寫法.
+var weatherQueryWords = []string{
+	"天氣", "下雨", "降雨", "降雨機率", "機率", "氣溫", "溫度", "幾度", "預報", "天氣預報", "氣象", "濕度", "紫外線", "颱風", "寒流",
+	"下雪", "降溫", "帶傘", "會冷", "冷不冷", "會熱", "熱不熱",
+	"的", "得", "嗎", "呢", "啊", "呀", "吧", "喔", "?", "？", "!", "！", "。", "~", "～",
+	"如何", "怎樣", "怎麼樣", "好嗎", "會", "會不會", "要", "有沒有", "多少", "給我", "告訴我", "查", "查詢", "查一下", "看", "看一下",
+	"請問", "請", "幫我", "我要", "我想", "想", "知道", "都", "一下",
+	"今天", "明天", "後天", "現在", "今日", "明日", "這週", "本週", "週末", "早上", "中午", "下午", "晚上", "今晚", "明早",
+}
+
+// WeatherQueryPlaces [F1215-64] 句子只由官方地名、分隔字與查天氣用語組成，且有天氣字眼 → 句中的官方地名（去重、依出現順序）；
+// 否則 nil. AI 不可用時的退路只接這種句子（「士林內湖得天氣如何」「今天士林會下雨嗎」）.
+func WeatherQueryPlaces(text string, candidates []DistrictEntry) []PlaceMatch {
+	if !MentionsWeather(text) {
+		return nil
+	}
+	tokens, onlyWeatherQuery := scanWith(text, candidates, weatherQueryWords)
+	if !onlyWeatherQuery {
+		return nil
+	}
+	return distinctPlaces(tokens)
+}
 
 // PlaceMatch 句中找到的一個官方地名寫法，與它對得上的鄉鎮（同名鄉鎮在不同縣市時有多筆）.
 type PlaceMatch struct {
@@ -39,7 +83,17 @@ func aliasIndex(candidates []DistrictEntry) (byAlias map[string][]DistrictEntry,
 // scanPlaces [F1215-60] 句中的官方鄉鎮名（依出現順序）.
 // onlyPlaces = 句子只由地名與 placeListSeparators 組成，且至少一個地名.
 func scanPlaces(text string, candidates []DistrictEntry) (tokens []PlaceMatch, onlyPlaces bool) {
+	return scanWith(text, candidates, nil)
+}
+
+// scanWith 同 scanPlaces，另外允許 fillers 裡的字詞（不算地名）出現在句中；onlyPlaces 改成「只由地名、分隔字與 fillers 組成」.
+func scanWith(text string, candidates []DistrictEntry, fillers []string) (tokens []PlaceMatch, onlyPlaces bool) {
 	byAlias, longest := aliasIndex(candidates)
+	isFiller := make(map[string]bool, len(fillers))
+	for _, w := range fillers {
+		isFiller[w] = true
+		longest = max(longest, utf8.RuneCountInString(w))
+	}
 	rs := []rune(NormalizePlace(text))
 	// 整句一起切（不從左貪心）：「獅潭和平鎮」要切成 獅潭 /和/ 平鎮，而不是先吃掉「和平」剩一個「鎮」.
 	// cost[i] = 前 i 字裡沒被地名或分隔字涵蓋的字數（越少越好）；同分取地名數少的（偏好較長的全名：「台北士林」一個，不拆成兩個）.
@@ -63,9 +117,14 @@ func scanPlaces(text string, candidates []DistrictEntry) (tokens []PlaceMatch, o
 		if cost[i] == inf {
 			continue
 		}
-		for l := 2; l <= min(longest, n-i); l++ {
-			if es, ok := byAlias[string(rs[i:i+l])]; ok {
-				relax(i+l, cost[i], count[i]+1, back{from: i, tok: &PlaceMatch{Name: string(rs[i : i+l]), Entries: es}})
+		for l := 1; l <= min(longest, n-i); l++ {
+			w := string(rs[i : i+l])
+			// 地名先登記：與用語同字同長時 relax 不覆寫，地名勝（TestScanPrefersPlaceOverSameFiller）.
+			if es, ok := byAlias[w]; ok {
+				relax(i+l, cost[i], count[i]+1, back{from: i, tok: &PlaceMatch{Name: w, Entries: es}})
+			}
+			if isFiller[w] {
+				relax(i+l, cost[i], count[i]+1, back{from: i})
 			}
 		}
 		extra := 1

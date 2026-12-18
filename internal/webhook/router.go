@@ -269,22 +269,10 @@ func (h *WebhookHandler) stepWeather(ctx context.Context, m *textMessage) bool {
 	if h.replyWeatherQuery(ctx, m.userID, m.text, m.replyToken, geocodeOff) {
 		return true
 	}
-	// [F1215-61] AI 不可用（限流、逾時、地名不合格整筆作廢）時「士林內湖的天氣如何」整句比不到：句中明說天氣才用句中的官方地名回；
-	// 沒有天氣字眼的句子（「我住在士林」）不搶，照舊往後交給問答.
-	return mentionsWeather(m.text) && h.replyPlacesInText(ctx, m.userID, m.text, m.replyToken, false)
-}
-
-// weatherWords [F1215-61] 句子明說在問天氣的字眼.
-var weatherWords = []string{"天氣", "下雨", "降雨", "氣溫", "溫度", "幾度"}
-
-// mentionsWeather 句中有 weatherWords 任一個.
-func mentionsWeather(text string) bool {
-	for _, w := range weatherWords {
-		if strings.Contains(text, w) {
-			return true
-		}
-	}
-	return false
+	// [F1215-61] AI 不可用（限流、逾時、地名不合格整筆作廢）時「士林內湖的天氣如何」整句比不到 → 用句中的官方地名回.
+	// [F1215-64] 只接「整句只由官方地名、分隔字與查天氣用語組成、且有天氣字眼」的句子；多一個別的字就不是單純查天氣
+	// （「我在內湖 體溫幾度算發燒」「天氣好冷 士林有什麼好吃的」「我住在士林」），不搶，照舊往後交給問答.
+	return h.replyPlacesInText(ctx, m.userID, m.text, m.replyToken, placesInWeatherQuery)
 }
 
 // stepPlaceOnly [F1215-60] 整句只由官方縣市鄉鎮名（與分隔字）組成 → 不經 AI 直接回天氣；這種訊息只有查天氣一種意思，
@@ -294,7 +282,7 @@ func (h *WebhookHandler) stepPlaceOnly(ctx context.Context, m *textMessage) bool
 	if n < minPlaceQueryRunes || n > maxPlaceQueryRunes {
 		return false
 	}
-	return h.replyPlacesInText(ctx, m.userID, m.text, m.replyToken, true)
+	return h.replyPlacesInText(ctx, m.userID, m.text, m.replyToken, placesOnlyMessage)
 }
 
 // stepWorkout [F36-05] 規則優先：走到這裡代表 keyword 步驟的 handleWorkoutText 沒接住.

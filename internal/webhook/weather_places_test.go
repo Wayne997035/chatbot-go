@@ -6,6 +6,7 @@ import (
 	"chatbot-go/internal/region"
 	weatherstore "chatbot-go/internal/storage/database/weather"
 	"chatbot-go/internal/weather"
+	"context"
 	"encoding/json"
 	"math/rand"
 	"os"
@@ -77,6 +78,8 @@ func TestPlaceOnlyRepliesWeatherWithoutAI(t *testing.T) {
 		{"士林、內湖", []string{"士林區", "內湖區"}},
 		{"士林跟內湖", []string{"士林區", "內湖區"}},
 		{"士林內湖", []string{"士林區", "內湖區"}},
+		{"士林\n內湖", []string{"士林區", "內湖區"}},   // [F1215-65] 手機換行分隔
+		{"士林\r\n內湖", []string{"士林區", "內湖區"}}, // [F1215-65]
 	} {
 		t.Run(tc.text, func(t *testing.T) {
 			f := newPlacesFixture(t, answerJSON("none", "", "low"), true)
@@ -245,11 +248,11 @@ func TestCorpusSentencesNotTakenAsPlaces(t *testing.T) {
 		if r.WantIntent == intent.WeatherQuery {
 			continue
 		}
-		tokens, only := scanPlaces(r.Text, entries)
+		_, only := scanPlaces(r.Text, entries)
 		if only {
 			t.Errorf("%s %q (want %s) would be answered as a place-only weather query", r.ID, r.Text, r.WantIntent)
 		}
-		if mentionsWeather(r.Text) && len(tokens) > 0 {
+		if len(weather.WeatherQueryPlaces(r.Text, entries)) > 0 {
 			t.Errorf("%s %q (want %s) would be taken by the no-AI weather fallback", r.ID, r.Text, r.WantIntent)
 		}
 	}
@@ -271,7 +274,7 @@ func TestChatWithPlacesNotTaken(t *testing.T) {
 		if only {
 			t.Errorf("%q is a chat sentence but scanned as place-only (tokens %v)", text, tokens)
 		}
-		if mentionsWeather(text) {
+		if weather.MentionsWeather(text) {
 			t.Errorf("%q must not carry a weather word (fix the list)", text)
 		}
 	}
@@ -374,6 +377,65 @@ func TestPlacesRandomized(t *testing.T) {
 		}
 		if len(f.qa.asked) != 0 || len(f.api.replies) != 1 {
 			t.Errorf("#%d %q: asked=%d replies=%d", i, text, len(f.qa.asked), len(f.api.replies))
+		}
+	}
+}
+
+// [F1215-64] AI 不可用時的退路只接單純查天氣的句子：有天氣字眼、但還講了別的事（發燒、重訓、找吃的）→ 不回天氣，交給問答
+// （security-engineer SE1215B-R3-01、testing-reality-checker TRC-S1215B-R3-03）；事故原句照回各地天氣.
+func TestWeatherFallbackOnlyTakesWeatherQueries(t *testing.T) {
+	entries := allTownshipEntries()
+	for _, text := range []string{
+		"我在內湖 體溫幾度算發燒", "外面下雨 在內湖健身房深蹲60公斤5組", "下雨天在內湖健身房臥推50公斤3組10下",
+		"天氣好 下午去內湖騎腳踏車", "士林今天下雨 在家做伏地挺身", "深蹲60公斤 士林今天下雨",
+		"天氣好冷 士林有什麼好吃的", "冷死了 內湖有健身房嗎 天氣", "天氣冷 午餐在士林吃了薑母鴨",
+		// 整句只由地名與查天氣用語組成、但沒有天氣字眼 → 沒說要查天氣，不搶（spec-verifier s1215b r3fix r2 第 1 條）.
+		"請問士林", "我想知道士林嗎", "士林呢", "我要看士林", "我想成功", "士林會不會", "請問內湖有沒有", "我要永和",
+	} {
+		f := newPlacesFixtureWith(t, "", false, entries)
+		f.h.handleTextMessage(context.Background(), "U1", text, "tok")
+		for _, r := range f.api.replies {
+			if b, _ := json.Marshal(r); strings.Contains(string(b), "降雨機率") {
+				t.Errorf("%q is not just a weather query, must not reply a forecast: %.160s", text, b)
+			}
+		}
+	}
+	for text, want := range map[string][]string{
+		"士林內湖得天氣如何":   {"士林區", "內湖區"},
+		"士林跟內湖得天氣都給我": {"士林區", "內湖區"},
+		"今天士林會下雨嗎":    {"士林區"},
+		"內湖明天天氣怎麼樣？":  {"內湖區"},
+		"士林\n內湖的天氣預報": {"士林區", "內湖區"},
+		// spec-verifier s1215b r3fix 第 3、5 條:現況回天氣的說法照收,不含「天氣」兩字的常見問法也收.
+		"請問士林天氣": {"士林區"},
+		"查詢士林天氣": {"士林區"},
+		"士林天氣好嗎": {"士林區"},
+		"士林會冷嗎":  {"士林區"},
+		"內湖要帶傘嗎": {"內湖區"},
+	} {
+		f := newPlacesFixtureWith(t, "", false, entries)
+		mustContain(t, f.say(t, text), append([]string{"降雨機率"}, want...)...)
+	}
+}
+
+// [F1215-64] 查天氣用語 NEVER 吃掉官方地名：全台每個鄉鎮寫法接查天氣句，都要切出那個鄉鎮.
+func TestEveryTownshipWritingSurvivesWeatherWords(t *testing.T) {
+	entries := allTownshipEntries()
+	for _, county := range region.Counties {
+		for _, town := range region.Townships(county) {
+			for _, w := range townshipWritings(county, town) {
+				for _, text := range []string{w + "天氣", "今天" + w + "會下雨嗎", w + "的天氣如何"} {
+					found := false
+					for _, p := range weather.WeatherQueryPlaces(text, entries) {
+						for _, e := range p.Entries {
+							found = found || weather.NormalizePlace(e.District) == weather.NormalizePlace(town)
+						}
+					}
+					if !found {
+						t.Errorf("%q must keep %s%s as a place", text, county, town)
+					}
+				}
+			}
 		}
 	}
 }
