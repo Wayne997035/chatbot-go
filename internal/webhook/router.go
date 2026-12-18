@@ -82,6 +82,8 @@ type textMessage struct {
 	legacyStep string
 	// clarified [F1209-10] 這則是使用者在通用確認卡點按後、以原句重新分派的複本（只由 dispatchClarified 設定）：同一則訊息最多反問 1 次，混合句不再反問.
 	clarified bool
+	// afterWeather [F1215-66] 上一輪回的是天氣預報（進路由時取走標記）：「那士林呢」是在接著查天氣.
+	afterWeather bool
 }
 
 // textStep 文字訊息的一個處理步驟；回傳 true 表示已處理，後面的步驟不再執行.
@@ -179,6 +181,8 @@ func (h *WebhookHandler) handleTextMessage(ctx context.Context, userID, text, re
 	// [F1208-70] 全形數字與全形小數點先轉半形：AI 路徑、numberInText、第三人否決與退路看到同一份文字.
 	text = foldFullwidthNumber(strings.ReplaceAll(strings.TrimSpace(text), "臺", "台"))
 	ctx = withSexHint(ctx, text) // [F1208-95] 性別關鍵字被拒寫的旗標，入口設一次、回覆出口讀
+	// [F1215-66] 每則文字訊息一進來就取走「上一輪是查天氣」標記（含下面提前回覆的空白、超長訊息），只代表緊接在前的那一輪.
+	afterWeather := h.locations.TakeWeatherTurn(ctx, userID)
 
 	// 只有空白（例如只打了換行）
 	if text == "" {
@@ -197,7 +201,7 @@ func (h *WebhookHandler) handleTextMessage(ctx context.Context, userID, text, re
 	if err != nil {
 		slog.Error("get conversation state", "error", err)
 	}
-	m := &textMessage{userID: userID, text: text, replyToken: replyToken, state: state}
+	m := &textMessage{userID: userID, text: text, replyToken: replyToken, state: state, afterWeather: afterWeather}
 	for _, step := range textSteps {
 		if step.run(h, ctx, m) {
 			name := step.name
@@ -282,7 +286,11 @@ func (h *WebhookHandler) stepPlaceOnly(ctx context.Context, m *textMessage) bool
 	if n < minPlaceQueryRunes || n > maxPlaceQueryRunes {
 		return false
 	}
-	return h.replyPlacesInText(ctx, m.userID, m.text, m.replyToken, placesOnlyMessage)
+	if h.replyPlacesInText(ctx, m.userID, m.text, m.replyToken, placesOnlyMessage) {
+		return true
+	}
+	// [F1215-66] 上一輪剛回天氣：只換地點的追問（「那士林呢」「內湖的呢」）= 換個地點再查，不經 AI.
+	return m.afterWeather && h.replyPlacesInText(ctx, m.userID, m.text, m.replyToken, placesFollowUp)
 }
 
 // stepWorkout [F36-05] 規則優先：走到這裡代表 keyword 步驟的 handleWorkoutText 沒接住.

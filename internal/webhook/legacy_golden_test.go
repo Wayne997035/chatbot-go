@@ -41,7 +41,8 @@ const (
 	legacyGoldenFile       = "testdata/legacy_golden.json"
 	// legacyGoldenRowCount 黃金檔與語料恰有的列數；增刪列等於改了 b083edf 快照範圍，要在 b083edf 重錄並經決策.
 	// W53–W58 六列是依決策 eb301597 只追加（前 171 列不動），沒有在 b083edf 重錄 [F1208-27][F1208-30].
-	legacyGoldenRowCount = 177
+	// [F1215-67] AW1、AW2 兩列照同一先例只追加（前 177 列不動），observed 取目前 AI 停用管線的實測回覆.
+	legacyGoldenRowCount = 179
 	// legacyGoldenOverrideTicket override 列的標記（GTD 7334212e）.
 	legacyGoldenOverrideTicket = "7334212e"
 	// legacyGoldenQAAnswer 問答 fake 的固定回答.

@@ -102,10 +102,12 @@ func (h *WebhookHandler) classifyIntent(ctx context.Context, m *textMessage) (ou
 	return res, ""
 }
 
-// intentHints [F1204-04] 送進分類器的封閉旗標：只有「上一輪助理剛提議改紀錄、這一句是肯定短句」；不送 userID、紀錄、對話歷史.
+// intentHints [F1204-04] 送進分類器的封閉旗標：「上一輪助理剛提議改紀錄、這一句是肯定短句」與 [F1215-67]「上一輪剛回天氣」；
+// 不送 userID、紀錄、對話歷史.
 func (h *WebhookHandler) intentHints(ctx context.Context, m *textMessage) intent.Hints {
 	return intent.Hints{
 		LastTurnOfferedEdit: isAffirmative(m.text) && h.assistant != nil && h.assistant.LastTurnOfferedEdit(ctx, m.userID),
+		AfterWeather:        m.afterWeather,
 	}
 }
 

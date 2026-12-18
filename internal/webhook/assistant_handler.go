@@ -77,7 +77,8 @@ func (h *WebhookHandler) answer(ctx context.Context, userID, question, replyToke
 func (h *WebhookHandler) answerWith(ctx context.Context, userID, question, replyToken string, hints assistant.Hints) {
 	if h.assistant == nil {
 		// [F38-04] AI 關閉的固定句：查不到請改打所在鄉鎮區或傳送位置（F38-10）；整句由 TestNoAssistantFallbackNamesDirectPlacesAndWeatherWord 釘住.
-		_ = h.line.ReplyText(ctx, replyToken, "找不到「"+question+"」的天氣資料，請改打所在鄉鎮區（如：大安區）或直接傳送位置"+sexHint(ctx), weatherQuickReplies()...)
+		_ = h.line.ReplyText(ctx, replyToken, "找不到「"+question+"」的天氣資料，請改打所在鄉鎮區（如：大安區）或直接傳送位置"+sexHint(ctx),
+			append(h.placeWeatherButtons(ctx, question), weatherQuickReplies()...)...) // [F1215-68]
 		return
 	}
 	limit := h.limits.question() // [F1203-24]
@@ -102,11 +103,12 @@ func (h *WebhookHandler) answerWith(ctx context.Context, userID, question, reply
 		h.replyErasedAfterWrite(ctx, replyToken, undoErr)
 		return
 	}
-	_ = h.line.ReplyText(ctx, replyToken, reply.Text+sexHint(ctx), h.answerQuickReplies(question, reply)...) // [F1208-95] 性別被拒寫時附設定提示
+	_ = h.line.ReplyText(ctx, replyToken, reply.Text+sexHint(ctx), h.answerQuickReplies(ctx, question, reply)...) // [F1208-95] 性別被拒寫時附設定提示
 }
 
-// answerQuickReplies 只說了一樣食物（「牛肉麵」）時多一個「記成一餐」，點了就直接記錄.
-func (h *WebhookHandler) answerQuickReplies(question string, reply *assistant.Reply) []models.QuickReplyItem {
+// answerQuickReplies 只說了一樣食物（「牛肉麵」）時多一個「記成一餐」，點了就直接記錄；
+// [F1215-68] 句中提到地點且看得出跟天氣有關（「我在內湖 體溫幾度」「那士林呢」）時，最前面加「查○○天氣」按鈕.
+func (h *WebhookHandler) answerQuickReplies(ctx context.Context, question string, reply *assistant.Reply) []models.QuickReplyItem {
 	// [F1203-44] 反問（想分析哪一部分？）只回程式組好的選項，不附「今日統計」與「記成一餐」.
 	if len(reply.Options) > 0 {
 		items := make([]models.QuickReplyItem, 0, len(reply.Options))
@@ -115,11 +117,29 @@ func (h *WebhookHandler) answerQuickReplies(question string, reply *assistant.Re
 		}
 		return items
 	}
+	places := h.placeWeatherButtons(ctx, question)
 	items := statsQuickReplies()[:3]
 	question = assistant.CleanQuestion(question)
 	if reply.MentionsFood && h.nutrition != nil && h.mealRepo != nil && question != "" &&
 		utf8.RuneCountInString(question) <= maxMealLogButtonRunes && !nutrition.LooksLikeQuestion(question) {
-		return append([]models.QuickReplyItem{models.MessageItem("🍽 記成一餐", mealLogText(question))}, items[:2]...)
+		return append(append(places, models.MessageItem("🍽 記成一餐", mealLogText(question))), items[:2]...)
+	}
+	return append(places, items...)
+}
+
+// placeWeatherButtons [F1215-68] 句中提到、但這次沒回天氣的地點：每個一個「查○○天氣」按鈕，按下去送出 縣市 + 鄉鎮全名
+// （只有地名的訊息不經 AI 直接回天氣，F1215-60）. 讀不到官方清單時不附.
+func (h *WebhookHandler) placeWeatherButtons(ctx context.Context, question string) []models.QuickReplyItem {
+	if h.weatherRepo == nil {
+		return nil
+	}
+	candidates, err := h.weatherRepo.FindAllDistricts(ctx)
+	if err != nil {
+		return nil
+	}
+	var items []models.QuickReplyItem
+	for _, e := range weather.ButtonPlaces(assistant.CleanQuestion(question), candidates) { // 與問答背景行同一支、同一份輸入
+		items = append(items, models.MessageItem(truncateLabel("查"+weather.PlaceLabel(e)+"天氣", maxQuickReplyLabelLen), weather.PlaceQueryText(e)))
 	}
 	return items
 }

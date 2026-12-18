@@ -23,8 +23,9 @@ var corpusIntentNames = []string{
 	"weather_warning_on", "weather_warning_off", "quake_on", "quake_off",
 }
 
-// corpusWantIDs 規格「驗收語料表」的 id 全集（177 列）：A1–A15、strength 語料 C01–C57、weight-profile 52 列改名 W01–W52（W32 拆 -a -b）、
-// 多輪 M01–M20、D1–D17（D1、D13、D14、D15 拆句加後綴）、W53–W58（PR #50 後續件3/件4 追加的六列，接在清單尾端）[F1208-26][F1208-30].
+// corpusWantIDs 規格「驗收語料表」的 id 全集（179 列）：A1–A15、strength 語料 C01–C57、weight-profile 52 列改名 W01–W52（W32 拆 -a -b）、
+// 多輪 M01–M20、D1–D17（D1、D13、D14、D15 拆句加後綴）、W53–W58（PR #50 後續件3/件4 追加的六列，接在清單尾端）[F1208-26][F1208-30]、
+// AW1–AW2（上一輪剛查過天氣的追問，帶 AfterWeather 旗標送分類器）[F1215-67].
 // 寫死在這裡，corpus.json 的 id 序列必須與它逐列相等.
 const corpusWantIDs = `A1 A2 A3 A4 A5 A6 A7 A8 A9 A10 A11 A12 A13 A14 A15
 C01 C02 C03 C04 C05 C06 C07 C08 C09 C10 C11 C12 C13 C14 C15 C16 C17 C18 C19 C20
@@ -35,11 +36,12 @@ W21 W22 W23 W24 W25 W26 W27 W28 W29 W30 W31 W32-a W32-b W33 W34 W35 W36 W37 W38 
 W41 W42 W43 W44 W45 W46 W47 W48 W49 W50 W51 W52
 M01 M02 M03 M04 M05 M06 M07 M08 M09 M10 M11 M12 M13 M14 M15 M16 M17 M18 M19 M20
 D1-a D1-b D2 D3 D4 D5 D6 D7 D8 D9 D10 D11 D12 D13-a D13-b D13-c D13-d D13-e D14-a D14-b D14-c D14-d D15-a D15-b D16 D17
-W53 W54 W55 W56 W57 W58`
+W53 W54 W55 W56 W57 W58
+AW1 AW2`
 
 const (
-	corpusWantRows    = 177
-	corpusWantBaseIDs = 167
+	corpusWantRows    = 179
+	corpusWantBaseIDs = 169
 )
 
 // corpusEmptyIntentIDs want_intent 允許為空的列：固定指令不經分類器（D9、D15）、規格只寫「低信心 → 反問卡」未指名意圖（W52）.

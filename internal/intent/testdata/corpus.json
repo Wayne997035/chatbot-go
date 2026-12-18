@@ -1768,5 +1768,25 @@
     "want_also_ask": "false",
     "want_write": "log_workout high;記一筆(含組數不被購買否決)",
     "ai_off_want": "實測(85d8d16):規則記重訓 1 筆〔現況,退路不動〕"
+  },
+  {
+    "id": "AW1",
+    "text": "那士林呢",
+    "source": "s1215b 決策 e27e61fb ③(上一輪剛查過天氣,帶 AfterWeather 旗標送分類器)",
+    "want_intent": "weather_query",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入;place 為原文子字串(士林)",
+    "ai_off_want": "上一輪是天氣時程式直接回士林天氣(F1215-66),不經分類器"
+  },
+  {
+    "id": "AW2",
+    "text": "那我中午吃了牛肉麵",
+    "source": "s1215b 決策 e27e61fb ③(上一輪剛查過天氣,帶 AfterWeather 旗標送分類器;旗標不得把別的事拉成查天氣)",
+    "want_intent": "log_meal",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "log_meal high;記一餐",
+    "ai_off_want": "現行退路記餐路徑"
   }
 ]

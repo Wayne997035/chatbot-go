@@ -18,8 +18,8 @@ func FindPlaces(text string, candidates []DistrictEntry) ([]PlaceMatch, bool) {
 const placeListSeparators = " 　、,，/／跟和與与及\n\r\t"
 
 // weatherWords [F1215-63][F1215-64] 句子明說在問天氣的字眼（封閉清單）. 冷、熱只收問句寫法（會冷、冷不冷），
-// 不收單字 —— 「熱量」「熱門」「冷凍」不是問天氣. 不在清單的問法（「士林會不會很悶」）問答照舊帶上次查詢的地點那一行
-// （已標明不一定是這次問的），規則 5 禁止拿它代替，會請使用者單獨傳地名.
+// 不收單字 —— 「熱量」「熱門」「冷凍」不是問天氣. 不在清單的問法（「士林會不會很悶」）問答背景沒有天氣、也不附查天氣按鈕，
+// 規則 5 會請使用者傳送位置.
 var weatherWords = []string{
 	"天氣", "下雨", "降雨", "氣溫", "溫度", "幾度", "預報", "氣象", "濕度", "紫外線", "颱風", "寒流", "下雪", "降溫", "帶傘",
 	"會冷", "冷不冷", "會熱", "熱不熱",
@@ -45,6 +45,60 @@ var weatherQueryWords = []string{
 	"如何", "怎樣", "怎麼樣", "好嗎", "會", "會不會", "要", "有沒有", "多少", "給我", "告訴我", "查", "查詢", "查一下", "看", "看一下",
 	"請問", "請", "幫我", "我要", "我想", "想", "知道", "都", "一下",
 	"今天", "明天", "後天", "現在", "今日", "明日", "這週", "本週", "週末", "早上", "中午", "下午", "晚上", "今晚", "明早",
+}
+
+// followUpWords [F1215-66] 只換地點的追問（「那士林呢」「內湖的呢」）裡，地名與分隔字以外允許出現的字詞（封閉清單）.
+var followUpWords = []string{"那", "那麼", "那邊", "呢", "的呢", "咧", "?", "？"}
+
+// FollowUpPlaces [F1215-66] 句子只由官方地名、分隔字與追問字組成 → 句中的地名（去重、依出現順序）；否則 nil.
+// 只在上一輪剛查過天氣時用（「那士林呢」= 換個地點再查一次）.
+func FollowUpPlaces(text string, candidates []DistrictEntry) []PlaceMatch {
+	tokens, onlyFollowUp := scanWith(text, candidates, followUpWords)
+	if !onlyFollowUp {
+		return nil
+	}
+	return distinctPlaces(tokens)
+}
+
+// maxButtonPlaces [F1215-68] 一則回覆最多附幾個「查天氣」按鈕.
+const maxButtonPlaces = 3
+
+// ButtonPlaces [F1215-68] 沒回天氣的回覆要附「查天氣」按鈕的地點：句中有官方地名，而且有天氣字眼、
+// 或整句只由地名、分隔字、查天氣用語與追問字組成（「那士林呢」「請問內湖」）. 「我要怎麼成功減重」「士林夜市好吃嗎」不附.
+// 同名鄉鎮各給一個（使用者自己選），最多 maxButtonPlaces 個.
+func ButtonPlaces(text string, candidates []DistrictEntry) []DistrictEntry {
+	var tokens []PlaceMatch
+	if MentionsWeather(text) {
+		tokens, _ = FindPlaces(text, candidates)
+	} else if ts, only := scanWith(text, candidates, append(append([]string{}, weatherQueryWords...), followUpWords...)); only {
+		tokens = distinctPlaces(ts)
+	}
+	var out []DistrictEntry
+	for _, t := range NarrowToCommonCity(tokens) {
+		for _, e := range t.Entries {
+			if len(out) == maxButtonPlaces {
+				return out
+			}
+			if !hasEntry(out, e) {
+				out = append(out, e)
+			}
+		}
+	}
+	return out
+}
+
+// PlaceLabel [F1215-68] 按鈕標籤與問答背景用的地點名：縣市級資料（City「台灣」）只寫縣市，其餘寫 縣市 + 鄉鎮.
+func PlaceLabel(e DistrictEntry) string {
+	if NormalizePlace(e.City) == "台灣" {
+		return e.District
+	}
+	return e.City + e.District
+}
+
+// PlaceQueryText [F1215-68] 按鈕按下去送出的字：一律 City + District 全寫，只對得上這一筆
+// （縣市級只送「臺北市」會比對到台北所有區、出候選卡）.
+func PlaceQueryText(e DistrictEntry) string {
+	return e.City + e.District
 }
 
 // WeatherQueryPlaces [F1215-64] 句子只由官方地名、分隔字與查天氣用語組成，且有天氣字眼 → 句中的官方地名（去重、依出現順序）；

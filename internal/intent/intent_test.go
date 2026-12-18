@@ -357,3 +357,21 @@ func TestPromptLogMealNotNone(t *testing.T) {
 		}
 	}
 }
+
+// [F1215-67] 上一輪剛查過天氣：只在旗標為真時附固定句（程式常數，不含使用者輸入），兩個旗標互不影響.
+func TestAfterWeatherHintOnlyWhenFlagged(t *testing.T) {
+	f := &fakeCompleter{answer: decisionJSON("weather_query", "high", false, `{"place":"士林"}`)}
+	c := New(f)
+	if _, err := c.Classify(context.Background(), "那士林呢", Hints{AfterWeather: true}); err != nil {
+		t.Fatalf("Classify: %v", err)
+	}
+	if _, err := c.Classify(context.Background(), "那士林呢", Hints{}); err != nil {
+		t.Fatalf("Classify: %v", err)
+	}
+	if p := f.reqs[0].Prompt; !strings.Contains(p, afterWeatherHint) || strings.Contains(p, editOfferHint) || !strings.Contains(p, `"那士林呢"`) {
+		t.Errorf("flagged prompt must carry only the after-weather sentence and the quoted original: %s", p)
+	}
+	if p := f.reqs[1].Prompt; strings.Contains(p, afterWeatherHint) {
+		t.Errorf("unflagged prompt must not carry the after-weather sentence: %s", p)
+	}
+}

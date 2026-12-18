@@ -151,6 +151,9 @@ func (h *WebhookHandler) replyWeatherQuery(ctx context.Context, userID, text, re
 	}
 	if len(forecasts) > 1 {
 		_ = h.line.ReplyText(ctx, replyToken, weather.FormatForecasts(forecasts), weatherQuickReplies()...)
+		if !h.erasedAfterSent(ctx, userID) {
+			h.locations.MarkWeatherTurn(ctx, userID) // [F1215-66] 同名多處一起回也是回了天氣
+		}
 		return true
 	}
 
@@ -487,6 +490,7 @@ func (h *WebhookHandler) replyForecast(
 	var undoErr error
 	if !h.erasedAfterSent(ctx, userID) {
 		h.locations.Remember(ctx, userID, forecast.City, forecast.District)
+		h.locations.MarkWeatherTurn(ctx, userID) // [F1215-66] 下一則「那士林呢」是在接著查天氣
 		// [F241-07][F291-05] 寫後再查：刪除流程先 mark 再 Forget，所以檢查與寫入之間完成的刪除，這裡一定看得到標記；
 		// 補刪失敗要讓使用者知道（預報照回，最後附一行），不能默默留著已承諾刪除的地點.
 		_, undoErr = h.recheckAfterWrite(ctx, userID, func(cctx context.Context) error {

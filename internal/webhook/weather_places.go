@@ -24,6 +24,8 @@ const (
 	placesInWeatherQuery
 	// placesAnywhere [F1215-61] 句中任何官方地名（AI 已判成查天氣）.
 	placesAnywhere
+	// placesFollowUp [F1215-66] 整句只有地名、分隔字與追問字（上一輪剛回天氣時的「那士林呢」）.
+	placesFollowUp
 )
 
 // replyPlacesInText [F1215-60][F1215-61] 用原句裡的官方鄉鎮名回天氣（只走本地官方清單，不送地名服務，決策 ca1567e6）；
@@ -50,8 +52,11 @@ func (h *WebhookHandler) placeTokens(ctx context.Context, text string, scope pla
 		slog.ErrorContext(ctx, "find all districts", "error", err)
 		return nil
 	}
-	if scope == placesInWeatherQuery {
+	switch scope {
+	case placesInWeatherQuery:
 		return weather.WeatherQueryPlaces(text, candidates)
+	case placesFollowUp:
+		return weather.FollowUpPlaces(text, candidates)
 	}
 	tokens, only := weather.FindPlaces(text, candidates)
 	if scope == placesOnlyMessage && !only {
@@ -99,6 +104,9 @@ func (h *WebhookHandler) replyManyPlaces(ctx context.Context, userID, replyToken
 		reply += "\n" + tooManyPlacesNote
 	}
 	_ = h.line.ReplyText(ctx, replyToken, reply, weatherQuickReplies()...)
+	if !h.erasedAfterSent(ctx, userID) {
+		h.locations.MarkWeatherTurn(ctx, userID) // [F1215-66]
+	}
 	return true
 }
 

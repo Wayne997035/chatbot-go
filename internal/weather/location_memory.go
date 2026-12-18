@@ -25,6 +25,11 @@ const (
 
 	// [F24-43] 本地快取容量；TTL 長，是 7 處中最易滿的一處.
 	locationLocalMaxSize = 5000
+
+	// weatherTurnKeyPrefix [F1215-66] 「上一輪是查天氣」標記；與 loc2: / loc: 互不為前綴.
+	weatherTurnKeyPrefix = "wturn:"
+	// weatherTurnTTL 標記最長留多久：隔太久的「那士林呢」不再當成接著查天氣.
+	weatherTurnTTL = 30 * time.Minute
 )
 
 // UserLocations 使用者最近查詢的地點.
@@ -32,6 +37,7 @@ type UserLocations struct {
 	redis  *redis.Client
 	lookup *Lookup
 	local  *localcache.Cache[string]
+	turns  *localcache.Cache[bool] // [F1215-66] Redis 失效時的「上一輪是查天氣」標記
 }
 
 // NewUserLocations 建立；lookup 為 nil 時回傳 nil（不記地點）.
@@ -44,6 +50,7 @@ func NewUserLocations(redisClient *redis.Client, lookup *Lookup) *UserLocations 
 		redis:  redisClient,
 		lookup: lookup,
 		local:  localcache.New[string]("weather.userloc", locationLocalMaxSize, locationTTL),
+		turns:  localcache.New[bool]("weather.turn", locationLocalMaxSize, weatherTurnTTL),
 	}
 }
 
@@ -63,19 +70,50 @@ func (u *UserLocations) Remember(ctx context.Context, userID, city, district str
 	u.local.Set(userID, val)
 }
 
-// Forget 刪除記住的地點（新舊前綴都刪）[F27-02].
+// Forget 刪除記住的地點（新舊前綴都刪）[F27-02]；[F1215-66] 「上一輪是查天氣」的標記一併刪.
 func (u *UserLocations) Forget(ctx context.Context, userID string) error {
 	if u == nil {
 		return nil
 	}
 	u.local.Delete(userID) // 一律先清本地，Redis 失敗時刪除資料流程才不殘留
+	u.turns.Delete(userID)
 	if u.redis == nil {
 		return nil
 	}
-	return u.redis.Del(ctx, locationKeyPrefix+userID, legacyLocationKeyPrefix+userID).Err()
+	return u.redis.Del(ctx, locationKeyPrefix+userID, legacyLocationKeyPrefix+userID, weatherTurnKeyPrefix+userID).Err()
+}
+
+// MarkWeatherTurn [F1215-66] 這一輪回了天氣預報：記一個短效標記，下一則訊息據此判斷「那士林呢」是在接著查天氣.
+func (u *UserLocations) MarkWeatherTurn(ctx context.Context, userID string) {
+	if u == nil || userID == "" {
+		return
+	}
+	if u.redis != nil {
+		if err := u.redis.Set(ctx, weatherTurnKeyPrefix+userID, "1", weatherTurnTTL).Err(); err == nil {
+			u.turns.Delete(userID)
+			return
+		}
+	}
+	u.turns.Set(userID, true)
+}
+
+// TakeWeatherTurn [F1215-66] 上一輪是不是回了天氣預報；取了就刪，所以每則訊息只看得到緊接在前的那一輪.
+func (u *UserLocations) TakeWeatherTurn(ctx context.Context, userID string) bool {
+	if u == nil || userID == "" {
+		return false
+	}
+	_, inLocal := u.turns.Get(userID)
+	u.turns.Delete(userID)
+	if u.redis != nil {
+		if n, err := u.redis.Del(ctx, weatherTurnKeyPrefix+userID).Result(); err == nil {
+			return n > 0 || inLocal
+		}
+	}
+	return inLocal
 }
 
 // ForUser 回傳最近查詢地點的天氣摘要；沒有時回傳空字串.
+// [F1215-70] 問答不再帶這一行（上次查詢的地點不一定是使用者這次在講的地方）；留作讀地點記憶的入口.
 func (u *UserLocations) ForUser(ctx context.Context, userID string) string {
 	if u == nil {
 		return ""
@@ -100,7 +138,7 @@ func (u *UserLocations) ForUser(ctx context.Context, userID string) string {
 const maxQuestionPlaces = 5
 
 // ForQuestion [F1215-62] 問題裡提到的官方鄉鎮（士林、內湖、台北市大安區…）各自的天氣摘要，最多 maxQuestionPlaces 個；
-// 沒提到任何官方地名、或讀不到時回空字串（呼叫端改帶上次查詢的地點）. 地名只比對本地官方清單，不送地名服務.
+// 沒提到任何官方地名、或讀不到時回空字串（F1215-70：問答不改帶上次查詢的地點）. 地名只比對本地官方清單，不送地名服務.
 // [F1215-63] 句中沒有天氣字眼就不算「問到地點的天氣」：「我要怎麼成功減重」「永和豆漿熱量」的成功、永和是同形字，不帶那裡的天氣.
 func (u *UserLocations) ForQuestion(ctx context.Context, question string) string {
 	if u == nil || u.lookup == nil || u.lookup.weatherRepo == nil || !MentionsWeather(question) {
@@ -129,6 +167,24 @@ func (u *UserLocations) ForQuestion(ctx context.Context, question string) string
 		return ""
 	}
 	return "使用者這次問到的地點天氣（最新預報）：" + strings.Join(parts, "；")
+}
+
+// ButtonPlacesFor [F1215-69] 問答回覆下方會附「查天氣」按鈕的地點全名（與 webhook 附按鈕用同一支 ButtonPlaces）；
+// 讀不到官方清單時回 nil. [F1215-70] 只看句中地點，不拿上次查詢的地點補：「天氣很好呢」這種聊天句分不出是不是在問，
+// 補了模型就會講到上次查的地方.
+func (u *UserLocations) ButtonPlacesFor(ctx context.Context, question string) []string {
+	if u == nil || u.lookup == nil || u.lookup.weatherRepo == nil {
+		return nil
+	}
+	candidates, err := u.lookup.weatherRepo.FindAllDistricts(ctx)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, e := range ButtonPlaces(question, candidates) {
+		names = append(names, PlaceLabel(e))
+	}
+	return names
 }
 
 // forecastSummary 一筆預報的元素摘要（不含長篇綜合描述）.

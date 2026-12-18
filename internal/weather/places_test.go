@@ -2,6 +2,7 @@ package weather
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -38,7 +39,7 @@ func taipeiEntries() []weatherstore.DistrictEntry {
 	}
 }
 
-// [F1215-62] 問答背景：問題提到的地點各自帶天氣；沒提到地點回空（呼叫端改帶上次查詢的地點）.
+// [F1215-62] 問答背景：問題提到的地點各自帶天氣；沒提到地點回空（F1215-70：問答也不帶上次查詢的地點）.
 func TestForQuestionUsesPlacesInQuestion(t *testing.T) {
 	u := NewUserLocations(nil, NewLookup(&placesRepo{entries: taipeiEntries()}, nil, 60))
 	ctx := context.Background()
@@ -108,5 +109,83 @@ func TestForUserSaysItIsTheLastQueriedPlace(t *testing.T) {
 	u.Remember(ctx, "U1", "台北市", "信義區")
 	if got := u.ForUser(ctx, "U1"); !strings.Contains(got, "上次查詢的地點") || !strings.Contains(got, "不一定是這次問的地點") {
 		t.Errorf("ForUser must label the remembered place as last queried: %s", got)
+	}
+}
+
+// [F1215-66] 「上一輪是查天氣」標記：取一次就沒了（只代表緊接在前的那一輪）；刪除資料一併刪.
+func TestWeatherTurnIsTakenOnce(t *testing.T) {
+	ctx := context.Background()
+	u := NewUserLocations(nil, locationLookup())
+	if u.TakeWeatherTurn(ctx, "U1") {
+		t.Fatal("no weather reply yet, no mark")
+	}
+	u.MarkWeatherTurn(ctx, "U1")
+	if !u.TakeWeatherTurn(ctx, "U1") {
+		t.Fatal("marked after a weather reply, the next message must see it")
+	}
+	if u.TakeWeatherTurn(ctx, "U1") {
+		t.Fatal("taken once, the message after that must not see it")
+	}
+	u.MarkWeatherTurn(ctx, "U1")
+	if err := u.Forget(ctx, "U1"); err != nil {
+		t.Fatal(err)
+	}
+	if u.TakeWeatherTurn(ctx, "U1") {
+		t.Fatal("forget must drop the mark")
+	}
+	var nilU *UserLocations
+	nilU.MarkWeatherTurn(ctx, "U1")
+	if nilU.TakeWeatherTurn(ctx, "U1") {
+		t.Fatal("nil locations never marks")
+	}
+}
+
+// [F1215-66] 只換地點的追問：整句只由地名、分隔字與追問字組成才算.
+func TestFollowUpPlaces(t *testing.T) {
+	entries := taipeiEntries()
+	for text, want := range map[string]int{"那士林呢": 1, "士林呢": 1, "內湖的呢": 1, "那士林跟內湖呢": 2, "那邊士林咧？": 1} {
+		if got := FollowUpPlaces(text, entries); len(got) != want {
+			t.Errorf("%q: places = %+v, want %d", text, got, want)
+		}
+	}
+	for _, text := range []string{"那士林夜市呢", "士林好玩嗎", "那呢", "我要怎麼成功減重"} {
+		if got := FollowUpPlaces(text, entries); got != nil {
+			t.Errorf("%q is not a place-only follow-up: %+v", text, got)
+		}
+	}
+}
+
+// [F1215-68] 要附「查天氣」按鈕的地點：有天氣字眼，或整句只由地名與查天氣用語、追問字組成；同形字句與聊吃的不附.
+func TestButtonPlaces(t *testing.T) {
+	entries := append(
+		taipeiEntries(),
+		weatherstore.DistrictEntry{City: "台東縣", District: "成功鎮"},
+		weatherstore.DistrictEntry{City: "台北市", District: "中山區"},
+		weatherstore.DistrictEntry{City: "基隆市", District: "中山區"},
+	)
+	labels := func(es []weatherstore.DistrictEntry) []string {
+		var out []string
+		for _, e := range es {
+			out = append(out, PlaceLabel(e))
+		}
+		return out
+	}
+	for text, want := range map[string]string{
+		"我在內湖 體溫幾度算發燒": "台北市內湖區", "那士林呢": "台北市士林區", "請問內湖": "台北市內湖區", "台北天氣": "臺北市",
+	} {
+		if got := labels(ButtonPlaces(text, entries)); !slices.Contains(got, want) {
+			t.Errorf("%q: buttons = %v, want %s", text, got, want)
+		}
+	}
+	if got := labels(ButtonPlaces("中山天氣", entries)); len(got) != 2 {
+		t.Errorf("same-name townships each get a button: %v", got)
+	}
+	for _, text := range []string{"我要怎麼成功減重", "士林夜市好吃嗎", "今天吃什麼"} {
+		if got := ButtonPlaces(text, entries); got != nil {
+			t.Errorf("%q must not offer a weather button: %v", text, labels(got))
+		}
+	}
+	if got := ButtonPlaces("士林 內湖 大安 中正 天氣", entries); len(got) > maxButtonPlaces {
+		t.Errorf("at most %d buttons, got %d", maxButtonPlaces, len(got))
 	}
 }

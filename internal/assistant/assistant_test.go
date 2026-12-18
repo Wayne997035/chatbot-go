@@ -95,7 +95,7 @@ func (s *stubProfiles) Get(context.Context, string) (*profile.Profile, error) { 
 
 type stubWeather struct{ line string }
 
-func (s stubWeather) ForUser(context.Context, string) string { return s.line }
+func (s stubWeather) ForQuestion(context.Context, string) string { return s.line }
 
 func newTestAssistant(c *fakeCompleter, withData bool) (*Assistant, *memHistory) {
 	h := &memHistory{turns: map[string][]Turn{}}
@@ -113,7 +113,7 @@ func newTestAssistant(c *fakeCompleter, withData bool) (*Assistant, *memHistory)
 			{UserID: "U1", Activity: "跑步", DurationMin: 30, DistanceKM: 5, Calories: 343, DoneAt: fixedNow.Add(-1 * time.Hour)},
 		}}
 		cfg.Profiles = &stubProfiles{p: &profile.Profile{WeightKG: 70, HeightCM: 175, Age: 30, Sex: profile.SexMale}}
-		cfg.Weather = stubWeather{line: "使用者最近查詢的地點（台北市信義區）天氣：天氣現象 多雲、12小時降雨機率 20%"}
+		cfg.Weather = stubWeather{line: "使用者這次問到的地點天氣（最新預報）：台北市信義區：天氣現象 多雲、12小時降雨機率 20%"}
 	}
 	a := New(cfg)
 	a.now = func() time.Time { return fixedNow }
@@ -1040,17 +1040,21 @@ func TestCommonClaimVariantsAreFiltered(t *testing.T) {
 	}
 }
 
-// [F37-02][F38-04][F38-10] 規則 5：單打地名或景點可直接打（天母、日月潭）；查不到改打所在鄉鎮區或傳送位置，不教加「天氣」；不再叫他只打行政區.
+// [F37-02][F38-04][F38-10] 規則 5：查不到改打所在鄉鎮區或傳送位置，不教加「天氣」；不再叫他只打行政區.
+// [F1215-69] 決策 e27e61fb ②：不再叫使用者「直接打地名或景點名稱」（他剛打的就是地名），有按鈕就請他按.
 func TestSystemPromptRule5SaysPlacesCanBeTypedDirectly(t *testing.T) {
 	i5, i6 := strings.Index(systemPrompt, "\n5. "), strings.Index(systemPrompt, "\n6. ")
 	if i5 < 0 || i6 < i5 {
 		t.Fatalf("rule 5/6 not found in systemPrompt: %d %d", i5, i6)
 	}
 	rule5 := systemPrompt[i5:i6]
-	for _, want := range []string{"天母", "日月潭", "鄉鎮區", "傳送位置"} {
+	for _, want := range []string{"鄉鎮區", "傳送位置"} {
 		if !strings.Contains(rule5, want) {
 			t.Errorf("rule 5 lacks %q: %s", want, rule5)
 		}
+	}
+	if strings.Contains(rule5, "直接打地名") {
+		t.Errorf("rule 5 must not ask the user to type the place again: %s", rule5)
 	}
 	if strings.Contains(rule5, "加「天氣」") || strings.Contains(rule5, "再傳一次") || regexp.MustCompile(`加上?「?天氣`).MatchString(rule5) {
 		t.Errorf("rule 5 must not teach adding the weather word and resending: %s", rule5)

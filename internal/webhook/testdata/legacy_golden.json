@@ -12021,5 +12021,141 @@
       "pending_state": ""
     },
     "override": ""
+  },
+  {
+    "id": "AW1",
+    "text": "那士林呢",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "override": ""
+  },
+  {
+    "id": "AW2",
+    "text": "那我中午吃了牛肉麵",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "🍜 已記錄午餐（文字估算，拍照會更準）\n• 紅燒牛肉麵 1碗：650 大卡\n  蛋白質 32g｜碳水 80g｜脂肪 20g\n合計：650 大卡｜蛋白質 32g｜碳水 80g｜脂肪 20g\n建議：湯頭偏鹹，記得多喝水\n今日累計：650 大卡（1 餐）",
+                "quick_replies": [
+                  "camera|補照片",
+                  "message|在哪吃的|在哪吃的",
+                  "message|取消這筆|取消這筆",
+                  "message|今日飲食|今日飲食"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 1,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 0,
+      "strength_ai_calls": 0,
+      "estimate_calls": 1,
+      "workouts": [],
+      "meals": [
+        "lunch|650 kcal|text"
+      ],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "🍜 已記錄午餐（文字估算，拍照會更準）\n• 紅燒牛肉麵 1碗：650 大卡\n  蛋白質 32g｜碳水 80g｜脂肪 20g\n合計：650 大卡｜蛋白質 32g｜碳水 80g｜脂肪 20g\n建議：湯頭偏鹹，記得多喝水\n今日累計：650 大卡（1 餐）",
+                "quick_replies": [
+                  "camera|補照片",
+                  "message|在哪吃的|在哪吃的",
+                  "message|取消這筆|取消這筆",
+                  "message|今日飲食|今日飲食"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 1,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 0,
+      "strength_ai_calls": 0,
+      "estimate_calls": 1,
+      "workouts": [],
+      "meals": [
+        "lunch|650 kcal|text"
+      ],
+      "pending_state": ""
+    },
+    "override": ""
   }
 ]
