@@ -156,7 +156,7 @@ func TestFollowUpPlaces(t *testing.T) {
 	}
 }
 
-// [F1215-68] 要附「查天氣」按鈕的地點：有天氣字眼，或整句只由地名與查天氣用語、追問字組成；同形字句與聊吃的不附.
+// [F1215-68] 要附「查天氣」按鈕的地點：有天氣字眼，或整句只由地名與追問字組成且是問句（F1215-76）；同形字句與聊吃的不附.
 func TestButtonPlaces(t *testing.T) {
 	entries := append(
 		taipeiEntries(),
@@ -172,7 +172,8 @@ func TestButtonPlaces(t *testing.T) {
 		return out
 	}
 	for text, want := range map[string]string{
-		"我在內湖 體溫幾度算發燒": "台北市內湖區", "那士林呢": "台北市士林區", "請問內湖": "台北市內湖區", "台北天氣": "臺北市",
+		"我在內湖 體溫幾度算發燒": "台北市內湖區", "那士林呢": "台北市士林區", "請問內湖呢": "台北市內湖區", "台北天氣": "臺北市",
+		"明天士林呢": "台北市士林區", "士林?": "台北市士林區", "內湖咧": "台北市內湖區",
 	} {
 		if got := labels(ButtonPlaces(text, entries)); !slices.Contains(got, want) {
 			t.Errorf("%q: buttons = %v, want %s", text, got, want)
@@ -182,14 +183,26 @@ func TestButtonPlaces(t *testing.T) {
 		t.Errorf("same-name townships each get a button: %v", got)
 	}
 	// [F1215-71] 沒有天氣字眼、由常見動詞加同形地名組成的句子不附（s1215c reviewer R1-01 的探針句）.
-	entries = append(entries,
+	entries = append(
+		entries,
 		weatherstore.DistrictEntry{City: "台中市", District: "清水區"},
 		weatherstore.DistrictEntry{City: "台中市", District: "和平區"},
 		weatherstore.DistrictEntry{City: "台北市", District: "大同區"},
 	)
-	for _, text := range []string{"我要怎麼成功減重", "士林夜市好吃嗎", "今天吃什麼", "我想成功", "我要清水", "我想看大同", "一下和平", "我要成功 好嗎", "查一下清水"} {
+	// 問句版（有呢）也不附：F1215-76 的問句門檻擋不到它們，守的是 buttonNoWeatherWords 本身.
+	for _, text := range []string{
+		"我要怎麼成功減重", "士林夜市好吃嗎", "今天吃什麼", "我想成功", "我要清水", "我想看大同", "一下和平", "我要成功 好嗎", "查一下清水",
+		"我想成功呢", "我要清水呢", "查一下清水呢", "我想看大同呢",
+	} {
 		if got := ButtonPlaces(text, entries); got != nil {
 			t.Errorf("%q must not offer a weather button: %v", text, labels(got))
+		}
+	}
+	// [F1215-76] 沒有天氣字眼又不是問句（沒有呢、咧、？）不附（決策 d740c7e9，s1215c reviewer R2-02 的探針句）：
+	// 那、明天、請問加同形地名不是在問那個地點；代價是「請問內湖」「明天士林」也不附.
+	for _, text := range []string{"明天成功", "明天清水", "明天大同", "請問成功", "請問清水", "那成功", "那清水", "請問內湖", "明天士林", "士林明天"} {
+		if got := ButtonPlaces(text, entries); got != nil {
+			t.Errorf("%q is not a question; must not offer a weather button: %v", text, labels(got))
 		}
 	}
 	if got := ButtonPlaces("士林 內湖 大安 中正 天氣", entries); len(got) > maxButtonPlaces {
@@ -216,6 +229,23 @@ func TestTomorrowFollowUp(t *testing.T) {
 	for _, text := range others {
 		if TomorrowFollowUp(text) {
 			t.Errorf("%q must not be a tomorrow follow-up", text)
+		}
+	}
+	// [F1215-78] 明天類字出現兩次是後天（s1215c security-engineer R2-02），不是只問明天.
+	for _, text := range []string{"明天的明天呢", "明日的明日呢", "那明天的明天會下雨嗎", "明天的明日呢"} {
+		if TomorrowFollowUp(text) {
+			t.Errorf("%q is the day after tomorrow, not a tomorrow follow-up", text)
+		}
+	}
+}
+
+// [F1215-78] 明天類字（明天、明日、明早）的出現次數：恰好一次才是在問明天.
+func TestTomorrowMentions(t *testing.T) {
+	for text, want := range map[string]int{
+		"那明天呢": 1, "明日呢": 1, "那明早呢": 1, "那士林明天呢": 1, "明天的明天呢": 2, "明日的明日呢": 2, "明天明早": 2, "那今天呢": 0, "": 0,
+	} {
+		if got := TomorrowMentions(text); got != want {
+			t.Errorf("TomorrowMentions(%q) = %d, want %d", text, got, want)
 		}
 	}
 }

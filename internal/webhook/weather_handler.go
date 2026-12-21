@@ -508,14 +508,19 @@ func (h *WebhookHandler) markManyPlacesTurn(ctx context.Context, userID string) 
 func (h *WebhookHandler) replyForecast(
 	ctx context.Context, userID, replyToken string, forecast *weatherstore.WeatherForecast,
 ) {
-	h.replyForecastCard(ctx, userID, replyToken, forecast, forecastCard{body: weather.FormatSingleForecast(forecast), tipFrom: forecast})
+	// [F1215-77] 建議依今天的數字算，所以接在今天段後面、明天段前面 —— NEVER 排在明天段下面讓人當成明天的建議.
+	h.replyForecastCard(ctx, userID, replyToken, forecast, forecastCard{
+		body: weather.FormatTodayForecast(forecast), tipFrom: forecast, after: weather.FormatTomorrowSection(forecast),
+	})
 }
 
 // forecastCard [F1215-75] 一張天氣卡：body 格式化好的預報；tipFrom 算建議用的預報（「那明天呢」的卡用明天那段，
-// NEVER 拿今天的數字給明天的建議）；note 非空時接在建議之後、刪除失敗說明之前.
+// NEVER 拿今天的數字給明天的建議）；after 接在建議之後（[F1215-77] 今天卡的明天段）；
+// note 非空時接在 after 之後、刪除失敗說明之前.
 type forecastCard struct {
 	body    string
 	tipFrom *weatherstore.WeatherForecast
+	after   string
 	note    string
 }
 
@@ -538,6 +543,7 @@ func (h *WebhookHandler) replyForecastCard(
 	if tip := h.advisor.Tip(ctx, card.tipFrom); tip != "" {
 		reply += "建議：" + tip + "\n"
 	}
+	reply += card.after
 	reply = strings.TrimRight(reply, "\n")
 	if card.note != "" {
 		reply += "\n" + card.note

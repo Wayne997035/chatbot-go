@@ -293,9 +293,10 @@ func (h *WebhookHandler) stepPlaceOnly(ctx context.Context, m *textMessage) bool
 	if !m.afterWeather {
 		return false
 	}
-	// [F1215-66] 上一輪剛回天氣：只換地點的追問（「那士林呢」「內湖的呢」「那士林明天呢」）= 換個地點再查，不經 AI.
+	// [F1215-66] 上一輪剛回天氣：只換地點的追問（「那士林呢」「內湖的呢」）= 換個地點再查，不經 AI；
+	// [F1215-77] 換地點又問明天（「那士林明天呢」）= 那個地點明天的天氣卡.
 	// [F1215-75] 只換時間的追問（「那明天呢」）= 同一個地點（上次查詢的地點），回那裡明天的天氣.
-	return h.replyPlacesInText(ctx, m.userID, m.text, m.replyToken, placesFollowUp) ||
+	return h.replyPlacesFollowUp(ctx, m) ||
 		weather.TomorrowFollowUp(m.text) && h.replyLastPlace(ctx, m)
 }
 

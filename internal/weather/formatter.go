@@ -20,20 +20,28 @@ func FormatForecasts(forecasts []weatherstore.WeatherForecast) string {
 	return sb.String()
 }
 
-// FormatSingleForecast 格式化單筆天氣預報.
-func FormatSingleForecast(f *weatherstore.WeatherForecast) string {
-	return formatOne(f)
+// formatOne 單筆天氣預報的整張卡（今天段 + 明天段），多地點合成用；單一地點卡由 replyForecast 把建議夾在兩段中間（[F1215-77]）.
+func formatOne(f *weatherstore.WeatherForecast) string {
+	return FormatTodayForecast(f) + FormatTomorrowSection(f)
 }
 
-func formatOne(f *weatherstore.WeatherForecast) string {
+// FormatTodayForecast [F1215-77] 天氣卡的今天段：地點 + 現在的時段. 依今天算的建議接在這段後面、明天段前面.
+func FormatTodayForecast(f *weatherstore.WeatherForecast) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "%s %s\n天氣預報:\n", f.City, f.District)
 	writeElements(&sb, f.Elements)
-	// [F1215-75] 有明天的預報才多一段；沒有（舊文件、部署後第一次同步前）就跟以前一樣只有現在.
-	if tomorrow := tomorrowElements(f); len(tomorrow) > 0 {
-		sb.WriteString(tomorrowHeading)
-		writeElements(&sb, tomorrow)
+	return sb.String()
+}
+
+// FormatTomorrowSection [F1215-75] 天氣卡的明天段；沒有明天的預報（舊文件、部署後第一次同步前）回空字串，跟以前一樣只有現在.
+func FormatTomorrowSection(f *weatherstore.WeatherForecast) string {
+	tomorrow := tomorrowElements(f)
+	if len(tomorrow) == 0 {
+		return ""
 	}
+	var sb strings.Builder
+	sb.WriteString(tomorrowHeading)
+	writeElements(&sb, tomorrow)
 	return sb.String()
 }
 

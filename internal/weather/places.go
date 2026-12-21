@@ -57,14 +57,15 @@ var tomorrowWords = []string{"明天", "明日", "明早"}
 // followUpAndTomorrowWords [F1215-75] 追問字加「明天」：「那士林明天呢」「那明天呢」.
 var followUpAndTomorrowWords = append(append([]string{}, followUpWords...), tomorrowWords...)
 
-// mentionsTomorrow [F1215-75] 句中有 tomorrowWords 的任一個（明天、明日、明早）.
-func mentionsTomorrow(text string) bool {
+// TomorrowMentions [F1215-78] 句中 tomorrowWords（明天、明日、明早）出現幾次. 恰好一次才是在問明天：
+// 「明天的明天呢」「明日的明日呢」是後天，NEVER 拿明天的時段回答（同「明天晚上」交 AI 的理由）.
+// 三個字互不包含，逐字計數不會重複算.
+func TomorrowMentions(text string) int {
+	n := 0
 	for _, w := range tomorrowWords {
-		if strings.Contains(text, w) {
-			return true
-		}
+		n += strings.Count(text, w)
 	}
-	return false
+	return n
 }
 
 // FollowUpPlaces [F1215-66] 句子只由官方地名、分隔字與追問字組成 → 句中的地名（去重、依出現順序）；否則 nil.
@@ -89,7 +90,7 @@ var tomorrowFollowUpWords = append(append([]string{}, followUpAndTomorrowWords..
 // （「那明天呢」「明天呢」「那明天會下雨嗎」「明天要帶傘嗎」）. 只在上一輪剛查過天氣時用 = 同一個地點，問明天.
 // 意圖 AI 的 weather_query 必填地名（registry.go），沒有地點的追問只能在這裡接.
 func TomorrowFollowUp(text string) bool {
-	return mentionsTomorrow(text) && onlyWords(NormalizePlace(text), tomorrowFollowUpWords)
+	return TomorrowMentions(text) == 1 && onlyWords(NormalizePlace(text), tomorrowFollowUpWords)
 }
 
 // onlyWords [F1215-75] 整句（去掉分隔字後）可以完全切成 words 裡的字詞.
@@ -121,13 +122,20 @@ const maxButtonPlaces = 3
 // 「我想成功」「我要清水」「一下和平」會被當成在問台東成功鎮、台中清水區的天氣（s1215c reviewer R1-01）.
 var buttonNoWeatherWords = append(append([]string{}, followUpAndTomorrowWords...), "請問")
 
+// buttonQuestionMarks [F1215-76] 沒有天氣字眼的句子要有其中一個才附按鈕（決策 d740c7e9）：句子在問，才是在問那個地點.
+// 「明天成功」「請問成功」「那清水」沒有 —— 成功、清水、和平、大同是同形字，那、明天、請問本身不構成問句（s1215c reviewer R2-02）.
+// 代價：「請問內湖」「明天士林」也不附.
+var buttonQuestionMarks = []string{"呢", "咧", "?", "？"}
+
 // ButtonPlaces [F1215-68] 沒回天氣的回覆要附「查天氣」按鈕的地點：句中有官方地名，而且有天氣字眼、
-// 或整句只由地名、分隔字與 buttonNoWeatherWords 組成（「那士林呢」「請問內湖」）. 「我要怎麼成功減重」「士林夜市好吃嗎」「我想成功」不附.
-// 同名鄉鎮各給一個（使用者自己選），最多 maxButtonPlaces 個.
+// 或整句只由地名、分隔字與 buttonNoWeatherWords 組成且是問句（buttonQuestionMarks）（「那士林呢」「請問內湖呢」）.
+// 「我要怎麼成功減重」「士林夜市好吃嗎」「我想成功」「明天成功」不附. 同名鄉鎮各給一個（使用者自己選），最多 maxButtonPlaces 個.
 func ButtonPlaces(text string, candidates []DistrictEntry) []DistrictEntry {
 	var tokens []PlaceMatch
 	if MentionsWeather(text) {
 		tokens, _ = FindPlaces(text, candidates)
+	} else if !slices.ContainsFunc(buttonQuestionMarks, func(m string) bool { return strings.Contains(text, m) }) {
+		return nil
 	} else if ts, only := scanWith(text, candidates, buttonNoWeatherWords); only {
 		tokens = distinctPlaces(ts)
 	}

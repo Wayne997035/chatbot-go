@@ -8,6 +8,7 @@ import (
 	"chatbot-go/internal/weather"
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -43,6 +44,17 @@ func newFollowUpFixture(t *testing.T, rec *promptRecorder) *intentFixture {
 // 開始時間是台灣時間的明天 06:00 —— 天氣卡依顯示當下的日期挑「明天」）.
 func newFollowUpFixtureWith(t *testing.T, rec *promptRecorder, withTomorrow bool) *intentFixture {
 	t.Helper()
+	tomorrowPoP := ""
+	if withTomorrow {
+		tomorrowPoP = "70"
+	}
+	return newFollowUpFixturePoP(t, rec, "30", tomorrowPoP)
+}
+
+// newFollowUpFixturePoP [F1215-77] 同 newFollowUpFixtureWith，每筆預報今天、明天的 12 小時降雨機率由參數給；
+// tomorrowPoP 空字串 = 沒有明天的時段.
+func newFollowUpFixturePoP(t *testing.T, rec *promptRecorder, todayPoP, tomorrowPoP string) *intentFixture {
+	t.Helper()
 	entries := allTownshipEntries()
 	f := newIntentFixture(t, "")
 	// 明天、後天兩段同值：測試剛好跨過台灣午夜時，顯示端改挑後天那段，斷言照樣成立（挑哪天由 weather 套件的固定時鐘測試守）.
@@ -52,10 +64,11 @@ func newFollowUpFixtureWith(t *testing.T, rec *promptRecorder, withTomorrow bool
 	byDistrict := make(map[string][]weatherstore.WeatherForecast)
 	for _, e := range entries {
 		fc := forecastOf(e.City, e.District)
-		if withTomorrow {
+		fc.Elements[0].Value = todayPoP
+		if tomorrowPoP != "" {
 			fc.NextDays = []weatherstore.ForecastElement{
-				{ElementName: "PoP12h", Description: "12小時降雨機率", Value: "70", StartTime: tomorrow},
-				{ElementName: "PoP12h", Description: "12小時降雨機率", Value: "70", StartTime: dayAfter},
+				{ElementName: "PoP12h", Description: "12小時降雨機率", Value: tomorrowPoP, StartTime: tomorrow},
+				{ElementName: "PoP12h", Description: "12小時降雨機率", Value: tomorrowPoP, StartTime: dayAfter},
 			}
 		}
 		byDistrict[e.District] = append(byDistrict[e.District], fc)
@@ -282,6 +295,143 @@ func TestTomorrowFollowUpAfterWeather(t *testing.T) {
 	mustContain(t, f.say(t, "中正區"), "台北市", "基隆市")
 	if toAI, reply := sendsToAI(t, f, rec, "那明天呢"); !toAI || strings.Contains(reply, "內湖區") {
 		t.Errorf("after a reply with several places there is no single last place; must not guess 內湖: %s", reply)
+	}
+}
+
+// [F1215-77] 建議跟著它依據的那一天（s1215c security-engineer R2-01）：今天 80%、明天 10% 時，單打「內湖」的
+// 「建議：…帶傘」依今天算，排在「明天天氣預報」之前；剛查完天氣問「那內湖明天呢」與「那明天呢」一樣回明天卡
+// （10%、不建議帶傘）—— 同一個問明天的問題 NEVER 因問法不同拿到相反的建議. 反過來今天 10%、明天 80%，換地點問明天要建議帶傘.
+func TestTipFollowsTheDayItIsBasedOn(t *testing.T) {
+	rec := &promptRecorder{answer: answerJSON("none", "", "low")}
+	f := newFollowUpFixturePoP(t, rec, "80", "10")
+	card := replyTextOf(t, f.say(t, "內湖"))
+	tip, tomorrow := strings.Index(card, "建議：降雨機率偏高"), strings.Index(card, "明天天氣預報:\n12小時降雨機率 : 10%")
+	if tip < 0 || tomorrow < 0 || tip > tomorrow {
+		t.Errorf("the tip comes from today's 80%%; it must sit above the tomorrow section:\n%s", card)
+	}
+	for _, text := range []string{"那內湖明天呢", "那明天呢"} {
+		toAI, raw := sendsToAI(t, f, rec, text)
+		reply := replyTextOf(t, raw)
+		mustContain(t, reply, "內湖區\n明天天氣預報:\n12小時降雨機率 : 10%")
+		if strings.Contains(reply, "帶傘") || strings.Contains(reply, "80%") {
+			t.Errorf("%q asks about tomorrow (10%%); today's 80%% and its umbrella tip must not appear:\n%s", text, reply)
+		}
+		if toAI {
+			t.Errorf("%q right after a weather reply must not go to the intent AI", text)
+		}
+	}
+
+	rec2 := &promptRecorder{answer: answerJSON("none", "", "low")}
+	g := newFollowUpFixturePoP(t, rec2, "10", "80")
+	g.say(t, "士林")
+	mustContain(t, replyTextOf(t, g.say(t, "那內湖明天呢")), "內湖區\n明天天氣預報:\n12小時降雨機率 : 80%", "建議：降雨機率偏高")
+	// 換兩個地點問明天：合成一則今天 + 明天的預報，沒有建議（不會給錯日子的建議）.
+	reply := g.say(t, "那士林跟內湖明天呢")
+	mustContain(t, reply, "士林區", "內湖區", "明天天氣預報")
+	if strings.Contains(reply, "建議") {
+		t.Errorf("several places get no tip:\n%s", reply)
+	}
+	// [F1215-78] 明天類字兩次以上不是單純問明天：交意圖 AI，不回明天卡.
+	g.say(t, "士林")
+	if toAI, reply := sendsToAI(t, g, rec2, "那內湖明天明日呢"); !toAI || strings.Contains(reply, "明天天氣預報") {
+		t.Errorf("two tomorrow words is not a plain tomorrow question; must go to the intent AI, toAI=%v:\n%s", toAI, reply)
+	}
+
+	// 還沒有明天的時段：換地點問明天照回今天的卡並附說明，不假裝那是明天.
+	h := newFollowUpFixturePoP(t, &promptRecorder{answer: answerJSON("none", "", "low")}, "30", "")
+	h.say(t, "士林")
+	mustContain(t, h.say(t, "那內湖明天呢"), "內湖區", tomorrowPendingNote)
+}
+
+// [F1215-77] 換地點問明天也是查天氣：記住新地點（接著「那明天呢」= 內湖，不是更早的士林）並記「上一輪是查天氣」
+// （s1215c r2fix 前審 M1）.
+func TestTomorrowPlaceFollowUpRemembersPlace(t *testing.T) {
+	rec := &promptRecorder{answer: answerJSON("none", "", "low")}
+	f := newFollowUpFixturePoP(t, rec, "10", "80")
+	mustContain(t, f.say(t, "士林"), "士林區")
+	if toAI, _ := sendsToAI(t, f, rec, "那內湖明天呢"); toAI {
+		t.Fatal("「那內湖明天呢」 right after a weather reply must not go to the intent AI")
+	}
+	toAI, raw := sendsToAI(t, f, rec, "那明天呢")
+	reply := replyTextOf(t, raw)
+	mustContain(t, reply, "內湖區\n明天天氣預報:\n12小時降雨機率 : 80%")
+	if toAI || strings.Contains(reply, "士林區") {
+		t.Errorf("after 「那內湖明天呢」 the last place is 內湖, toAI=%v:\n%s", toAI, reply)
+	}
+}
+
+// [F1215-77] 換地點問明天時刪除資料剛好落在寫入當下：明天卡照回，地點與「上一輪是查天氣」標記補刪不留
+// （與 replyForecast 的 TestForecastDoesNotRememberLocationAfterErasureRace 同一個保證）.
+func TestTomorrowPlaceFollowUpDropsPlaceAfterErasureRace(t *testing.T) {
+	rec := &promptRecorder{answer: answerJSON("none", "", "low")}
+	f := newFollowUpFixtureWith(t, rec, true)
+	fake := newHookRedis()
+	f.h.locations = weather.NewUserLocations(fake.client(t), weather.NewLookup(&namedWeatherRepo{districts: allTownshipEntries()}, nil, 60))
+	mustContain(t, f.say(t, "士林"), "士林區")
+	fake.beforeSet = func(key string) {
+		if strings.HasPrefix(key, "loc2:") {
+			markErased(t, f.h.erased, context.Background(), "U1")
+		}
+	}
+	f.h.handleTextMessage(sentMinuteAgo(), "U1", "那內湖明天呢", "tok")
+	mustContain(t, replyTextOf(t, f.api.lastReply(t)), "內湖區\n明天天氣預報")
+	if fake.has("loc2:U1") || fake.has("wturn:U1") {
+		t.Error("the place and the weather-turn mark written while the user erased their data must be deleted again")
+	}
+}
+
+// [F1215-77] 同名多處（中正區：台北、基隆）只有一筆有預報：照樣回那一筆的明天卡，NEVER 退回今天卡（前審 L1）.
+func TestTomorrowPlaceFollowUpOneOfManyHasForecast(t *testing.T) {
+	rec := &promptRecorder{answer: answerJSON("none", "", "low")}
+	f := newFollowUpFixturePoP(t, rec, "80", "10")
+	mustContain(t, f.say(t, "內湖"), "內湖區")
+	named, ok := f.h.weatherRepo.(*namedWeatherRepo)
+	if !ok {
+		t.Fatalf("fixture repo is %T", f.h.weatherRepo)
+	}
+	f.h.weatherLookup = weather.NewLookup(&oneCityRepo{WeatherRepository: named, city: "台北市"}, nil, 60)
+	reply := replyTextOf(t, f.say(t, "那中正明天呢"))
+	mustContain(t, reply, "台北市 中正區\n明天天氣預報:\n12小時降雨機率 : 10%")
+	if strings.Contains(reply, "帶傘") || strings.Contains(reply, "基隆市") {
+		t.Errorf("only 台北市中正區 has a forecast; the tomorrow card (10%%, no umbrella tip) for it alone:\n%s", reply)
+	}
+}
+
+// oneCityRepo 依城市與行政區查時只回 city 那個縣市的預報（其他縣市查無資料），其餘照內嵌的 repo.
+type oneCityRepo struct {
+	weatherstore.WeatherRepository
+	city string
+}
+
+func (r *oneCityRepo) FindByDistrictAndCity(ctx context.Context, district, city string) (*weatherstore.WeatherForecast, error) {
+	if city != r.city {
+		return nil, nil
+	}
+	return r.WeatherRepository.FindByDistrictAndCity(ctx, district, city)
+}
+
+// [F1215-77] 換地點問明天、查那個地點的預報失敗：回查詢錯誤句，不出天氣卡；查無資料 → 交意圖 AI.
+func TestTomorrowPlaceFollowUpLookupFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{{"lookup error", errors.New("mongo down")}, {"no forecast", nil}} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &promptRecorder{answer: answerJSON("none", "", "low")}
+			f := newFollowUpFixtureWith(t, rec, true)
+			mustContain(t, f.say(t, "內湖"), "內湖區")
+			f.h.weatherLookup = weather.NewLookup(&failingCityRepo{err: tc.err}, nil, 60)
+			toAI, reply := sendsToAI(t, f, rec, "那士林明天呢")
+			if strings.Contains(reply, "降雨機率") {
+				t.Errorf("a failed lookup must not show a forecast: %s", reply)
+			}
+			if tc.err != nil && (toAI || !strings.Contains(reply, "查詢天氣資料時發生錯誤")) {
+				t.Errorf("lookup error: want the error reply without the intent AI, toAI=%v: %s", toAI, reply)
+			}
+			if tc.err == nil && !toAI {
+				t.Errorf("no forecast for the place: must go to the intent AI: %s", reply)
+			}
+		})
 	}
 }
 

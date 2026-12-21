@@ -21,7 +21,7 @@ func TestFormatSingleForecast(t *testing.T) {
 		},
 	}
 
-	result := FormatSingleForecast(forecast)
+	result := formatOne(forecast)
 
 	tests := []struct {
 		name     string
@@ -77,7 +77,7 @@ func TestFormatSingleForecast_EmptyValue(t *testing.T) {
 		},
 	}
 
-	result := FormatSingleForecast(forecast)
+	result := formatOne(forecast)
 
 	if strings.Contains(result, "平均相對濕度") {
 		t.Error("should not contain empty value element")
@@ -107,21 +107,21 @@ func TestFormatShowsTomorrowOnlyWhenPresent(t *testing.T) {
 		City: "台北市", District: "內湖區",
 		Elements: []weatherstore.ForecastElement{{ElementName: "PoP12h", Description: "12小時降雨機率", Value: "20"}},
 	}
-	if got := FormatSingleForecast(f); strings.Contains(got, "明天") {
+	if got := formatOne(f); strings.Contains(got, "明天") {
 		t.Errorf("no tomorrow data, no tomorrow section:\n%s", got)
 	}
 	f.NextDays = []weatherstore.ForecastElement{popAt("2024-01-16", "70"), popAt("2024-01-17", "90")}
-	got := FormatSingleForecast(f)
+	got := formatOne(f)
 	i, j := strings.Index(got, "12小時降雨機率 : 20%"), strings.Index(got, "明天天氣預報:\n12小時降雨機率 : 70%")
 	if i < 0 || j < 0 || j < i || strings.Contains(got, "90%") {
 		t.Errorf("now first, then the tomorrow (01-16) section only:\n%s", got)
 	}
 	setDisplayNow(t, time.Date(2024, 1, 16, 0, 30, 0, 0, cst))
-	if got := FormatSingleForecast(f); !strings.Contains(got, "明天天氣預報:\n12小時降雨機率 : 90%") || strings.Contains(got, "70%") {
+	if got := formatOne(f); !strings.Contains(got, "明天天氣預報:\n12小時降雨機率 : 90%") || strings.Contains(got, "70%") {
 		t.Errorf("after midnight tomorrow is 01-17; 01-16 is today now:\n%s", got)
 	}
 	f.NextDays = f.NextDays[:1]
-	if got := FormatSingleForecast(f); strings.Contains(got, "明天") || TomorrowForecast(f) != nil {
+	if got := formatOne(f); strings.Contains(got, "明天") || TomorrowForecast(f) != nil {
 		t.Errorf("after midnight with only 01-16 stored there is no tomorrow:\n%s", got)
 	}
 	setDisplayNow(t, time.Date(2024, 1, 15, 17, 0, 0, 0, time.UTC)) // 台灣 01-16 01:00（UTC 還是 01-15）：要換成台灣日期
@@ -152,5 +152,29 @@ func TestFormatTomorrowForecast(t *testing.T) {
 	}
 	if RuleTip(tomorrow) != "降雨機率偏高，出門記得帶傘" {
 		t.Errorf("the tip for tomorrow must come from tomorrow's numbers, got %q", RuleTip(tomorrow))
+	}
+}
+
+// [F1215-77] 天氣卡拆成今天段與明天段，依今天算的建議才能夾在兩段中間：今天段沒有明天的數字，明天段只有明天，
+// 兩段接起來就是整張卡；沒有明天的時段時明天段是空字串.
+func TestFormatTodayAndTomorrowSections(t *testing.T) {
+	setDisplayNow(t, time.Date(2024, 1, 15, 21, 0, 0, 0, time.FixedZone("CST", 8*3600)))
+	f := &weatherstore.WeatherForecast{
+		City: "台北市", District: "內湖區",
+		Elements: []weatherstore.ForecastElement{{ElementName: "PoP12h", Description: "12小時降雨機率", Value: "80"}},
+		NextDays: []weatherstore.ForecastElement{popAt("2024-01-16", "10")},
+	}
+	if got := FormatTodayForecast(f); got != "台北市 內湖區\n天氣預報:\n12小時降雨機率 : 80%\n" {
+		t.Errorf("today section = %q", got)
+	}
+	if got := FormatTomorrowSection(f); got != "明天天氣預報:\n12小時降雨機率 : 10%\n" {
+		t.Errorf("tomorrow section = %q", got)
+	}
+	if formatOne(f) != FormatTodayForecast(f)+FormatTomorrowSection(f) {
+		t.Error("the whole card is the today section followed by the tomorrow section")
+	}
+	f.NextDays = nil
+	if got := FormatTomorrowSection(f); got != "" {
+		t.Errorf("no tomorrow data, empty tomorrow section: %q", got)
 	}
 }

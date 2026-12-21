@@ -18,6 +18,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -77,6 +78,8 @@ type weatherJourney struct {
 	intent  *journeyAI
 	qa      *journeyAI
 	geocode *countingGeocoder
+	// lastQuick 上一句回覆的快速回覆按鈕標籤.
+	lastQuick []string
 }
 
 func newWeatherJourney(t *testing.T) *weatherJourney {
@@ -90,14 +93,21 @@ func newWeatherJourney(t *testing.T) *weatherJourney {
 	day := func(n int) string {
 		return time.Now().In(cst).AddDate(0, 0, n).Format("2006-01-02") + "T06:00:00+08:00"
 	}
-	for _, p := range [][2]string{{"台北市", "士林區"}, {"台北市", "內湖區"}, {"台北市", "中正區"}, {"基隆市", "中正區"}} {
+	// 大安區今天 80%、明天 10%（其餘今天 30%、明天 70%）：建議依今天算，問明天 NEVER 拿到今天的建議（F1215-77）.
+	for _, p := range [][4]string{
+		{"台北市", "士林區", "30", "70"},
+		{"台北市", "內湖區", "30", "70"},
+		{"台北市", "中正區", "30", "70"},
+		{"基隆市", "中正區", "30", "70"},
+		{"台北市", "大安區", "80", "10"},
+	} {
 		f := &weatherstore.WeatherForecast{
 			ID: p[0] + "_" + p[1], City: p[0], District: p[1],
-			Elements: []weatherstore.ForecastElement{{ElementName: "PoP12h", Description: "12小時降雨機率", Value: "30"}},
+			Elements: []weatherstore.ForecastElement{{ElementName: "PoP12h", Description: "12小時降雨機率", Value: p[2]}},
 			// 明天、後天兩段同值：測試剛好跨過台灣午夜時，顯示端改挑後天那段，斷言照樣成立.
 			NextDays: []weatherstore.ForecastElement{
-				{ElementName: "PoP12h", Description: "12小時降雨機率", Value: "70", StartTime: day(1)},
-				{ElementName: "PoP12h", Description: "12小時降雨機率", Value: "70", StartTime: day(2)},
+				{ElementName: "PoP12h", Description: "12小時降雨機率", Value: p[3], StartTime: day(1)},
+				{ElementName: "PoP12h", Description: "12小時降雨機率", Value: p[3], StartTime: day(2)},
 			},
 			CreateTime: time.Now().In(cst).Format("2006-01-02 15:04:05"),
 		}
@@ -134,7 +144,8 @@ func newWeatherJourney(t *testing.T) *weatherJourney {
 	return j
 }
 
-// say 送一則文字訊息並等它的回覆（事件是背景處理的；一則一則等，標記與記憶的先後才跟真人一樣）；回傳回覆的文字.
+// say 送一則文字訊息並等它的回覆（事件是背景處理的；一則一則等，標記與記憶的先後才跟真人一樣）；回傳回覆的文字，
+// 快速回覆按鈕記在 j.lastQuick. 一則訊息只能有一則回覆（LINE 的 reply token 只能用一次）：收到後再等 extraReplyWait，多一則就失敗.
 func (j *weatherJourney) say(t *testing.T, text string) string {
 	t.Helper()
 	before := len(j.line.snapshot())
@@ -157,15 +168,30 @@ func (j *weatherJourney) say(t *testing.T, text string) string {
 		if got := j.line.snapshot(); len(got) > before {
 			var msg struct {
 				Messages []struct {
-					Text string `json:"text"`
+					Text       string `json:"text"`
+					QuickReply struct {
+						Items []struct {
+							Action struct {
+								Label string `json:"label"`
+							} `json:"action"`
+						} `json:"items"`
+					} `json:"quickReply"`
 				} `json:"messages"`
 			}
 			if err := json.Unmarshal([]byte(got[before]), &msg); err != nil {
 				t.Fatalf("reply to %q is not JSON: %v", text, err)
 			}
 			var parts []string
+			j.lastQuick = nil
 			for _, m := range msg.Messages {
 				parts = append(parts, m.Text)
+				for _, it := range m.QuickReply.Items {
+					j.lastQuick = append(j.lastQuick, it.Action.Label)
+				}
+			}
+			time.Sleep(extraReplyWait)
+			if n := len(j.line.snapshot()) - before; n != 1 {
+				t.Errorf("%q got %d replies; one message gets exactly one reply", text, n)
 			}
 			return strings.Join(parts, "\n")
 		}
@@ -173,6 +199,22 @@ func (j *weatherJourney) say(t *testing.T, text string) string {
 	}
 	t.Fatalf("no reply to %q", text)
 	return ""
+}
+
+// extraReplyWait 收到一句的回覆後再等多久，確認沒有第二則.
+const extraReplyWait = 150 * time.Millisecond
+
+// weatherButtons 天氣卡下方固定的三顆快速回覆按鈕（webhook weatherQuickReplies）.
+var weatherButtons = []string{"傳送我的位置", "開啟天氣特報", "使用說明"}
+
+// mustHaveWeatherButtons 上一句的回覆是天氣卡：三顆快速回覆按鈕都在.
+func (j *weatherJourney) mustHaveWeatherButtons(t *testing.T, text string) {
+	t.Helper()
+	for _, b := range weatherButtons {
+		if !slices.Contains(j.lastQuick, b) {
+			t.Errorf("%q: weather reply misses the %q button, got %v", text, b, j.lastQuick)
+		}
+	}
 }
 
 // step 說一句，回傳回覆與這句有沒有送意圖 AI.
@@ -201,7 +243,7 @@ func mustNotHave(t *testing.T, text, reply string, bans ...string) {
 	}
 }
 
-// [F1215-60][F1215-66][F1215-70][F1215-75] 正式環境天氣事故的整條使用者路徑：真 MongoDB + 真 Redis + 正式接線的路由，
+// [F1215-60][F1215-66][F1215-70][F1215-75][F1215-77] 正式環境天氣事故的整條使用者路徑：真 MongoDB + 真 Redis + 正式接線的路由，
 // 一個使用者照順序打字. 事故原句：單打「士林」「內湖」「士林區」收不到天氣；查過內湖後說「結果沒雨捏 天氣又好」，
 // 問答回內湖的預報. 每一步斷言回覆內容與有沒有送意圖 AI；官方地名 NEVER 送外部地名服務.
 func TestWeatherIncidentJourneyEndToEnd(t *testing.T) {
@@ -214,6 +256,7 @@ func TestWeatherIncidentJourneyEndToEnd(t *testing.T) {
 	for _, s := range []struct{ text, district string }{{"士林", "士林區"}, {"內湖", "內湖區"}, {"士林區", "士林區"}} {
 		reply, toAI := j.step(t, s.text)
 		mustHave(t, s.text, reply, "台北市 "+s.district, "12小時降雨機率 : 30%", "明天天氣預報:\n12小時降雨機率 : 70%")
+		j.mustHaveWeatherButtons(t, s.text)
 		if toAI {
 			t.Errorf("bare place %q must be answered without the intent AI", s.text)
 		}
@@ -222,14 +265,32 @@ func TestWeatherIncidentJourneyEndToEnd(t *testing.T) {
 	reply, toAI := j.step(t, "那明天呢")
 	mustHave(t, "那明天呢", reply, "台北市 士林區\n明天天氣預報:\n12小時降雨機率 : 70%", "帶傘")
 	mustNotHave(t, "那明天呢", reply, "30%")
+	j.mustHaveWeatherButtons(t, "那明天呢")
 	if toAI {
 		t.Error("「那明天呢」 right after a weather reply must not go to the intent AI")
 	}
 
 	reply, toAI = j.step(t, "那內湖呢")
 	mustHave(t, "那內湖呢", reply, "台北市 內湖區")
+	j.mustHaveWeatherButtons(t, "那內湖呢")
 	if toAI {
 		t.Error("「那內湖呢」 right after a weather reply must not go to the intent AI")
+	}
+
+	// [F1215-77] 換地點又問明天 = 那個地點的明天卡（與「那明天呢」同一套）.
+	reply, toAI = j.step(t, "那士林明天呢")
+	mustHave(t, "那士林明天呢", reply, "台北市 士林區\n明天天氣預報:\n12小時降雨機率 : 70%", "帶傘")
+	mustNotHave(t, "那士林明天呢", reply, "30%")
+	j.mustHaveWeatherButtons(t, "那士林明天呢")
+	if toAI {
+		t.Error("「那士林明天呢」 right after a weather reply must not go to the intent AI")
+	}
+	// 換地點問明天也記住新地點：接著「那明天呢」是士林，不是前一個內湖.
+	reply, toAI = j.step(t, "那明天呢")
+	mustHave(t, "那明天呢 (after 那士林明天呢)", reply, "台北市 士林區\n明天天氣預報:\n12小時降雨機率 : 70%")
+	mustNotHave(t, "那明天呢 (after 那士林明天呢)", reply, "內湖")
+	if toAI {
+		t.Error("「那明天呢」 right after 「那士林明天呢」 must not go to the intent AI")
 	}
 
 	qaBefore := j.qa.calls()
@@ -255,6 +316,22 @@ func TestWeatherIncidentJourneyEndToEnd(t *testing.T) {
 		t.Error("after a reply with several places there is no single last place; 「那明天呢」 must go to the intent AI")
 	}
 	mustNotHave(t, "那明天呢 (after 中正區)", reply, "內湖", "明天天氣預報")
+
+	// [F1215-77] 大安今天 80%、明天 10%：單打「大安」的帶傘建議依今天算、排在明天段之前；
+	// 接著問明天（兩種問法）都是明天卡 10%、沒有帶傘建議.
+	reply, _ = j.step(t, "大安")
+	tip, tomorrow := strings.Index(reply, "建議：降雨機率偏高"), strings.Index(reply, "明天天氣預報:\n12小時降雨機率 : 10%")
+	if tip < 0 || tomorrow < 0 || tip > tomorrow {
+		t.Errorf("「大安」: the tip comes from today's 80%% and must sit above the tomorrow section:\n%s", reply)
+	}
+	for _, text := range []string{"那大安明天呢", "那明天呢"} {
+		reply, toAI = j.step(t, text)
+		mustHave(t, text, reply, "台北市 大安區\n明天天氣預報:\n12小時降雨機率 : 10%")
+		mustNotHave(t, text, reply, "帶傘", "80%")
+		if toAI {
+			t.Errorf("%q right after a weather reply must not go to the intent AI", text)
+		}
+	}
 
 	if n := j.geocode.n.Load(); n != 0 {
 		t.Errorf("official place names must never reach the external geocoder, got %d calls", n)
