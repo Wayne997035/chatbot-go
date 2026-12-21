@@ -127,7 +127,7 @@ func TestFollowUpAfterWeatherRepliesDirectly(t *testing.T) {
 		t.Errorf("an empty message in between must consume the mark: %s", reply)
 	}
 
-	// 超長訊息（提前回覆的路徑）也會取走標記（s1215c testing-reality-checker R1-02）.
+	// [F1215-73] 超長訊息（提前回覆的路徑）也會取走標記（s1215c testing-reality-checker R1-02）.
 	f.say(t, "大安區")
 	f.h.handleTextMessage(context.Background(), "U1", strings.Repeat("字", maxInputRunes+1), "tok")
 	before = len(rec.prompts)
