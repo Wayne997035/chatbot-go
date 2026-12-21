@@ -57,7 +57,7 @@ var tomorrowWords = []string{"明天", "明日", "明早"}
 // followUpAndTomorrowWords [F1215-75] 追問字加「明天」：「那士林明天呢」「那明天呢」.
 var followUpAndTomorrowWords = append(append([]string{}, followUpWords...), tomorrowWords...)
 
-// mentionsTomorrow [F1215-75] 句中有「明天」「明日」.
+// mentionsTomorrow [F1215-75] 句中有 tomorrowWords 的任一個（明天、明日、明早）.
 func mentionsTomorrow(text string) bool {
 	for _, w := range tomorrowWords {
 		if strings.Contains(text, w) {
@@ -77,9 +77,9 @@ func FollowUpPlaces(text string, candidates []DistrictEntry) []PlaceMatch {
 	return distinctPlaces(tokens)
 }
 
-// otherDayWords [F1215-75] 查天氣用語裡「明天」以外的日子（封閉清單）. 整句有其中一個（「明天後天會下雨嗎」「那今天明天呢」）
-// 就不是只問明天 —— 交原路（意圖 AI），NEVER 只回明天卡而默默丟掉另一天.
-var otherDayWords = []string{"今天", "今日", "今晚", "現在", "後天", "這週", "本週", "週末"}
+// otherDayWords [F1215-75] 查天氣用語裡「明天白天」以外的時間（封閉清單）. 整句有其中一個（「明天後天會下雨嗎」「那今天明天呢」
+// 「明天晚上呢」）就不是明天卡答得了的 —— 交原路（意圖 AI），NEVER 拿明天白天的時段回答別天或晚上（同「明晚」不收的理由）.
+var otherDayWords = []string{"今天", "今日", "今晚", "現在", "後天", "這週", "本週", "週末", "晚上"}
 
 // tomorrowFollowUpWords [F1215-75] 「那明天呢」這類只換時間的追問裡允許出現的字詞：追問字、「明天」、查天氣用語（扣掉 otherDayWords）.
 var tomorrowFollowUpWords = append(append([]string{}, followUpAndTomorrowWords...),
