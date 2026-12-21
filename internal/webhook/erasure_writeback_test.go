@@ -147,6 +147,8 @@ type hookRedis struct {
 	data      map[string]string
 	beforeSet func(key string)
 	setCount  map[string]int // 依 key 前綴（冒號之前含冒號）計 SET 次數
+	// failDelPrefix 非空時，DEL 的 key 有這個前綴就回 error（模擬 Redis 刪不掉）.
+	failDelPrefix string
 }
 
 func newHookRedis() *hookRedis {
@@ -223,6 +225,14 @@ func (f *hookRedis) ProcessHook(redis.ProcessHook) redis.ProcessHook {
 		case *redis.IntCmd:
 			if name == "del" {
 				f.mu.Lock()
+				for _, a := range args[1:] {
+					if f.failDelPrefix != "" && strings.HasPrefix(hookArgStr(a), f.failDelPrefix) {
+						f.mu.Unlock()
+						err := errors.New("hookRedis: del failed")
+						c.SetErr(err)
+						return err
+					}
+				}
 				n := 0
 				for _, a := range args[1:] {
 					k := hookArgStr(a)

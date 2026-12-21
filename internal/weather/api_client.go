@@ -144,6 +144,7 @@ func fetchAndProcess(
 
 	now := forecastNow()
 	createTime := now.In(taipei).Format(createTimeLayout)
+	noons := nextDaysNoons(now, taipei)
 
 	var total, failed int // [F37-08] 每批一行 INFO，不逐筆
 	for _, locations := range cwaResp.Records.Locations {
@@ -160,6 +161,7 @@ func fetchAndProcess(
 				City:       cityName,
 				District:   loc.LocationName,
 				Elements:   elements,
+				NextDays:   extractNextDays(loc.WeatherElement, noons),
 				CreateTime: createTime,
 				Dataset:    spec.Dataset,
 			}
@@ -205,6 +207,49 @@ func extractElements(weatherElements []models.CWAWeatherElement, now time.Time) 
 	}
 
 	return elements
+}
+
+// nextDaysNoons [F1215-75] 台灣時間明天、後天中午 12 點：「明天」的預報取這個時刻所在的時段（白天那段）.
+// 多存後天：過了午夜、下一次同步前（23:40 → 05:40），同步時的「明天」已經是今天，天氣卡改用後天那段.
+func nextDaysNoons(now time.Time, taipei *time.Location) []time.Time {
+	y, m, d := now.In(taipei).Date()
+	return []time.Time{time.Date(y, m, d+1, 12, 0, 0, 0, taipei), time.Date(y, m, d+2, 12, 0, 0, 0, taipei)}
+}
+
+// extractNextDays [F1215-75] 每個中午只收「涵蓋它」的時段（StartTime ≤ 中午 < EndTime），帶 StartTime 讓顯示端挑日期；
+// 不像 findClosestTime 退回最接近的時段 —— 資料沒有那天時寧可空著，NEVER 拿別天的時段頂替.
+func extractNextDays(weatherElements []models.CWAWeatherElement, noons []time.Time) []weatherstore.ForecastElement {
+	var elements []weatherstore.ForecastElement
+	for _, noon := range noons {
+		for _, we := range weatherElements {
+			abbr, ok := elementNameMap[we.ElementName]
+			if !ok {
+				continue
+			}
+			if el, ok := periodAt(we, abbr, noon); ok {
+				elements = append(elements, el)
+			}
+		}
+	}
+	return elements
+}
+
+// periodAt 這個元素涵蓋 t 的時段（有值才算）.
+func periodAt(we models.CWAWeatherElement, abbr string, t time.Time) (weatherstore.ForecastElement, bool) {
+	for i := range we.Time {
+		start, end := parseTimeSafe(we.Time[i].StartTime), parseTimeSafe(we.Time[i].EndTime)
+		if start.IsZero() || end.IsZero() || t.Before(start) || !t.Before(end) {
+			continue
+		}
+		value := extractValue(abbr, we.Time[i].ElementValue)
+		if value == "" {
+			return weatherstore.ForecastElement{}, false
+		}
+		return weatherstore.ForecastElement{
+			ElementName: abbr, Description: we.ElementName, Value: value, StartTime: we.Time[i].StartTime,
+		}, true
+	}
+	return weatherstore.ForecastElement{}, false
 }
 
 // findClosestTime 選要顯示的時段：優先選「現在所在」的時段（StartTime ≤ now < EndTime）.

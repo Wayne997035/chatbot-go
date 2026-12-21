@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	weatherstore "chatbot-go/internal/storage/database/weather"
 )
@@ -143,7 +144,7 @@ func TestWeatherTurnIsTakenOnce(t *testing.T) {
 // [F1215-66] 只換地點的追問：整句只由地名、分隔字與追問字組成才算.
 func TestFollowUpPlaces(t *testing.T) {
 	entries := taipeiEntries()
-	for text, want := range map[string]int{"那士林呢": 1, "士林呢": 1, "內湖的呢": 1, "那士林跟內湖呢": 2, "那邊士林咧？": 1} {
+	for text, want := range map[string]int{"那士林呢": 1, "士林呢": 1, "內湖的呢": 1, "那士林跟內湖呢": 2, "那邊士林咧？": 1, "那士林明天呢": 1, "內湖明日呢": 1} {
 		if got := FollowUpPlaces(text, entries); len(got) != want {
 			t.Errorf("%q: places = %+v, want %d", text, got, want)
 		}
@@ -180,12 +181,69 @@ func TestButtonPlaces(t *testing.T) {
 	if got := labels(ButtonPlaces("中山天氣", entries)); len(got) != 2 {
 		t.Errorf("same-name townships each get a button: %v", got)
 	}
-	for _, text := range []string{"我要怎麼成功減重", "士林夜市好吃嗎", "今天吃什麼"} {
+	// [F1215-71] 沒有天氣字眼、由常見動詞加同形地名組成的句子不附（s1215c reviewer R1-01 的探針句）.
+	entries = append(entries,
+		weatherstore.DistrictEntry{City: "台中市", District: "清水區"},
+		weatherstore.DistrictEntry{City: "台中市", District: "和平區"},
+		weatherstore.DistrictEntry{City: "台北市", District: "大同區"},
+	)
+	for _, text := range []string{"我要怎麼成功減重", "士林夜市好吃嗎", "今天吃什麼", "我想成功", "我要清水", "我想看大同", "一下和平", "我要成功 好嗎", "查一下清水"} {
 		if got := ButtonPlaces(text, entries); got != nil {
 			t.Errorf("%q must not offer a weather button: %v", text, labels(got))
 		}
 	}
 	if got := ButtonPlaces("士林 內湖 大安 中正 天氣", entries); len(got) > maxButtonPlaces {
 		t.Errorf("at most %d buttons, got %d", maxButtonPlaces, len(got))
+	}
+}
+
+// [F1215-75] 「那明天呢」這類只換時間的追問：沒有地名、只由追問字、明天與查天氣用語組成，且一定有「明天」.
+func TestTomorrowFollowUp(t *testing.T) {
+	followUps := []string{
+		"那明天呢", "明天呢", "那明天", "明天咧", "那明天的呢", "明日呢", "那明天會下雨嗎", "明天要帶傘嗎", "明天天氣如何", "明天？",
+		"明天早上會下雨嗎", "明早會下雨嗎", "那明早呢",
+	}
+	for _, text := range followUps {
+		if !TomorrowFollowUp(text) {
+			t.Errorf("%q must be a tomorrow follow-up", text)
+		}
+	}
+	// 整句有明天以外的日子（今天、後天、週末…）不是只問明天：「明天後天會下雨嗎」只回明天卡等於丟掉後天.
+	others := []string{
+		"那呢", "那今天呢", "那士林明天呢", "明天吃什麼", "明天要去跑步", "明天見", "我明天會很忙", "",
+		"明天後天會下雨嗎", "那今天明天呢", "明天週末呢", "後天明天呢", "現在跟明天呢", "明天今晚會冷嗎", "這週明天呢", "明晚會下雨嗎",
+	}
+	for _, text := range others {
+		if TomorrowFollowUp(text) {
+			t.Errorf("%q must not be a tomorrow follow-up", text)
+		}
+	}
+}
+
+// tomorrowPlacesRepo 同 placesRepo，另外帶明天的時段.
+type tomorrowPlacesRepo struct{ placesRepo }
+
+func (r *tomorrowPlacesRepo) FindByDistrictAndCity(ctx context.Context, district, city string) (*weatherstore.WeatherForecast, error) {
+	f, _ := r.placesRepo.FindByDistrictAndCity(ctx, district, city)
+	f.NextDays = []weatherstore.ForecastElement{popAt("2024-01-16", "70")}
+	return f, nil
+}
+
+// [F1215-75] 問答背景的地點天氣有明天的時段就接「（明天：…）」：「士林明天會下雨嗎」答得出明天.
+func TestForQuestionIncludesTomorrow(t *testing.T) {
+	ctx := context.Background()
+	setDisplayNow(t, time.Date(2024, 1, 15, 21, 0, 0, 0, time.FixedZone("CST", 8*3600)))
+	u := NewUserLocations(nil, NewLookup(&tomorrowPlacesRepo{placesRepo{entries: taipeiEntries()}}, nil, 60))
+	got := u.ForQuestion(ctx, "士林明天會下雨嗎")
+	if !strings.Contains(got, "台北市士林區：12小時降雨機率 60%（明天：12小時降雨機率 70%）") {
+		t.Errorf("ForQuestion must carry tomorrow: %s", got)
+	}
+	plain := NewUserLocations(nil, NewLookup(&placesRepo{entries: taipeiEntries()}, nil, 60))
+	if got := plain.ForQuestion(ctx, "士林明天會下雨嗎"); strings.Contains(got, "明天") {
+		t.Errorf("no tomorrow data, no tomorrow part: %s", got)
+	}
+	setDisplayNow(t, time.Date(2024, 1, 16, 0, 30, 0, 0, time.FixedZone("CST", 8*3600)))
+	if got := u.ForQuestion(ctx, "士林明天會下雨嗎"); strings.Contains(got, "明天") {
+		t.Errorf("after midnight the stored 01-16 period is today, not tomorrow: %s", got)
 	}
 }

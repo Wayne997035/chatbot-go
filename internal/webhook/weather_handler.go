@@ -150,10 +150,11 @@ func (h *WebhookHandler) replyWeatherQuery(ctx context.Context, userID, text, re
 		return true
 	}
 	if len(forecasts) > 1 {
-		_ = h.line.ReplyText(ctx, replyToken, weather.FormatForecasts(forecasts), weatherQuickReplies()...)
-		if !h.erasedAfterSent(ctx, userID) {
-			h.locations.MarkWeatherTurn(ctx, userID) // [F1215-66] 同名多處一起回也是回了天氣
+		reply := weather.FormatForecasts(forecasts)
+		if err := h.markManyPlacesTurn(ctx, userID); err != nil { // [F1215-66] 同名多處一起回也是回了天氣
+			reply += "\n" + eraseFailedMessage
 		}
+		_ = h.line.ReplyText(ctx, replyToken, reply, weatherQuickReplies()...)
 		return true
 	}
 
@@ -482,9 +483,45 @@ func (h *WebhookHandler) handleLocationMessage(ctx context.Context, userID, addr
 	h.replyForecast(ctx, userID, replyToken, forecast)
 }
 
+// markManyPlacesTurn [F1215-66][F1215-74][F1215-75] 一次回了好幾個地點（同名多處、多地名）：記「上一輪是查天氣」，
+// 並刪掉上次查詢的地點 —— 這一輪沒有單一個地點，接著的「那明天呢」NEVER 猜成更早查過的地方（交給 AI）.
+// 比照 replyForecast 寫後再查刪除標記，寫入與刪除交錯時補刪 —— 否則使用者被告知已刪除後標記還留 30 分鐘
+// （s1215c security-engineer R1-01）. 補刪失敗回傳 error，呼叫端在回覆最後附 eraseFailedMessage.
+func (h *WebhookHandler) markManyPlacesTurn(ctx context.Context, userID string) error {
+	if h.erasedAfterSent(ctx, userID) {
+		return nil
+	}
+	// 上次地點刪不掉（Redis 失敗）就不記「上一輪是查天氣」：記了，接著的「那明天呢」會回成更早查過的地點.
+	// 代價是下一則追問少一次直接回（交給 AI）.
+	if err := h.locations.ForgetLastPlace(ctx, userID); err != nil {
+		slog.WarnContext(ctx, "forget last place before weather turn", "error", err)
+		return nil
+	}
+	h.locations.MarkWeatherTurn(ctx, userID)
+	_, undoErr := h.recheckAfterWrite(ctx, userID, func(cctx context.Context) error {
+		return h.locations.Forget(cctx, userID)
+	})
+	return undoErr
+}
+
 // replyForecast 回覆單一地區天氣，附上生活建議與快速回覆按鈕.
 func (h *WebhookHandler) replyForecast(
 	ctx context.Context, userID, replyToken string, forecast *weatherstore.WeatherForecast,
+) {
+	h.replyForecastCard(ctx, userID, replyToken, forecast, forecastCard{body: weather.FormatSingleForecast(forecast), tipFrom: forecast})
+}
+
+// forecastCard [F1215-75] 一張天氣卡：body 格式化好的預報；tipFrom 算建議用的預報（「那明天呢」的卡用明天那段，
+// NEVER 拿今天的數字給明天的建議）；note 非空時接在建議之後、刪除失敗說明之前.
+type forecastCard struct {
+	body    string
+	tipFrom *weatherstore.WeatherForecast
+	note    string
+}
+
+// replyForecastCard 記住 forecast 的地點、回 card. replyForecast 與「那明天呢」共用.
+func (h *WebhookHandler) replyForecastCard(
+	ctx context.Context, userID, replyToken string, forecast *weatherstore.WeatherForecast, card forecastCard,
 ) {
 	// [F24-64] 刪除資料之前送出的查詢不把地點記回去；天氣預報本身是公開資料，照常回覆
 	var undoErr error
@@ -497,11 +534,14 @@ func (h *WebhookHandler) replyForecast(
 			return h.locations.Forget(cctx, userID)
 		})
 	}
-	reply := weather.FormatSingleForecast(forecast)
-	if tip := h.advisor.Tip(ctx, forecast); tip != "" {
+	reply := card.body
+	if tip := h.advisor.Tip(ctx, card.tipFrom); tip != "" {
 		reply += "建議：" + tip + "\n"
 	}
 	reply = strings.TrimRight(reply, "\n")
+	if card.note != "" {
+		reply += "\n" + card.note
+	}
 	if undoErr != nil {
 		reply += "\n" + eraseFailedMessage
 	}

@@ -8,6 +8,7 @@ import (
 	"chatbot-go/internal/nutrition"
 	"chatbot-go/internal/reqid"
 	"chatbot-go/internal/storage/database/alertsub"
+	"chatbot-go/internal/weather"
 	"context"
 	"fmt"
 	"log/slog"
@@ -181,7 +182,7 @@ func (h *WebhookHandler) handleTextMessage(ctx context.Context, userID, text, re
 	// [F1208-70] 全形數字與全形小數點先轉半形：AI 路徑、numberInText、第三人否決與退路看到同一份文字.
 	text = foldFullwidthNumber(strings.ReplaceAll(strings.TrimSpace(text), "臺", "台"))
 	ctx = withSexHint(ctx, text) // [F1208-95] 性別關鍵字被拒寫的旗標，入口設一次、回覆出口讀
-	// [F1215-66] 每則文字訊息一進來就取走「上一輪是查天氣」標記（含下面提前回覆的空白、超長訊息），只代表緊接在前的那一輪.
+	// [F1215-66][F1215-73] 每則文字訊息一進來就取走「上一輪是查天氣」標記（含下面提前回覆的空白、超長訊息），只代表緊接在前的那一輪.
 	afterWeather := h.locations.TakeWeatherTurn(ctx, userID)
 
 	// 只有空白（例如只打了換行）
@@ -289,8 +290,13 @@ func (h *WebhookHandler) stepPlaceOnly(ctx context.Context, m *textMessage) bool
 	if h.replyPlacesInText(ctx, m.userID, m.text, m.replyToken, placesOnlyMessage) {
 		return true
 	}
-	// [F1215-66] 上一輪剛回天氣：只換地點的追問（「那士林呢」「內湖的呢」）= 換個地點再查，不經 AI.
-	return m.afterWeather && h.replyPlacesInText(ctx, m.userID, m.text, m.replyToken, placesFollowUp)
+	if !m.afterWeather {
+		return false
+	}
+	// [F1215-66] 上一輪剛回天氣：只換地點的追問（「那士林呢」「內湖的呢」「那士林明天呢」）= 換個地點再查，不經 AI.
+	// [F1215-75] 只換時間的追問（「那明天呢」）= 同一個地點（上次查詢的地點），回那裡明天的天氣.
+	return h.replyPlacesInText(ctx, m.userID, m.text, m.replyToken, placesFollowUp) ||
+		weather.TomorrowFollowUp(m.text) && h.replyLastPlace(ctx, m)
 }
 
 // stepWorkout [F36-05] 規則優先：走到這裡代表 keyword 步驟的 handleWorkoutText 沒接住.

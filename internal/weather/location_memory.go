@@ -70,7 +70,7 @@ func (u *UserLocations) Remember(ctx context.Context, userID, city, district str
 	u.local.Set(userID, val)
 }
 
-// Forget 刪除記住的地點（新舊前綴都刪）[F27-02]；[F1215-66] 「上一輪是查天氣」的標記一併刪.
+// Forget 刪除記住的地點（新舊前綴都刪）[F27-02]；[F1215-66][F1215-72] 「上一輪是查天氣」的標記一併刪（Redis 與本地）.
 func (u *UserLocations) Forget(ctx context.Context, userID string) error {
 	if u == nil {
 		return nil
@@ -83,7 +83,7 @@ func (u *UserLocations) Forget(ctx context.Context, userID string) error {
 	return u.redis.Del(ctx, locationKeyPrefix+userID, legacyLocationKeyPrefix+userID, weatherTurnKeyPrefix+userID).Err()
 }
 
-// MarkWeatherTurn [F1215-66] 這一輪回了天氣預報：記一個短效標記，下一則訊息據此判斷「那士林呢」是在接著查天氣.
+// MarkWeatherTurn [F1215-66][F1215-72] 這一輪回了天氣預報：記一個短效標記，下一則訊息據此判斷「那士林呢」是在接著查天氣.
 func (u *UserLocations) MarkWeatherTurn(ctx context.Context, userID string) {
 	if u == nil || userID == "" {
 		return
@@ -97,7 +97,7 @@ func (u *UserLocations) MarkWeatherTurn(ctx context.Context, userID string) {
 	u.turns.Set(userID, true)
 }
 
-// TakeWeatherTurn [F1215-66] 上一輪是不是回了天氣預報；取了就刪，所以每則訊息只看得到緊接在前的那一輪.
+// TakeWeatherTurn [F1215-66][F1215-72] 上一輪是不是回了天氣預報；取了就刪，所以每則訊息只看得到緊接在前的那一輪.
 func (u *UserLocations) TakeWeatherTurn(ctx context.Context, userID string) bool {
 	if u == nil || userID == "" {
 		return false
@@ -112,17 +112,35 @@ func (u *UserLocations) TakeWeatherTurn(ctx context.Context, userID string) bool
 	return inLocal
 }
 
-// ForUser 回傳最近查詢地點的天氣摘要；沒有時回傳空字串.
-// [F1215-70] 問答不再帶這一行（上次查詢的地點不一定是使用者這次在講的地方）；留作讀地點記憶的入口.
-func (u *UserLocations) ForUser(ctx context.Context, userID string) string {
+// ForgetLastPlace [F1215-75] 只刪上次查詢的地點（不動「上一輪是查天氣」標記）：一次回了好幾個地點時沒有單一個「上次的地點」，
+// 接著的「那明天呢」NEVER 猜成更早查過的地方. Redis 刪不掉回 error（呼叫端據此不記「上一輪是查天氣」）.
+func (u *UserLocations) ForgetLastPlace(ctx context.Context, userID string) error {
+	if u == nil || userID == "" {
+		return nil
+	}
+	u.local.Delete(userID)
+	if u.redis == nil {
+		return nil
+	}
+	return u.redis.Del(ctx, locationKeyPrefix+userID).Err()
+}
+
+// LastPlace [F1215-75] 上次查詢的地點（縣市、鄉鎮）；沒有記憶回 false. 剛查完天氣說「那明天呢」時用它找回同一個地點.
+func (u *UserLocations) LastPlace(ctx context.Context, userID string) (city, district string, ok bool) {
 	if u == nil {
-		return ""
+		return "", "", false
 	}
-	val, ok := u.recall(ctx, userID)
-	if !ok {
-		return ""
+	val, found := u.recall(ctx, userID)
+	if !found {
+		return "", "", false
 	}
-	city, district, ok := strings.Cut(val, "|")
+	return strings.Cut(val, "|")
+}
+
+// ForUser 回傳最近查詢地點的天氣摘要；沒有時回傳空字串.
+// [F1215-70] 問答不再帶這一行（上次查詢的地點不一定是使用者這次在講的地方）；正式碼只用 LastPlace，這支留給測試驗記憶的讀寫.
+func (u *UserLocations) ForUser(ctx context.Context, userID string) string {
+	city, district, ok := u.LastPlace(ctx, userID)
 	if !ok {
 		return ""
 	}
@@ -159,7 +177,7 @@ func (u *UserLocations) ForQuestion(ctx context.Context, question string) string
 			}
 			seen[key] = true
 			if f, err := u.lookup.ByCityAndDistrict(ctx, e.City, e.District); err == nil && f != nil {
-				parts = append(parts, fmt.Sprintf("%s%s：%s", f.City, f.District, forecastSummary(f)))
+				parts = append(parts, fmt.Sprintf("%s%s：%s", f.City, f.District, questionSummary(f)))
 			}
 		}
 	}
@@ -189,8 +207,22 @@ func (u *UserLocations) ButtonPlacesFor(ctx context.Context, question string) []
 
 // forecastSummary 一筆預報的元素摘要（不含長篇綜合描述）.
 func forecastSummary(f *weatherstore.WeatherForecast) string {
+	return elementsSummary(f.Elements)
+}
+
+// questionSummary [F1215-75] 問答背景的一個地點：現在的預報，有明天的時段就接「（明天：…）」，
+// 讓「士林明天會下雨嗎」答得出明天.
+func questionSummary(f *weatherstore.WeatherForecast) string {
+	s := forecastSummary(f)
+	if tomorrow := tomorrowElements(f); len(tomorrow) > 0 {
+		s += "（明天：" + elementsSummary(tomorrow) + "）"
+	}
+	return s
+}
+
+func elementsSummary(els []weatherstore.ForecastElement) string {
 	var parts []string
-	for _, el := range f.Elements {
+	for _, el := range els {
 		if el.Value != "" && el.ElementName != "WeatherDescription" {
 			parts = append(parts, fmt.Sprintf("%s %s%s", el.Description, el.Value, unitSuffix(el.ElementName)))
 		}

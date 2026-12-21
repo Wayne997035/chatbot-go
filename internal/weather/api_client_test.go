@@ -286,3 +286,45 @@ func testForecastClient(baseURL, authKey string, httpClient *http.Client) *cwa.C
 		BaseURL: baseURL, AuthKey: authKey, HTTPClient: httpClient, AttemptTimeout: cwa.ForecastAttemptTimeout,
 	}, cwa.NewLedger(nil, &settings, nil, time.Now), &settings)
 }
+
+// [F1215-75] 同步存明天、後天各一段「涵蓋台灣時間中午」的時段（帶 StartTime 給顯示端挑日期）；
+// 資料沒有那天時寧可空著，NEVER 退回別天的時段.
+func TestExtractNextDaysTakesTheNoonPeriods(t *testing.T) {
+	cst := time.FixedZone("CST", 8*3600)
+	pop := func(start, end, v string) models.CWATime {
+		return models.CWATime{StartTime: start, EndTime: end, ElementValue: []models.CWAElementValue{{ProbabilityOfPrecipitation: v}}}
+	}
+	els := []models.CWAWeatherElement{{ElementName: "12小時降雨機率", Time: []models.CWATime{
+		pop("2024-01-15T06:00:00+08:00", "2024-01-15T18:00:00+08:00", "10"),
+		pop("2024-01-15T18:00:00+08:00", "2024-01-16T06:00:00+08:00", "20"),
+		pop("2024-01-16T06:00:00+08:00", "2024-01-16T18:00:00+08:00", "30"),
+		pop("2024-01-16T18:00:00+08:00", "2024-01-17T06:00:00+08:00", "40"),
+		pop("2024-01-17T06:00:00+08:00", "2024-01-17T18:00:00+08:00", "50"),
+	}}}
+	values := func(got []weatherstore.ForecastElement) string {
+		var parts []string
+		for _, el := range got {
+			parts = append(parts, el.ElementName+"@"+el.StartTime+"="+el.Value)
+		}
+		return strings.Join(parts, ",")
+	}
+	want := "PoP12h@2024-01-16T06:00:00+08:00=30,PoP12h@2024-01-17T06:00:00+08:00=50"
+	for _, now := range []time.Time{
+		time.Date(2024, 1, 15, 13, 0, 0, 0, cst),
+		time.Date(2024, 1, 15, 23, 40, 0, 0, cst),
+		time.Date(2024, 1, 14, 16, 0, 0, 0, time.UTC), // 台灣 01-15 00:00（UTC 還是 01-14）：要換成台灣日期
+	} {
+		if got := values(extractNextDays(els, nextDaysNoons(now, cst))); got != want {
+			t.Errorf("now %v: next days = %s, want %s", now, got, want)
+		}
+	}
+	// 過了午夜（台灣 01-16 00:30）→ 明天 01-17 有、後天 01-18 沒有資料 → 只有一段，不拿別天頂替.
+	if got := values(extractNextDays(els, nextDaysNoons(time.Date(2024, 1, 16, 0, 30, 0, 0, cst), cst))); got != "PoP12h@2024-01-17T06:00:00+08:00=50" {
+		t.Errorf("after midnight: next days = %s", got)
+	}
+	// 中午所在時段沒有值 → 那天不收.
+	empty := []models.CWAWeatherElement{{ElementName: "12小時降雨機率", Time: []models.CWATime{pop("2024-01-16T06:00:00+08:00", "2024-01-16T18:00:00+08:00", "")}}}
+	if got := extractNextDays(empty, nextDaysNoons(time.Date(2024, 1, 15, 13, 0, 0, 0, cst), cst)); got != nil {
+		t.Errorf("a period without a value is not stored, got %+v", got)
+	}
+}

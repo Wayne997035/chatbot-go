@@ -103,10 +103,37 @@ func (h *WebhookHandler) replyManyPlaces(ctx context.Context, userID, replyToken
 	if truncated {
 		reply += "\n" + tooManyPlacesNote
 	}
-	_ = h.line.ReplyText(ctx, replyToken, reply, weatherQuickReplies()...)
-	if !h.erasedAfterSent(ctx, userID) {
-		h.locations.MarkWeatherTurn(ctx, userID) // [F1215-66]
+	if err := h.markManyPlacesTurn(ctx, userID); err != nil { // [F1215-66][F1215-74]
+		reply += "\n" + eraseFailedMessage
 	}
+	_ = h.line.ReplyText(ctx, replyToken, reply, weatherQuickReplies()...)
+	return true
+}
+
+// tomorrowPendingNote [F1215-75] 問明天、但這個地點還沒有明天的預報（部署後第一次同步前、或資料沒有明天的時段）時附的一行.
+const tomorrowPendingNote = "明天的預報還在更新，晚點再問我一次"
+
+// replyLastPlace [F1215-75] 上一輪剛回天氣、這一句只換時間（「那明天呢」，呼叫端已用 weather.TomorrowFollowUp 判過）→
+// 回上次查詢地點明天的天氣卡（只有明天那段，建議也依明天算；決策 fa58663a）. 沒有地點記憶、查不到預報回 false
+// （交給後面的步驟）；這筆還沒有明天的時段 → 回今天的天氣卡並附 tomorrowPendingNote，不假裝那是明天.
+func (h *WebhookHandler) replyLastPlace(ctx context.Context, m *textMessage) bool {
+	city, district, ok := h.locations.LastPlace(ctx, m.userID)
+	if !ok || h.weatherLookup == nil {
+		return false
+	}
+	f, err := h.weatherLookup.ByCityAndDistrict(ctx, city, district)
+	if err != nil {
+		slog.ErrorContext(ctx, "weather lookup by city and district (last place)", "error", err)
+		return false
+	}
+	if f == nil {
+		return false
+	}
+	card := forecastCard{body: weather.FormatSingleForecast(f), tipFrom: f, note: tomorrowPendingNote}
+	if tomorrow := weather.TomorrowForecast(f); tomorrow != nil {
+		card = forecastCard{body: weather.FormatTomorrowForecast(tomorrow), tipFrom: tomorrow}
+	}
+	h.replyForecastCard(ctx, m.userID, m.replyToken, f, card)
 	return true
 }
 
