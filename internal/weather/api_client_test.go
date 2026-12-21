@@ -207,6 +207,53 @@ func TestFetchAndStoreSendsAuthKeyInHeader(t *testing.T) {
 	}
 }
 
+// [F1215-75] 同步把明天、後天中午所在的時段存進每筆預報的 NextDays（s1215c reviewer R2-01）：
+// 接線斷掉時「那明天呢」會靜默退成「明天的預報還在更新」，這支要叫. 時鐘固定在台灣 01-15 13:00.
+func TestFetchAndStoreStoresNextDays(t *testing.T) {
+	oldNow := forecastNow
+	forecastNow = func() time.Time { return time.Date(2024, 1, 15, 13, 0, 0, 0, time.FixedZone("CST", 8*3600)) }
+	t.Cleanup(func() { forecastNow = oldNow })
+	pop := func(day, v string) models.CWATime {
+		return models.CWATime{
+			StartTime: day + "T06:00:00+08:00", EndTime: day + "T18:00:00+08:00",
+			ElementValue: []models.CWAElementValue{{ProbabilityOfPrecipitation: v}},
+		}
+	}
+	resp := models.CWAResponse{Success: "true", Records: models.CWARecords{Locations: []models.CWALocations{{
+		LocationsName: "臺北市",
+		Location: []models.CWALocation{{LocationName: "內湖區", WeatherElement: []models.CWAWeatherElement{{
+			ElementName: "12小時降雨機率",
+			Time:        []models.CWATime{pop("2024-01-15", "10"), pop("2024-01-16", "30"), pop("2024-01-17", "50")},
+		}}}},
+	}}}}
+	body, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body)), Header: make(http.Header), Request: r}, nil
+	})}
+	repo := &fakeWeatherRepo{}
+	if _, err := FetchAndStore(context.Background(), testForecastClient("https://cwa.example", "k", httpClient), 0, repo); err != nil {
+		t.Fatalf("FetchAndStore() error = %v", err)
+	}
+	if len(repo.forecasts) == 0 {
+		t.Fatal("nothing stored")
+	}
+	for _, f := range repo.forecasts {
+		if len(f.Elements) != 1 || f.Elements[0].Value != "10" {
+			t.Errorf("%s%s: today = %+v, want the 01-15 period (10)", f.City, f.District, f.Elements)
+		}
+		var got []string
+		for _, el := range f.NextDays {
+			got = append(got, el.StartTime+"="+el.Value)
+		}
+		if want := "2024-01-16T06:00:00+08:00=30,2024-01-17T06:00:00+08:00=50"; strings.Join(got, ",") != want {
+			t.Errorf("%s%s: NextDays = %v, want %s", f.City, f.District, got, want)
+		}
+	}
+}
+
 type fakeWeatherRepo struct {
 	forecasts []*weatherstore.WeatherForecast
 }
