@@ -375,3 +375,85 @@ func TestExtractNextDaysTakesTheNoonPeriods(t *testing.T) {
 		t.Errorf("a period without a value is not stored, got %+v", got)
 	}
 }
+
+// [F1221-02] 一週資料的最高 / 最低溫度由 extractValue 取值；失敗訊息要指名哪個縮寫.
+func TestExtractValueMaxMinTemperature(t *testing.T) {
+	tests := []struct {
+		name string
+		abbr string
+		evs  []models.CWAElementValue
+		want string
+	}{
+		{"max temperature", "MaxT", []models.CWAElementValue{{MaxTemperature: "24"}}, "24"},
+		{"min temperature", "MinT", []models.CWAElementValue{{MinTemperature: "18"}}, "18"},
+		{"MaxT does not read MinTemperature", "MaxT", []models.CWAElementValue{{MinTemperature: "18"}}, ""},
+		{"MinT does not read MaxTemperature", "MinT", []models.CWAElementValue{{MaxTemperature: "24"}}, ""},
+		{"MaxT with no values", "MaxT", nil, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := extractValue(tt.abbr, tt.evs); got != tt.want {
+				t.Errorf("extractValue(%s) = %q, want %q", tt.abbr, got, tt.want)
+			}
+		})
+	}
+}
+
+// [F1221-02] 今天天氣卡（extractElements）不會多出最高 / 最低溫度：它們只在 weekElementNameMap.
+// 輸入只有一個元素、時段涵蓋 now、對應欄位有值 —— 否則突變下 extractValue 回空字串、元素被跳過，斷言照綠.
+func TestTodayElementsExcludeMaxMinTemperature(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	start := now.Add(-time.Hour).Format(time.RFC3339)
+	end := now.Add(time.Hour).Format(time.RFC3339)
+	tests := []struct {
+		name string
+		we   models.CWAWeatherElement
+	}{
+		{"max", models.CWAWeatherElement{ElementName: "最高溫度", Time: []models.CWATime{{
+			StartTime: start, EndTime: end, ElementValue: []models.CWAElementValue{{MaxTemperature: "24"}},
+		}}}},
+		{"min", models.CWAWeatherElement{ElementName: "最低溫度", Time: []models.CWATime{{
+			StartTime: start, EndTime: end, ElementValue: []models.CWAElementValue{{MinTemperature: "18"}},
+		}}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, el := range extractElements([]models.CWAWeatherElement{tt.we}, now) {
+				if el.ElementName == "MaxT" || el.ElementName == "MinT" {
+					t.Errorf("today card gained %s (%s); max/min temperature belong only in weekElementNameMap", el.ElementName, el.Description)
+				}
+			}
+		})
+	}
+}
+
+// [F1221-02] weekElementNameMap = elementNameMap 全部 + 最高 / 最低溫度.
+func TestWeekElementNameMapIncludesTodayAndMaxMin(t *testing.T) {
+	for k, v := range elementNameMap {
+		if got, ok := weekElementNameMap[k]; !ok || got != v {
+			t.Errorf("weekElementNameMap[%q] = %q (present=%v), want %q", k, got, ok, v)
+		}
+	}
+	for k, v := range map[string]string{"最高溫度": "MaxT", "最低溫度": "MinT"} {
+		if got, ok := weekElementNameMap[k]; !ok || got != v {
+			t.Errorf("weekElementNameMap[%q] = %q (present=%v), want %q", k, got, ok, v)
+		}
+	}
+	if _, ok := elementNameMap["最高溫度"]; ok {
+		t.Error("elementNameMap must not contain 最高溫度 (today card shares it)")
+	}
+}
+
+// [F1221-02] 走真正的 JSON 解碼路徑：tag 打錯欄位會是空.
+func TestCWAElementValueDecodesMaxMinTemperature(t *testing.T) {
+	var ev models.CWAElementValue
+	if err := json.Unmarshal([]byte(`{"MaxTemperature":"24","MinTemperature":"18"}`), &ev); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if ev.MaxTemperature != "24" {
+		t.Errorf("MaxTemperature = %q, want 24", ev.MaxTemperature)
+	}
+	if ev.MinTemperature != "18" {
+		t.Errorf("MinTemperature = %q, want 18", ev.MinTemperature)
+	}
+}

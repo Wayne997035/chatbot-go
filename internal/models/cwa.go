@@ -59,4 +59,7 @@ type CWAElementValue struct {
 	WeatherDescription         string `json:"WeatherDescription,omitempty"`
 	UVIndex                    string `json:"UVIndex,omitempty"`
 	UVExposureLevel            string `json:"UVExposureLevel,omitempty"`
+	// MaxTemperature / MinTemperature [F1221-02] 一週資料集的最高 / 最低溫度（12 小時時段）；今天天氣卡不讀.
+	MaxTemperature string `json:"MaxTemperature,omitempty"`
+	MinTemperature string `json:"MinTemperature,omitempty"`
 }

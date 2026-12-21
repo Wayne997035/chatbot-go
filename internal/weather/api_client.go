@@ -31,6 +31,24 @@ var elementNameMap = map[string]string{
 	"體感溫度":     "AT",
 }
 
+// 一週資料的最高 / 最低溫度元素縮寫 [F1221-02].
+const (
+	abbrMaxT = "MaxT"
+	abbrMinT = "MinT"
+)
+
+// weekElementNameMap [F1221-02] 一週資料用的對照表 = elementNameMap 全部項目 + 最高 / 最低溫度.
+// 不把最高 / 最低溫度加進 elementNameMap：今天天氣卡（extractElements）與明天時段（extractNextDays）共用它，會讓今天卡多兩行.
+var weekElementNameMap = func() map[string]string {
+	m := make(map[string]string, len(elementNameMap)+2)
+	for k, v := range elementNameMap {
+		m[k] = v
+	}
+	m["最高溫度"] = abbrMaxT
+	m["最低溫度"] = abbrMinT
+	return m
+}()
+
 // 預報同步的套件層接縫（測試可換）.
 var (
 	// forecastNow 時鐘；createTime 與時段選擇都用它.
@@ -326,6 +344,10 @@ func extractValue(abbr string, evs []models.CWAElementValue) string {
 		return ev.Weather
 	case "WeatherDescription":
 		return ev.WeatherDescription
+	case abbrMaxT: // [F1221-02] 一週資料的最高溫度.
+		return ev.MaxTemperature
+	case abbrMinT: // [F1221-02] 一週資料的最低溫度.
+		return ev.MinTemperature
 	default:
 		return ""
 	}
