@@ -101,7 +101,7 @@ func TestParseTextEstimateNotFood(t *testing.T) {
 }
 
 func TestParseTextEstimateFields(t *testing.T) {
-	e := parseTextEstimate(`{"is_food":true,"meal_type":"brunch","day_offset":-7,
+	e := parseTextEstimate(`{"is_food":true,"meal_type":"brunch","day_offset":1,
 		"foods":[{"name":"大麥克","calories":530}],"store":{"name":"麥當勞","from":"dish"}}`, true)
 	if e == nil || len(e.Meals) != 1 || e.Meals[0].MealType != "" || e.Meals[0].DayOffset != 0 {
 		t.Fatalf("unknown meal type and impossible offsets are dropped: %+v", e)
@@ -316,7 +316,7 @@ func TestParseTextEstimateSplitsMeals(t *testing.T) {
 			want{[]MealType{""}, []int{0}, []float64{400}},
 		},
 		{
-			"impossible day offset becomes today", wrap(mealJSON("lunch", -7, food("便當", 700))),
+			"future day offset becomes today", wrap(mealJSON("lunch", 1, food("便當", 700))),
 			want{[]MealType{Lunch}, []int{0}, []float64{700}},
 		},
 	}
@@ -366,7 +366,7 @@ func TestTextPromptMultiMealRules(t *testing.T) {
 	for _, want := range []string{
 		"meals：同一餐放同一個 meal；不同餐別或不同天才拆成多個 meal，最多 5 個。",
 		"meal_type（每個 meal 各自填）：早上、早餐填 breakfast；中午、午餐填 lunch；只說「下午」、下午茶、點心填 snack；晚上、晚餐填 dinner；宵夜、消夜填 late_night；沒說給空字串。",
-		"day_offset（每個 meal 各自填）：說「昨天」填 -1、「前天」填 -2，其他填 0；整則訊息只在開頭說一次日期時，每一個 meal 都套用。",
+		"day_offset（每個 meal 各自填）：這餐是今天往前第幾天，填 0 到 -14 的整數：今天 0、昨天 -1、前天 -2、大前天 -3；「上週三」「上個星期五」「12/10」「12月10日」依【今天】換算（週一到週日為一週，「上週」= 上一個週一到週日）；日期超過 14 天前填 -15；只說「上週」「前幾天」這類沒指到哪一天的填 0；沒說日期填 0；整則訊息只在開頭說一次日期時，每一個 meal 都套用。",
 	} {
 		if !strings.Contains(textPrompt, want) {
 			t.Errorf("textPrompt lacks the rule %q", want)

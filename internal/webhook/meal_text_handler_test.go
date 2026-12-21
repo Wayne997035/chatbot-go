@@ -297,7 +297,7 @@ func TestCancelRemovesTheRecentMealNotTheLatest(t *testing.T) {
 	f := newMealFixture(t, `{"is_food":true,"meal_type":"dinner","day_offset":-1,"foods":[{"name":"火鍋","calories":1200}]}`)
 	f.photo(t, bentoPhoto)
 	reply := f.say(t, "昨天晚餐吃了火鍋")
-	mustContain(t, reply, "已記錄昨天的晚餐")
+	mustContain(t, reply, "已記錄 "+time.Now().In(nutrition.Taipei).AddDate(0, 0, -1).Format("1/2")+" 的晚餐")
 	// 比較台灣日期，不比較經過幾小時（凌晨跑測試時「昨天 18:30」離現在不到 12 小時）.
 	yesterday := time.Now().In(nutrition.Taipei).AddDate(0, 0, -1).Format("2006-01-02")
 	if y := f.meals.Items[1].EatenAt.In(nutrition.Taipei); y.Format("2006-01-02 15:04") != yesterday+" 18:30" {

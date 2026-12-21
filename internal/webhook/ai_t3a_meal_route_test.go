@@ -454,7 +454,8 @@ func TestMealWithBodyGuard(t *testing.T) {
 			t.Errorf("reply lacks the clarify card: %q", got)
 		}
 	}
-	wantAsk := func(t *testing.T, f *aiT3aFixture) {
+	// [F1214-11] first = 排第一顆的按鈕：模型判 update_profile 排「更新身體資料」，其餘排「記成一餐」，兩種順序各自釘住.
+	wantAsk := func(t *testing.T, f *aiT3aFixture, first string) {
 		t.Helper()
 		if len(f.meals.Items) != 0 || len(f.profiles.Items) != 0 || len(f.ai.reqs) != 0 || len(f.qa.asked) != 0 {
 			t.Errorf("meals=%d profiles=%d estimates=%d qa=%d, want all 0", len(f.meals.Items), len(f.profiles.Items), len(f.ai.reqs), len(f.qa.asked))
@@ -463,9 +464,13 @@ func TestMealWithBodyGuard(t *testing.T) {
 		if got := lastMessage(t, f.api)["text"]; got != askLiteral {
 			t.Errorf("card text = %q, want %q", got, askLiteral)
 		}
-		got := quickReplyTexts(t, f.api) // 模型的第一選擇排第一顆，兩顆都要在
-		if !slices.Equal(got, []string{"記成一餐", "更新身體資料", "取消"}) && !slices.Equal(got, []string{"更新身體資料", "記成一餐", "取消"}) {
-			t.Errorf("buttons = %v", got)
+		got := quickReplyTexts(t, f.api) // 排第一顆的是唯一帶著模型數值的那顆：模型判 update_profile 排「更新身體資料」，其餘排「記成一餐」
+		want := []string{"記成一餐", "更新身體資料", "取消"}
+		if first == "更新身體資料" {
+			want = []string{"更新身體資料", "記成一餐", "取消"}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("buttons = %v, want %v", got, want)
 		}
 	}
 	wantAnswered := func(t *testing.T, f *aiT3aFixture) {
@@ -487,16 +492,16 @@ func TestMealWithBodyGuard(t *testing.T) {
 	}
 
 	t.Run("w30_asks_unless_sure_it_is_a_meal", func(t *testing.T) {
-		for name, classify := range map[string]string{
-			"meal low, alt workout": aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false), // T5 在 9839e38 的實際判定
-			"meal low, no alt":      aiT3aRawLow(intent.LogMeal, "", false),
-			"meal low, also ask":    aiT3aRawLow(intent.LogMeal, "", true),
-			"workout low, alt meal": aiT3aRawLow(intent.LogWorkout, intent.LogMeal, false),
-			"profile low, alt meal": `{"intent":"update_profile","confidence":"low","alt":"log_meal","also_ask":false,"args":{"weight_kg":"50"}}`,
-			"workout high":          aiT3aClassify(intent.LogWorkout, false, ""),
-			"profile high":          aiT3aClassify(intent.UpdateProfile, false, `{"weight_kg":"50"}`),
+		for name, c := range map[string]struct{ classify, first string }{
+			"meal low, alt workout": {aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false), "記成一餐"}, // T5 在 9839e38 的實際判定
+			"meal low, no alt":      {aiT3aRawLow(intent.LogMeal, "", false), "記成一餐"},
+			"meal low, also ask":    {aiT3aRawLow(intent.LogMeal, "", true), "記成一餐"},
+			"workout low, alt meal": {aiT3aRawLow(intent.LogWorkout, intent.LogMeal, false), "記成一餐"},
+			"profile low, alt meal": {`{"intent":"update_profile","confidence":"low","alt":"log_meal","also_ask":false,"args":{"weight_kg":"50"}}`, "更新身體資料"},
+			"workout high":          {aiT3aClassify(intent.LogWorkout, false, ""), "記成一餐"},
+			"profile high":          {aiT3aClassify(intent.UpdateProfile, false, `{"weight_kg":"50"}`), "更新身體資料"},
 		} {
-			t.Run(name, func(t *testing.T) { wantAsk(t, run(t, w30, classify)) })
+			t.Run(name, func(t *testing.T) { wantAsk(t, run(t, w30, c.classify), c.first) })
 		}
 	})
 	// 按鈕按下去：不再叫分類 AI，用原句與原數值處理.
@@ -526,10 +531,10 @@ func TestMealWithBodyGuard(t *testing.T) {
 		}
 	})
 	// [F1211-13]：模型抓到的數值就是按鈕要寫的數值，不從原句重讀（審查 SE56-10 的例句）.
-	tapProfile := func(t *testing.T, text, classify string) *aiT3aFixture {
+	tapProfile := func(t *testing.T, text, classify, first string) *aiT3aFixture {
 		t.Helper()
 		f := run(t, text, classify)
-		wantAsk(t, f)
+		wantAsk(t, f, first)
 		f.h.handleTextMessage(context.Background(), "U1", "更新身體資料", "tok")
 		if len(f.api.replies) != 2 || len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 || len(f.qa.asked) != 0 {
 			t.Errorf("%q: replies=%d meals=%d estimates=%d qa=%d, want 2/0/0/0", text, len(f.api.replies), len(f.meals.Items), len(f.ai.reqs), len(f.qa.asked))
@@ -548,7 +553,7 @@ func TestMealWithBodyGuard(t *testing.T) {
 			{"體重不是70 是65 午餐吃了沙拉", `{"weight_kg":"65"}`, 65, 0},
 			{"我女 25歲 體重50公斤 午餐吃了牛肉麵", `{"weight_kg":"50","age":"25"}`, 50, 25},
 		} {
-			f := tapProfile(t, c.text, aiT3aClassify(intent.UpdateProfile, false, c.args))
+			f := tapProfile(t, c.text, aiT3aClassify(intent.UpdateProfile, false, c.args), "更新身體資料")
 			if p := f.profiles.Items["U1"]; p.WeightKG != c.kg || p.Age != c.age {
 				t.Errorf("%q: profile=%+v, want weight %v age %d", c.text, p, c.kg, c.age)
 			}
@@ -556,7 +561,7 @@ func TestMealWithBodyGuard(t *testing.T) {
 	})
 	t.Run("tap_profile_unclear_number_is_not_written", func(t *testing.T) { // 模型沒給數值、原句又有不只一個可能的數字：不猜，請使用者直接傳
 		for _, text := range []string{"我弟體重 50 我體重 65 午餐吃了牛肉麵", "昨天體重 66 今天 65 午餐吃了沙拉", "體重不是70 是65 午餐吃了沙拉"} {
-			f := tapProfile(t, text, aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false))
+			f := tapProfile(t, text, aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false), "記成一餐")
 			if got := lastMessage(t, f.api)["text"]; len(f.profiles.Items) != 0 || got != "我看不出要更新成多少，請直接傳，例如「體重 65」" {
 				t.Errorf("%q: profiles=%+v reply=%q, want no write and the fixed guide", text, f.profiles.Items, got)
 			}
@@ -594,7 +599,7 @@ func TestMealWithBodyGuard(t *testing.T) {
 		}
 	})
 	t.Run("plan_records_nothing", func(t *testing.T) { // G11：還沒吃的不會直接記；[F1211-02]「預計」與「打算」同等
-		wantAsk(t, run(t, "我體重50公斤 午餐打算吃牛肉麵", aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)))
+		wantAsk(t, run(t, "我體重50公斤 午餐打算吃牛肉麵", aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)), "記成一餐")
 		f := run(t, "體重 70 晚餐預計吃牛肉麵", aiT3aClassify(intent.LogMeal, false, ""))
 		if len(f.meals.Items) != 0 || len(f.profiles.Items) != 0 {
 			t.Errorf("meals=%d profiles=%d, want 0/0", len(f.meals.Items), len(f.profiles.Items))
@@ -608,9 +613,10 @@ func TestMealWithBodyGuard(t *testing.T) {
 			"我女 25歲 體重50公斤 午餐吃了牛肉麵", "體重 50 晚餐吃牛肉麵行不行", "體重 50 午餐改成牛肉麵",
 			"吃了早餐店的蛋餅 體重 50", "吃了午餐肉 體重 50", "體重 50 早餐前吃了蛋餅", "我體重50公斤 沒吃早餐就吃了牛肉麵", "我體重50公斤 吃完晚餐又吃了蛋糕",
 			"午餐吃了很辣的麵 體重 50", "吃了不辣的火鍋 體重 50", "晚餐吃了不錯的火鍋 體重 50", "午餐吃了太多麵 體重 50",
+			"體重 50 宵夜鹹酥雞", "體重 50 沒吃早餐 午餐吃了便當",
 		} {
 			t.Run(text, func(t *testing.T) {
-				wantAsk(t, run(t, text, aiT3aClassify(intent.UpdateProfile, false, `{"weight_kg":"50"}`)))
+				wantAsk(t, run(t, text, aiT3aClassify(intent.UpdateProfile, false, `{"weight_kg":"50"}`)), "更新身體資料")
 			})
 		}
 	})
@@ -636,10 +642,12 @@ func TestMealWithBodyGuard(t *testing.T) {
 			}
 		}
 	})
-	t.Run("weigh_in_is_not_asked", func(t *testing.T) { // 只帶餐別時間的量體重句照模型判定寫體重：不問、不記餐、不花估算
+	t.Run("weigh_in_is_not_asked", func(t *testing.T) { // [F1214-09][F1214-10] 只帶餐別時間的量體重句照模型判定寫體重：不問、不記餐、不花估算
 		for _, text := range []string{
 			"早餐前體重 65", "早餐前體重 65 空腹", "早餐前空腹體重 65", "早餐 空腹 體重 65", "早餐 體重 65 空腹", "體重 65 早餐還沒吃", "晚餐後 體重 65", "晚餐後 體重 65 有點胖", "吃完晚餐 體重 65", "吃完晚餐馬上量 體重 65",
 			"剛吃飽 體重 65", "體重 65 晚餐沒吃", "體重 65 午餐吃太多", "體重 65 午餐吃了很多", "體重 65 午餐不吃", "晚餐吃很少 體重 65", "吃飽後量 體重 65", "吃了早餐後體重 65", "體重 65 吃了早餐", "我吃了早餐就去量 體重 65", "午餐時間 體重 65", "晚餐後秤重 體重 65", "體重 65 晚餐打算吃牛肉麵",
+			"體重 65 吃宵夜前", "體重 65 吃了宵夜前", "體重 65 午餐沒吃牛肉麵", "吃了宵夜後量體重 65", "吃了點心後量體重 65", "下午茶時量體重 65",
+			"吃了消夜後量體重 65", "吃了下午茶後量體重 65", "體重 65 吃了下午茶時",
 		} {
 			f := run(t, text, aiT3aClassify(intent.UpdateProfile, false, `{"weight_kg":"65"}`))
 			if f.profiles.Items["U1"].WeightKG != 65 || len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 {
@@ -669,8 +677,8 @@ func TestMealWithBodyGuard(t *testing.T) {
 		if err := json.Unmarshal(raw, &rows); err != nil {
 			t.Fatalf("parse corpus: %v", err)
 		}
-		if len(rows) != 171 {
-			t.Fatalf("corpus rows = %d, want 171", len(rows))
+		if len(rows) != 179 { // [F1215-67] 加 AW1、AW2
+			t.Fatalf("corpus rows = %d, want 179", len(rows))
 		}
 		h := &WebhookHandler{}
 		var hits []string

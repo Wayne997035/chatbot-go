@@ -95,6 +95,38 @@ func TestWeatherRepo_UpsertAndFind(t *testing.T) {
 	}
 }
 
+// [F1215-75] 明天、後天的時段存得進去也讀得回來；下一次同步沒抓到（NextDays 空）要把舊的蓋成空，
+// NEVER 留著前一次的時段（$set 整個 struct：欄位加 omitempty 就不會寫，舊值會留下）.
+func TestWeatherRepoUpsertReplacesNextDays(t *testing.T) {
+	db := getTestDB(t)
+	repo := weatherstore.NewWeatherRepository(db)
+	ctx := context.Background()
+	forecast := &weatherstore.WeatherForecast{
+		ID: "台北市_內湖區", City: "台北市", District: "內湖區",
+		Elements: []weatherstore.ForecastElement{{ElementName: "PoP12h", Description: "12小時降雨機率", Value: "20"}},
+		NextDays: []weatherstore.ForecastElement{
+			{ElementName: "PoP12h", Description: "12小時降雨機率", Value: "70", StartTime: "2024-01-16T06:00:00+08:00"},
+		},
+		CreateTime: "2024-01-15 23:40:00",
+	}
+	if err := repo.Upsert(ctx, forecast); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	got, err := repo.FindByDistrictAndCity(ctx, "內湖區", "台北市")
+	if err != nil || got == nil || len(got.NextDays) != 1 || got.NextDays[0].Value != "70" ||
+		got.NextDays[0].StartTime != "2024-01-16T06:00:00+08:00" {
+		t.Fatalf("next days must round-trip, got %+v err %v", got, err)
+	}
+	forecast.NextDays = nil
+	if err := repo.Upsert(ctx, forecast); err != nil {
+		t.Fatalf("upsert without next days: %v", err)
+	}
+	got, err = repo.FindByDistrictAndCity(ctx, "內湖區", "台北市")
+	if err != nil || got == nil || len(got.NextDays) != 0 {
+		t.Errorf("a sync without next days must clear the old periods, got %+v err %v", got, err)
+	}
+}
+
 func TestUserRepo_UpsertAndFind(t *testing.T) {
 	db := getTestDB(t)
 	ctx := context.Background()

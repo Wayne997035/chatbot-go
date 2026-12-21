@@ -4,8 +4,11 @@ import (
 	"chatbot-go/internal/conversation"
 	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/models"
+	"chatbot-go/internal/nutrition"
 	"context"
 	"log/slog"
+	"regexp"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -65,12 +68,12 @@ func (h *WebhookHandler) answerStrengthSets(ctx context.Context, m *textMessage)
 		return true
 	}
 	p := m.state.Strength
-	if p == nil || looksLikeNewTopic(m.text, strengthSetsAnswerMaxRunes) {
+	if p == nil || looksLikeNewTopic(m.text, strengthSetsAnswerMaxRunes) || hasOtherRecord(m.text, p.Text) {
 		return false
 	}
 	// 合併句不超過 router 的輸入上限（只回次數又被再問時，合併句會存回狀態、逐輪變長）；
 	// 截的是原句的尾巴，答案留著（沿用 truncateRunes，不另寫截斷）.
-	suffix := "（補充：" + m.text + "）"
+	suffix := "（補充：" + answerDonePart(m.text, h.dailyNow()) + "）" // [F1215-46] 回答裡「明天…」之後不算
 	// 答案已被 looksLikeNewTopic 限在 strengthSetsAnswerMaxRunes 以內，suffix 不會吃光預算.
 	combined := truncateRunes(p.Text, maxInputRunes-utf8.RuneCountInString(suffix)) + suffix
 	if !fitness.HasRecordSignal(combined) {
@@ -87,4 +90,47 @@ func (h *WebhookHandler) answerStrengthSets(ctx context.Context, m *textMessage)
 	merged := *m
 	merged.text = combined
 	return h.strengthStep(ctx, &merged)
+}
+
+// setsAnswerTokenRe [F1208-01] 答案裡的組數字（「3組」「10下」「五組」「10次」「30秒」）；整段刪掉後才看有沒有別筆紀錄.
+// [F1208-76] ０-９ 那段同理：入口 router.go 的 handleTextMessage 已摺疊，production 永遠吃半形，全形部分只剩單元測試可達.
+var setsAnswerTokenRe = regexp.MustCompile(`[0-9０-９一二三四五六七八九十兩]+\s*[組下次秒]`) //nolint:gocritic // fullwidth digit range, not a typo
+
+// hasOtherRecord [F1208-01] 回問組數的答案扣掉組數字後，是否還帶別筆紀錄（數字單位紀錄、不在待記原句裡的運動名或重訓動作詞、記餐訊號）.
+// 是 → 呼叫端當成換話題（狀態清、整句交 AI）；重述待記原句同一個動作不算別筆（[F1208-02]）.
+// 只做字串判斷，答案已被 strengthSetsAnswerMaxRunes 限在 20 字內，不進 log.
+func hasOtherRecord(answer, pending string) bool {
+	rest := setsAnswerTokenRe.ReplaceAllString(answer, "")
+	if fitness.HasRecordSignal(rest) {
+		return true
+	}
+	if hasNewWord(fitness.HasSportName, rest, pending) || hasNewWord(fitness.HasStrengthActionWord, rest, pending) {
+		return true
+	}
+	// LooksLikeMealLog 只認句首餐別詞：對每個字起點的後綴各試一次，才認得出「順便記早餐吃蛋餅」.
+	for i := range rest {
+		if nutrition.LooksLikeMealLog(rest[i:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasNewWord [F1208-01] text 裡有 has 認得的詞、且該詞不在待記原句 pending 裡 → true.
+// 詞表在 fitness 套件且不對外：對每個起點取「最短、且去掉首字後不再命中 has」的子字串當作那個詞.
+func hasNewWord(has func(string) bool, text, pending string) bool {
+	rs := []rune(strings.ToLower(text))
+	low := strings.ToLower(pending)
+	for i := range rs {
+		for j := i + 1; j <= len(rs); j++ {
+			if !has(string(rs[i:j])) || has(string(rs[i+1:j])) {
+				continue
+			}
+			if !strings.Contains(low, string(rs[i:j])) {
+				return true
+			}
+			break
+		}
+	}
+	return false
 }

@@ -455,6 +455,10 @@ func TestWriteVetoNarrowWords(t *testing.T) {
 
 	// [F1207-08] 問號的其餘相容字形（︖ ⁇ ⁈ ⁉）同樣要被否決；無問號的「體重70」照常寫入.
 	for _, tc := range []struct{ name, text string }{
+		// [F1214-05] 決策 561890bb：❓（U+2753）❔（U+2754）也算問號，含帶 VS16 的寫法.
+		{"red_question_mark", "體重70❓"},
+		{"white_question_mark", "體重70❔"},
+		{"red_question_mark_vs16", "體重70❓️"},
 		{"vertical_question_mark", "體重70︖"},
 		{"double_question_mark", "體重70⁇"},
 		{"question_exclamation_mark", "體重70⁈"},

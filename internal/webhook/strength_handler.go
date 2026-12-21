@@ -35,8 +35,96 @@ func (h *WebhookHandler) WithStrength(p *fitness.StrengthParser) *WebhookHandler
 // strengthRoutable [F1203-13] 規則抓得到時間的組數句也要交給 stepWorkout 的 AI 路徑：含組數句型且含重訓動作詞或活動為重訓/划船.
 // 條件與 stepWorkout 的前置（非問句、不含意圖提示字）及 strengthStep 的計畫判斷刻意同值：
 // 交棒了卻被同一條件拒收，這句就沒有人記.
-func strengthRoutable(text string) bool {
-	return !nutrition.LooksLikeQuestion(text) && !intent.PassesGate(text) && !nutrition.LooksLikePlan(text) && fitness.NeedsStrengthAI(text)
+// [F1215-44][F1215-46] 計畫字與重訓訊號只看做完的那段（workoutDone）.
+func strengthRoutable(text string, now time.Time) bool {
+	done, _ := workoutDone(text, now)
+	return !nutrition.LooksLikeQuestion(text) && !intent.PassesGate(text) && !nutrition.LooksLikePlan(done) && fitness.NeedsStrengthAI(done)
+}
+
+// workoutDayAt [F1215-46] 運動句的日期：句中未來字之前那段（做完的那段，決策 2a70fb42 ②）沒有任何紀錄訊號
+// （「今天休息 明天跑步 30分鐘」，有量的只有明天那段）= 整句是之後的計畫，當未來日處理；其餘照整句判
+// （未來字之後還寫了別天 → 照舊一句兩日拒收，不默默丟掉那天）.
+func workoutDayAt(text string, now time.Time) (int, fitness.DayStatus) {
+	if done, cut := fitness.DonePart(text, now); cut && !fitness.HasRecordSignal(done) {
+		return 0, fitness.DayFuture
+	}
+	return fitness.ParseDayAt(text, now)
+}
+
+// workoutDone [F1215-46] 運動只記做完的那段：句中附註（fitness.DonePart）之前那段；沒有時，句中「下週X」附註前面那段
+// 自己就有紀錄訊號（「昨天跑步30分鐘 下週三跑5公里」）也只拿那段 —— 前面沒訊號的照舊整句（「前幾天 下週要比賽 跑步 30分鐘」，ea8ee93a ②）.
+func workoutDone(text string, now time.Time) (string, bool) {
+	done, cut := fitness.DonePart(text, now)
+	if before, ok := fitness.SplitAtWeekNote(done, now); ok && fitness.HasRecordSignal(before) {
+		return before, true // [F1215-52] 「今天跑步30分鐘 下週三跑5公里 明天休息」：明天切完，前段裡的下週附註照樣切
+	}
+	return done, cut
+}
+
+// mealDonePart [F1215-46] 記餐只記吃過的那段：句中「明天」前面有今天 / 過去的日期，或那段明說吃過（「午餐吃了牛肉麵 明天再吃」，
+// 決策 0183b061 例句）→ 只拿那段；回傳要估算的文字與這句是不是計畫（有計畫字，或切完只剩日期與餐別：「今天午餐 明天吃雞腿便當」）.
+func mealDonePart(text string, now time.Time) (string, bool) {
+	done := text
+	before, found, anchored := fitness.SplitAtFuture(text, now)
+	cut := found && (anchored || nutrition.SaysEaten(before))
+	if cut {
+		done = before
+	}
+	// 句中「下週X」附註（[F1215-52] 含明天切完的前段裡那個）：前面那段自己像一餐才切（「午餐吃了牛肉麵 下週再吃」）
+	if wb, ok := fitness.SplitAtWeekNote(done, now); ok && nutrition.HasMealContent(wb) {
+		done, cut = wb, true
+	}
+	return done, nutrition.LooksLikePlan(done) || (cut && !nutrition.HasMealContent(done))
+}
+
+// answerDonePart [F1215-46] 追問的回答（做了幾組、份量補充）只取做完的那段：第一個句中未來字或「下週X」附註之前；
+// 前一句已經說了做過 / 吃過，回答裡的明天 / 下週之後一律是附註，不需要日期錨點；句首的未來字不切（整句照舊判未來）.
+func answerDonePart(text string, now time.Time) string {
+	return answerCut(text, now, false)
+}
+
+// durationAnswerPart [F1215-54] 「多久呢」的回答：句中未來字要有日期錨點才算附註（決策 94d9db97，同 0c097103）——
+// 「30分鐘 明天早上」「30分鐘 明天繼續」沒有錨點 → 不切，整段交日期判斷判未來不記；「昨天 30分鐘 明天 1公里」照切.
+// [F1215-59] stated = 原句講過日期（「昨天游泳」）：那個日期就是錨點，回答裡的明天是附註（決策 22466aff）.
+func durationAnswerPart(text string, now time.Time, stated bool) string {
+	return answerCut(text, now, !stated)
+}
+
+// answerCut 回答的切法：未來字（needAnchor 時要錨點）與「下週X」附註取較前面的切點；
+// [F1215-53] 切掉的後段另寫了日期（「30分鐘 明天再游 昨天的」「…前幾天的」）就不切 —— 整段交日期判斷
+// （一句兩日拒收、出日期卡），不默默丟掉那天（987d1248 ②）.
+func answerCut(text string, now time.Time, needAnchor bool) string {
+	done := text
+	if before, found, anchored := fitness.SplitAtFuture(text, now); found {
+		if needAnchor && !anchored {
+			return text // [F1215-58] 沒錨點的明天 = 整句是之後的計畫，不再找下週附註切（「30分鐘 下週三 明天早上」）
+		}
+		done = before
+	}
+	if before, found := fitness.SplitAtWeekNote(done, now); found {
+		done = before
+	}
+	if done != text && laterPartHasDate(text, done, now) {
+		return text
+	}
+	return done
+}
+
+// laterPartHasDate [F1215-53][F1215-57] 整句比切完的前段多了日期：一句兩日、說不清楚的日期、早於 14 天的日期（11/20），或多出一個標準日期.
+func laterPartHasDate(text, done string, now time.Time) bool {
+	_, st := fitness.ParseDayAt(text, now)
+	return st == fitness.DayConflict || st == fitness.DayVague || st == fitness.DayUnsupported ||
+		len(fitness.ExplicitDaysAt(text, now)) > len(fitness.ExplicitDaysAt(done, now))
+}
+
+// withText [F1215-46] 換掉文字的複本：記錄步驟只看做完的那段，路由器手上的原句（後面的問答步驟要用）不動.
+func (m *textMessage) withText(text string) *textMessage {
+	if text == m.text {
+		return m
+	}
+	c := *m
+	c.text = text
+	return &c
 }
 
 // ruleRecordable [F1203-13] 規則（fitness.Parse）本來就記得起來：有活動且有明寫的時間、距離或熱量.
@@ -127,10 +215,14 @@ func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool 
 	sport := fitness.LooksLikeWorkout(m.text)
 	// [F1203-37] 日期先判：未來日是計畫，不記錄、不叫 AI、不回教學句（取代 plan 與 guide 的出口）；
 	// 一句兩個日期或大前天（像運動才處理）回固定句、不寫入、不叫 AI.
-	offset, stop, handled := h.dayRoute(ctx, m, strong, sport)
+	day, stop, handled := h.dayRoute(ctx, m, strong, sport)
 	if stop {
 		return handled
 	}
+	// [F1215-44][F1215-46] 日期判完只看做完的那段：句中附註不讓整句變計畫，明天那段不送 AI、不記.
+	done, _ := workoutDone(m.text, h.dailyNow())
+	m = m.withText(done)
+	strong, sport = fitness.LooksLikeStrength(m.text), fitness.LooksLikeWorkout(m.text)
 	if !strong {
 		return h.guideOrPass(ctx, m, sport, exitPassed, aiSkipped)
 	}
@@ -149,7 +241,7 @@ func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool 
 	}
 	res, ok, aiState := h.parseStrength(ctx, m)
 	if ok {
-		exit, good := h.applyStrengthResult(ctx, m, &res, offset)
+		exit, good := h.applyStrengthResult(ctx, m, &res, day.offset)
 		if good {
 			if exit != "" { // AI 解析成功但數值不合理 / 寫入失敗；寫入成功 = 0 行 log
 				logWorkoutNotRecorded(exit, aiOK, m.text)
@@ -164,7 +256,7 @@ func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool 
 	}
 	parsed := fitness.Parse(m.text)
 	if ruleRecordable(parsed) {
-		exit := h.recordWorkout(ctx, m.userID, m.replyToken, parsed, workout.SourceText, offset)
+		exit := h.recordWorkout(ctx, m.userID, m.replyToken, parsed, workout.SourceText, day)
 		logWorkoutNotRecorded(exitOrOK(exit, exitRuleRecorded), aiState, m.text)
 		return true
 	}
@@ -178,7 +270,7 @@ func (h *WebhookHandler) strengthStep(ctx context.Context, m *textMessage) bool 
 	}
 	if fallbackOK(m.text) {
 		if c, good := fitness.CountSetsRule(m.text); good {
-			logWorkoutNotRecorded(exitOrOK(h.replyFallback(ctx, m, c, offset), exitSetsFallback), aiState, m.text)
+			logWorkoutNotRecorded(exitOrOK(h.replyFallback(ctx, m, c, day.offset), exitSetsFallback), aiState, m.text)
 			return true
 		}
 	}
@@ -218,21 +310,26 @@ func (h *WebhookHandler) askStrengthSetsOrReject(ctx context.Context, m *textMes
 
 // dayRoute [F1203-37] strengthStep 最前面的日期判斷：stop=true 時 handled 就是 strengthStep 的回傳值.
 // 未來日是計畫：不記錄、不叫 AI、不回教學句（取代 plan 與 guide 的出口）；像運動且帶紀錄訊號才回「這次沒有記錄」固定句，沒有訊號或不像運動的閒聊（「明天開會 2 小時」）落意圖/問答；
-// 一句兩個日期或大前天（像運動且帶紀錄訊號才處理；沒有訊號的閒聊落問答）回固定句、不寫入、不叫 AI；其餘回要寫入的日期偏移（0、-1、-2）.
-func (h *WebhookHandler) dayRoute(ctx context.Context, m *textMessage, strong, sport bool) (offset int, stop, handled bool) {
-	offset, day := fitness.ParseDay(m.text)
+// 一句兩個日期或超過 14 天前（像運動且帶紀錄訊號才處理；沒有訊號的閒聊落問答）回固定句、不寫入、不叫 AI；
+// [F1214-21] 沒說清楚是哪一天（DayVague）條件同未來日：出日期卡、不寫入，沒有訊號的閒聊照舊往下走；其餘回要寫入的日期偏移（0 到 -14）.
+func (h *WebhookHandler) dayRoute(ctx context.Context, m *textMessage, strong, sport bool) (wd workoutDay, stop, handled bool) {
+	offset, day := workoutDayAt(m.text, h.dailyNow()) // [F1214-20] 注入的時鐘，不看真實時間；[F1215-46] 只看做完的那段
 	switch {
 	case day == fitness.DayFuture && (strong || sport) && fitness.HasRecordSignal(m.text):
 		h.rejectFuture(ctx, m.replyToken, m.text)
-		return 0, true, true
+		return workoutDay{}, true, true
 	case day == fitness.DayFuture:
 		logWorkoutNotRecorded(exitDayFuture, aiSkipped, m.text)
-		return 0, true, false
+		return workoutDay{}, true, false
+	case day == fitness.DayVague && (strong || sport) && fitness.HasRecordSignal(m.text):
+		// [F1214-21] 沒說清楚是哪一天：出日期卡、不記；條件同未來日，沒有紀錄訊號的閒聊照舊往下走.
+		markRecordSkipAnswer(ctx, skipFollowUp)
+		return workoutDay{}, true, h.askDayClarify(ctx, m, intent.LogWorkout)
 	case (day == fitness.DayConflict || day == fitness.DayUnsupported) && (strong || sport) && fitness.HasRecordSignal(m.text):
 		h.rejectDay(ctx, m.replyToken, m.text, day)
-		return 0, true, true
+		return workoutDay{}, true, true
 	}
-	return offset, false, false
+	return workoutDay{offset: offset, stated: day == fitness.DayOK}, false, false // [F1214-48] 原句有沒有講日期（含今天）一路帶到等時長狀態
 }
 
 // exitOrOK [F1203-40] 寫入函式回 "" = 寫入成功，這時 log 的出口取 ok 值（規則記成、組數退路記成）；否則沿用沒寫入的出口.

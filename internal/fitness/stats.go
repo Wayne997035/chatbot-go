@@ -71,7 +71,7 @@ func FormatRecorded(w *workout.Workout, weightKG, todayBurned float64, fromApp b
 	return FormatRecordedAt(w, weightKG, todayBurned, fromApp, "")
 }
 
-// FormatRecordedAt [F1203-34] 記錄成功的回覆；dayLabel（「昨天的」「前天的」）接在「已記錄：」之後，今天傳空字串.
+// FormatRecordedAt [F1203-34] 記錄成功的回覆；dayLabel（「12/9 的」，不是今天的紀錄一律寫日期）接在「已記錄：」之後，今天傳空字串.
 func FormatRecordedAt(w *workout.Workout, weightKG, todayBurned float64, fromApp bool, dayLabel string) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "✅ 已記錄：%s%s\n", dayLabel, Describe(w))

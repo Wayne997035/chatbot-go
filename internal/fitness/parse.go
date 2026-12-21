@@ -107,6 +107,9 @@ func chineseToInt(s string) (int, bool) {
 	return total + current, true
 }
 
+// NormalizeNumbers [F1214-13] normalize 的匯出版（全形轉半形、中文數字轉阿拉伯數字）：webhook 的第三人比對對正規化後的原文再判一次，「朋友體重六十五」才對得到數字 65.
+func NormalizeNumbers(text string) string { return normalize(text) }
+
 // normalize 全形轉半形、中文數字轉阿拉伯數字、轉小寫.
 func normalize(text string) string {
 	var sb strings.Builder

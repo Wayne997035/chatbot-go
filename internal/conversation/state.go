@@ -47,6 +47,9 @@ const (
 	// TypeIntentClarify [F1204-20] AI 沒把握時出的反問卡，等使用者按按鈕；狀態欄位 IntentClarify [F1204-19].
 	TypeIntentClarify StateType = "intent_clarify"
 
+	// TypeDayClarify [F1214-18] 句子沒說清楚是哪一天，已出「是哪一天？」按鈕卡，等使用者按日期；狀態欄位 DayClarify.
+	TypeDayClarify StateType = "day_clarify"
+
 	stateTTL  = 5 * time.Minute
 	keyPrefix = "conv:"
 
@@ -72,6 +75,10 @@ type PendingWorkout struct {
 	DurationMin float64 `json:"durationMin,omitempty"`
 	DistanceKM  float64 `json:"distanceKm,omitempty"`
 	Calories    float64 `json:"calories,omitempty"`
+	// DayOffset [F1214-18] 這筆運動要記到哪一天（0 = 今天，-1 = 昨天…）；舊狀態沒有此欄位 = 0.
+	DayOffset int `json:"dayOffset,omitempty"`
+	// DayStated [F1214-48] 原句講了日期（含今天）；舊狀態沒有此欄位 = false，改以 DayOffset != 0 判.
+	DayStated bool `json:"dayStated,omitempty"`
 }
 
 // PendingMeal 打字記餐的進行中資料.
@@ -95,6 +102,13 @@ type PendingIntentClarify struct {
 	Args       map[string]string `json:"args,omitempty"`
 }
 
+// PendingDayClarify [F1214-18] 「是哪一天？」反問卡待回時的原句與意圖（只存在狀態後端，不進 log）.
+// Intent 是 intent 套件的意圖名（log_workout / log_meal）.
+type PendingDayClarify struct {
+	Text   string `json:"text"`
+	Intent string `json:"intent"`
+}
+
 // State 對話狀態.
 type State struct {
 	Type       StateType           `json:"type"`
@@ -105,6 +119,7 @@ type State struct {
 	Strength   *PendingStrength    `json:"strength,omitempty"`
 
 	IntentClarify *PendingIntentClarify `json:"intentClarify,omitempty"`
+	DayClarify    *PendingDayClarify    `json:"dayClarify,omitempty"`
 }
 
 // store 狀態儲存後端（Redis）.

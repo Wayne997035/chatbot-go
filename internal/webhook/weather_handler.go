@@ -150,7 +150,11 @@ func (h *WebhookHandler) replyWeatherQuery(ctx context.Context, userID, text, re
 		return true
 	}
 	if len(forecasts) > 1 {
-		_ = h.line.ReplyText(ctx, replyToken, weather.FormatForecasts(forecasts), weatherQuickReplies()...)
+		reply := weather.FormatForecasts(forecasts)
+		if err := h.markManyPlacesTurn(ctx, userID); err != nil { // [F1215-66] 同名多處一起回也是回了天氣
+			reply += "\n" + eraseFailedMessage
+		}
+		_ = h.line.ReplyText(ctx, replyToken, reply, weatherQuickReplies()...)
 		return true
 	}
 
@@ -165,9 +169,9 @@ func (h *WebhookHandler) replyWeatherQuery(ctx context.Context, userID, text, re
 	if h.geocoder != nil {
 		switch mode {
 		case geocodeExtracted:
-			// [F1207-01] 地名帶身體數值（「體重70公斤」「65公斤」）不外送第三方地名服務、也不寫地名快取；
+			// [F1207-01][F1208-89] 決策 9843a45c：地名含任何數字字元（「體重70」「一百多斤」「九份」）不外送第三方地名服務、也不寫地名快取（geocode3: 唯一寫入點在 Geocode 內，沒呼叫就不寫）；
 			// 回 false = 交回呼叫端既有出口（intentWeatherQuery 回 false → 問答）.
-			if fitness.HasBodyData(text) {
+			if fitness.HasNumeral(text) {
 				return false
 			}
 			return h.handleGeocodingFallback(ctx, userID, text, replyToken)
@@ -479,25 +483,71 @@ func (h *WebhookHandler) handleLocationMessage(ctx context.Context, userID, addr
 	h.replyForecast(ctx, userID, replyToken, forecast)
 }
 
+// markManyPlacesTurn [F1215-66][F1215-74][F1215-75] 一次回了好幾個地點（同名多處、多地名）：記「上一輪是查天氣」，
+// 並刪掉上次查詢的地點 —— 這一輪沒有單一個地點，接著的「那明天呢」NEVER 猜成更早查過的地方（交給 AI）.
+// 比照 replyForecast 寫後再查刪除標記，寫入與刪除交錯時補刪 —— 否則使用者被告知已刪除後標記還留 30 分鐘
+// （s1215c security-engineer R1-01）. 補刪失敗回傳 error，呼叫端在回覆最後附 eraseFailedMessage.
+func (h *WebhookHandler) markManyPlacesTurn(ctx context.Context, userID string) error {
+	if h.erasedAfterSent(ctx, userID) {
+		return nil
+	}
+	// 上次地點刪不掉（Redis 失敗）就不記「上一輪是查天氣」：記了，接著的「那明天呢」會回成更早查過的地點.
+	// 代價是下一則追問少一次直接回（交給 AI）.
+	if err := h.locations.ForgetLastPlace(ctx, userID); err != nil {
+		slog.WarnContext(ctx, "forget last place before weather turn", "error", err)
+		return nil
+	}
+	h.locations.MarkWeatherTurn(ctx, userID)
+	_, undoErr := h.recheckAfterWrite(ctx, userID, func(cctx context.Context) error {
+		return h.locations.Forget(cctx, userID)
+	})
+	return undoErr
+}
+
 // replyForecast 回覆單一地區天氣，附上生活建議與快速回覆按鈕.
 func (h *WebhookHandler) replyForecast(
 	ctx context.Context, userID, replyToken string, forecast *weatherstore.WeatherForecast,
+) {
+	// [F1215-77] 建議依今天的數字算，所以接在今天段後面、明天段前面 —— NEVER 排在明天段下面讓人當成明天的建議.
+	h.replyForecastCard(ctx, userID, replyToken, forecast, forecastCard{
+		body: weather.FormatTodayForecast(forecast), tipFrom: forecast, after: weather.FormatTomorrowSection(forecast),
+	})
+}
+
+// forecastCard [F1215-75] 一張天氣卡：body 格式化好的預報；tipFrom 算建議用的預報（「那明天呢」的卡用明天那段，
+// NEVER 拿今天的數字給明天的建議）；after 接在建議之後（[F1215-77] 今天卡的明天段）；
+// note 非空時接在 after 之後、刪除失敗說明之前.
+type forecastCard struct {
+	body    string
+	tipFrom *weatherstore.WeatherForecast
+	after   string
+	note    string
+}
+
+// replyForecastCard 記住 forecast 的地點、回 card. replyForecast 與「那明天呢」共用.
+func (h *WebhookHandler) replyForecastCard(
+	ctx context.Context, userID, replyToken string, forecast *weatherstore.WeatherForecast, card forecastCard,
 ) {
 	// [F24-64] 刪除資料之前送出的查詢不把地點記回去；天氣預報本身是公開資料，照常回覆
 	var undoErr error
 	if !h.erasedAfterSent(ctx, userID) {
 		h.locations.Remember(ctx, userID, forecast.City, forecast.District)
+		h.locations.MarkWeatherTurn(ctx, userID) // [F1215-66] 下一則「那士林呢」是在接著查天氣
 		// [F241-07][F291-05] 寫後再查：刪除流程先 mark 再 Forget，所以檢查與寫入之間完成的刪除，這裡一定看得到標記；
 		// 補刪失敗要讓使用者知道（預報照回，最後附一行），不能默默留著已承諾刪除的地點.
 		_, undoErr = h.recheckAfterWrite(ctx, userID, func(cctx context.Context) error {
 			return h.locations.Forget(cctx, userID)
 		})
 	}
-	reply := weather.FormatSingleForecast(forecast)
-	if tip := h.advisor.Tip(ctx, forecast); tip != "" {
+	reply := card.body
+	if tip := h.advisor.Tip(ctx, card.tipFrom); tip != "" {
 		reply += "建議：" + tip + "\n"
 	}
+	reply += card.after
 	reply = strings.TrimRight(reply, "\n")
+	if card.note != "" {
+		reply += "\n" + card.note
+	}
 	if undoErr != nil {
 		reply += "\n" + eraseFailedMessage
 	}
@@ -529,7 +579,7 @@ func isDigitOnly(s string) bool {
 	return true
 }
 
-// asciiDigits 把全形數字 ０-９ 轉成半形；呼叫前已確認 s 只含數字.
+// asciiDigits 把全形數字 ０-９ 轉成半形，其他字元原樣保留（foldFullwidthNumber 也用它 [F1208-70]）.
 func asciiDigits(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= '０' && r <= '９' {
@@ -617,6 +667,7 @@ func findClarifyCandidate(text string, candidates []conversation.CandidateLocati
 
 	// 嘗試數字選擇
 	// [F37-04] 全形數字（「２」）只在整串都是數字時轉成半形再交給 Atoi；Atoi 本身接受的範圍（例如「+2」）不變.
+	// [F1208-76] 入口 router.go 的 handleTextMessage 已用 foldFullwidthNumber 摺成半形，production 走到這裡永遠是半形；全形分支只剩直接呼叫的單元測試可達，不是第二道防線.
 	numText := text
 	if isDigitOnly(text) {
 		numText = asciiDigits(text)

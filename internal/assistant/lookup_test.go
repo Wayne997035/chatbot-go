@@ -24,8 +24,11 @@ import (
 const (
 	lkUser = "Uabc1" // 假 id
 	planY  = `{"need_records":true,"from":"2026-12-08","to":"2026-12-08","kinds":["workout"]}`
-	// systemPromptRunesAtBase 既有 systemPrompt 在 6a14639 的字數（實測）；多一字少一字都代表名單外路徑被改到.
-	systemPromptRunesAtBase = 2318
+	// systemPromptRunesAtBase 既有 systemPrompt 的字數（實測）；多一字少一字都代表名單外路徑被改到.
+	// 基準：6a14639 為 2318；[F1215-62] 規則 5 刻意加「不要拿別的地點的天氣代替」（兩行）後為 2434（TestSystemPromptForbidsSubstitutingPlaces 釘內容）；
+	// [F1215-69] 規則 5 不再叫使用者單獨傳地名或「直接打地名或景點名稱」、改指向「查天氣」按鈕後為 2424
+	// （TestSystemPromptPointsToPlaceButtons、TestSystemPromptRule5SaysPlacesCanBeTypedDirectly 釘內容）.
+	systemPromptRunesAtBase = 2424
 )
 
 var lkNow = time.Date(2026, 12, 9, 10, 0, 0, 0, nutrition.Taipei)
@@ -561,7 +564,7 @@ func TestListAnswerCap(t *testing.T) {
 func TestSystemPromptLookupSuffix(t *testing.T) {
 	// 既有 systemPrompt 逐字不變（長度與 sha256 取自 6a14639 實測）.
 	if n := utf8.RuneCountInString(systemPrompt); n != systemPromptRunesAtBase {
-		t.Errorf("systemPrompt has %d runes, want %d (it must stay byte-identical to 6a14639)", n, systemPromptRunesAtBase)
+		t.Errorf("systemPrompt has %d runes, want %d (the base prompt changes only on purpose, with its ticket on the baseline)", n, systemPromptRunesAtBase)
 	}
 	for _, w := range []string{"【查詢結果】", "共 0 筆", "不套用規則 3", "身體資料只有目前的值", "11. ", "12. "} {
 		lkHas(t, systemPromptLookup, w, true)

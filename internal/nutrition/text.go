@@ -134,9 +134,22 @@ var questionHints = []string{
 	"好不好", "要不要", "推薦", "推荐", "多少", "幾卡", "幾大卡", "几卡", "會不會", "会不会", "是否", "哪", "該不該", "该不该", "應不應該",
 }
 
+// questionMarkForms [F1214-05][F1214-41] 問號的相容字形換成半形 ?：唯一一份定義.
+// 字形：U+FE56 ﹖、U+FE16 ︖、U+2047 ⁇、U+2048 ⁈、U+2049 ⁉、U+2753 ❓、U+2754 ❔、U+203D ‽、U+00BF ¿、U+061F ؟.
+var questionMarkForms = strings.NewReplacer(
+	"﹖", "?", "︖", "?", "⁇", "?", "⁈", "?", "⁉", "?",
+	"❓", "?", "❔", "?", "‽", "?", "¿", "?", "؟", "?",
+)
+
+// FoldQuestionMarks [F1214-05] 把問號的相容字形換成半形 ?，再拿去比對問句字詞；webhook 的寫入否決、fitness 的性別閘、LooksLikeQuestion 都呼叫它（決策 561890bb）.
+func FoldQuestionMarks(text string) string {
+	return questionMarkForms.Replace(text)
+}
+
 // LooksLikeQuestion 是否像在問問題.
+// [F1214-06] 先過 FoldQuestionMarks：「體重65❓」「體重65﹖」也算問句（AI 關閉的退路不寫入）.
 func LooksLikeQuestion(text string) bool {
-	return containsAny(text, questionHints)
+	return containsAny(FoldQuestionMarks(text), questionHints)
 }
 
 // planWords 「事情還沒發生」的字面標記（願望、意圖、未來時間、假設）.
@@ -191,6 +204,30 @@ func LooksLikeMealLog(text string) bool {
 	return false
 }
 
+// eatenVerbs [F1215-47] 明說已經吃過、喝過的字（eatVerbs 的完成式那幾個）.
+var eatenVerbs = []string{"吃了", "喝了", "吃完", "喝完", "吃過", "喝過"}
+
+// SaysEaten [F1215-47] 句子明說已經吃過或喝過（「午餐吃了牛肉麵」）：句中「明天」前面那段若這樣說，那段就是吃過的（決策 0183b061 例句）.
+func SaysEaten(text string) bool {
+	return containsAny(compact(text), eatenVerbs)
+}
+
+// HasMealContent [F1215-46] 去掉句首日期字、餐別詞與吃喝字之後還剩東西（可能是食物，交給 AI 判）；「午餐」「今天晚餐」只剩日期與餐別 = false.
+// 給「只記吃過的那段」用：切掉句中未來字之後只剩這種東西，整句就是計畫.
+func HasMealContent(text string) bool {
+	s := compact(text)
+	for _, d := range dayWords {
+		s = strings.TrimPrefix(s, d)
+	}
+	for _, w := range mealWords {
+		if rest, ok := strings.CutPrefix(s, w); ok {
+			s = rest
+			break
+		}
+	}
+	return hasFood(s)
+}
+
 // MentionsMeal [F1211-01] 句子任何位置提到吃喝就算（餐別詞、「吃」「喝」、「點了」「買了」），有沒有空白分隔、是不是問句都一樣.
 // 比 LooksLikeMealLog 寬：那支判整句是不是在記餐，餐別詞只認句首；這支給守門用，寧可多認也不要漏掉餐點.
 func MentionsMeal(text string) bool {
@@ -224,7 +261,7 @@ type Clarify struct {
 // MealEstimate 一餐的估算.
 type MealEstimate struct {
 	MealType  MealType // 使用者有說才有
-	DayOffset int      // 0 今天、-1 昨天、-2 前天
+	DayOffset int      // 0…-14：0 今天、-1 昨天、-2 前天…
 	Foods     []meal.FoodItem
 	Total     meal.Nutrients
 	Advice    string
@@ -245,11 +282,17 @@ const maxMealsPerText = 5
 type TextEstimate struct {
 	IsFood    bool
 	MealType  MealType // 只在 Clarify 時有值
-	DayOffset int      // 只在 Clarify 時有值
+	DayOffset int      // 只在 Clarify 時有值（0…-14）
 	Clarify   *Clarify // 不為 nil 表示要先追問，Meals 為空
 	Meals     []MealEstimate
 	// Dropped [F34-21] 超過 maxMealsPerText 而被截掉的餐數（合併之後才算）；回覆要明講，不得靜默吞掉.
 	Dropped int
+	// DayTooOld [F1214-25] AI 給的 day_offset 有任一餐 < -14（Meals 照常保留、該餐 DayOffset 先放 0）；
+	// 程式認得出日期時忽略它，只有程式沒認出日期時 handler 才據此回太舊固定句、不記.
+	DayTooOld bool
+	// RawMeals [F1214-39] AI 原始回的餐中至少有一樣有效食物的筆數（合併同餐、截斷之前計）；只在多餐回傳設；快取命中時等於 len(Meals)，Clarify 為 0.
+	// 合併後的 len(Meals) 分不出「午餐 0 + 午餐 -20」原本是兩餐（太舊那餐 DayOffset 先放 0 再合併），handler 用它判斷多餐裡有一餐太舊.
+	RawMeals int
 }
 
 // [F34-80] 兩條 snack_only 規則句（逐字照規格）；字串拆成幾段相接只為了每行不超過 lll 上限，內容不變.
@@ -279,21 +322,34 @@ const textPrompt = `你是台灣的營養師。使用者用文字描述自己吃
 規則：
 - is_food：描述的是自己吃或喝的東西才是 true；成語或比喻（吃了閉門羹、吃醋）、問句、和飲食無關的內容都是 false，其他欄位留空。
 - 每一樣都要真的分析，不要套固定值：做法（紅燒、清燉、炸、滷、炒）、碗或杯的大小、麵量與飯量、甜度、加料（珍珠、起司、加麵、加肉）、醬料都要反映在數字上；
-  份量沒說就用台灣常見的一份，並在 portion 寫出你假設的大小或重量（例如「大碗（麵約 300 公克）」「大杯 700ml 全糖」）。
+  份量沒說而不追問時（份量影響不大，或規則要你直接估）就用台灣常見的一份，並在 portion 寫出你假設的大小或重量（例如「大碗（麵約 300 公克）」「大杯 700ml 全糖」）。
 - 配菜、小菜、湯、飲料各自列一筆；多了配菜不可以把主餐的份量改小。
 - 台灣常見參考值（營養師與醫院公開資料，依實際描述再調整）：紅燒牛肉麵一碗約 870 大卡（麵約 240～300 公克，清燉較低）；
   雞排一片約 630 大卡；豬肉水餃一顆約 50～64 大卡；珍珠奶茶 700ml 無糖約 440、半糖約 580、全糖約 650 大卡（中杯 500ml 約七成）。
 - meals：同一餐放同一個 meal；不同餐別或不同天才拆成多個 meal，最多 5 個。
 - meal_type（每個 meal 各自填）：早上、早餐填 breakfast；中午、午餐填 lunch；只說「下午」、下午茶、點心填 snack；晚上、晚餐填 dinner；宵夜、消夜填 late_night；沒說給空字串。
 ` + snackOnlyRule + "\n" + untypedSnackRule + `
-- day_offset（每個 meal 各自填）：說「昨天」填 -1、「前天」填 -2，其他填 0；整則訊息只在開頭說一次日期時，每一個 meal 都套用。
-- clarify：只有在食物種類差異大到無法估算時（例如只說「便當」「外食」「吃了點東西」）才追問，
-  格式 {"question":"便當差很多，是哪一種？","options":["雞腿便當","排骨便當","控肉便當"]}，
-  最多 4 個台灣常見選項，這時 meals 給空陣列，並在最外層另加 "meal_type" 與 "day_offset"；能合理估算就給 null 並直接估算。
+- day_offset（每個 meal 各自填）：這餐是今天往前第幾天，填 0 到 -14 的整數：今天 0、昨天 -1、前天 -2、大前天 -3；` +
+	`「上週三」「上個星期五」「12/10」「12月10日」依【今天】換算（週一到週日為一週，「上週」= 上一個週一到週日）；日期超過 14 天前填 -15；` +
+	`只說「上週」「前幾天」這類沒指到哪一天的填 0；沒說日期填 0；整則訊息只在開頭說一次日期時，每一個 meal 都套用。
+- clarify：兩種情況才追問，其餘給 null 並直接估算：
+  ①食物種類差異大到無法估算（例如只說「便當」「外食」「吃了點東西」），格式 {"question":"便當差很多，是哪一種？","options":["雞腿便當","排骨便當","控肉便當"]}；
+  ②份量沒說、而且份量不同會讓熱量差很多（麵或飯的碗大小與麵量飯量、飲料杯型、整份或半份），例如只說「牛肉麵」：
+  {"question":"牛肉麵大概多大碗？","options":["小碗","大碗","大碗加麵"]}。選項寫這樣食物實際會有的份量說法（不是每樣都有大小碗：飲料問杯型、便當問飯量），
+  不要給「一般份量」「照常見份量」這種沒說份量的選項；已寫出份量（大碗、一碗、半碗、700ml、2顆）或份量本來就固定（一顆茶葉蛋、一片吐司）的不要追問。
+  最多 4 個選項，這時 meals 給空陣列，並在最外層另加 "meal_type" 與 "day_offset"。
 - store（每個 meal 各自填）：使用者明說店名才填 {"name":"鼎泰豐","from":"text"}；
   餐點名稱明顯是某家連鎖店獨有的招牌品項才填 {"name":"麥當勞","from":"dish"}（例如大麥克、星冰樂）；
   一般菜名（牛肉麵、雞腿便當、珍珠奶茶）不要猜店家，給 null。
 - 食物名稱、份量、建議都用繁體中文。`
+
+// todayLine [F1214-26] 「【今天】2026-12-14（週一，台北時間）」；以 Taipei 換算日期與星期.
+func todayLine(now time.Time) string {
+	d := now.In(Taipei)
+	return "\n\n【今天】" + d.Format("2006-01-02") + "（週" + weekdayZh[d.Weekday()] + "，台北時間）"
+}
+
+var weekdayZh = [...]string{"日", "一", "二", "三", "四", "五", "六"}
 
 const noClarifyRule = "\n- 這次不要追問：clarify 一律給 null，用最常見的情況直接估算。"
 
@@ -303,12 +359,15 @@ func (a *Analyzer) EstimateText(ctx context.Context, text string, allowClarify b
 	if !allowClarify {
 		prompt += noClarifyRule
 	}
+	// [F1214-26] 今天日期只在送出時插入（靜態 textPrompt 不含日期，快取 key 與日期無關）.
+	prompt += todayLine(a.clock())
 	// [F37-41] 快取查詢必須在 Complete 之前：命中就不呼叫 AI、不經 ai.Take 扣額度.
 	var key string
 	if a.cache != nil {
 		key = currentEstimateKey(allowClarify, text)
 		if est, layer := a.cache.lookup(ctx, key, text); est != nil {
 			applyStatedMealType(text, est)
+			est.RawMeals = len(est.Meals) // [F1214-39] 快取只存單餐（cacheSkipReason），命中時 RawMeals 與第一次單餐結果一致（TestEstimateCacheHitSkipsAI 比深度相等）
 			a.cache.record(allowClarify, layer, false, "")
 			return est, nil
 		}
@@ -451,8 +510,9 @@ func parseTextEstimate(text string, allowClarify bool) *TextEstimate {
 	if allowClarify {
 		if c := cleanClarify(raw.Clarify); c != nil {
 			// 與「clarify 先於 foods」同序；頂層餐別與日期留給 PendingMeal.
+			d, old := dayOffset(raw.DayOffset)
 			return &TextEstimate{
-				IsFood: true, MealType: cleanMealType(raw.MealType), DayOffset: dayOffset(raw.DayOffset), Clarify: c,
+				IsFood: true, MealType: cleanMealType(raw.MealType), DayOffset: d, Clarify: c, DayTooOld: old,
 			}
 		}
 	}
@@ -470,7 +530,7 @@ func parseTextEstimate(text string, allowClarify bool) *TextEstimate {
 		dropped = len(meals) - maxMealsPerText
 		meals = meals[:maxMealsPerText]
 	}
-	return &TextEstimate{IsFood: true, Meals: meals, Dropped: dropped}
+	return &TextEstimate{IsFood: true, Meals: meals, Dropped: dropped, DayTooOld: anyTooOld(raws), RawMeals: countRawMeals(raws)}
 }
 
 func cleanMealType(s string) MealType {
@@ -485,9 +545,10 @@ func cleanMealType(s string) MealType {
 func mergeMeals(raws []rawMeal) []MealEstimate {
 	var out []MealEstimate
 	for i := range raws {
+		d, _ := dayOffset(raws[i].DayOffset) // 太舊的判斷在 parseTextEstimate（anyTooOld）；這裡太舊先放 0
 		m := MealEstimate{
 			MealType:  cleanMealType(raws[i].MealType),
-			DayOffset: dayOffset(raws[i].DayOffset),
+			DayOffset: d,
 			Advice:    cleanAdvice(raws[i].Advice),
 			Place:     cleanStore(raws[i].Store),
 			SnackOnly: bool(raws[i].SnackOnly),
@@ -526,12 +587,44 @@ func mergeMeals(raws []rawMeal) []MealEstimate {
 	return out
 }
 
-func dayOffset(v float64) int {
-	d := int(math.Round(v))
-	if d < -2 || d > 0 {
-		return 0
+// maxBackDays AI 後備日期的值域下限（-14..0）；與 fitness.DayWindow 一致（nutrition 不能 import fitness）.
+const maxBackDays = 14
+
+// dayOffset 正規化 AI 回的 day_offset 成 -14..0；> 0 → 0；< -14 回 0 並標 tooOld（呼叫端不得把它當今天記）.
+// 太舊的判斷只在這一處.
+func dayOffset(v float64) (d int, tooOld bool) {
+	d = int(math.Round(v))
+	switch {
+	case d < -maxBackDays:
+		return 0, true
+	case d > 0:
+		return 0, false
 	}
-	return d
+	return d, false
+}
+
+// countRawMeals [F1214-39] 至少有一樣有效食物（cleanFood 通過）的原始餐數；不合併、不截斷.
+func countRawMeals(raws []rawMeal) int {
+	n := 0
+	for i := range raws {
+		for j := range raws[i].Foods {
+			if _, ok := cleanFood(&raws[i].Foods[j]); ok {
+				n++
+				break
+			}
+		}
+	}
+	return n
+}
+
+// anyTooOld 任一餐的 day_offset 超過 14 天前（含之後會被丟棄或截斷的餐）.
+func anyTooOld(raws []rawMeal) bool {
+	for i := range raws {
+		if _, old := dayOffset(raws[i].DayOffset); old {
+			return true
+		}
+	}
+	return false
 }
 
 func cleanClarify(c *rawClarify) *Clarify {

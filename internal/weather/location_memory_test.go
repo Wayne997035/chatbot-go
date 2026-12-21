@@ -125,7 +125,11 @@ func TestUserLocationsForgetClearsLocalEvenWhenRedisFails(t *testing.T) {
 }
 
 // locFakeRedis 只實作 GET / SET / DEL 的假 Redis（go-redis Hook）；SET 的 []byte 值要存成 string.
-type locFakeRedis struct{ data map[string]string }
+// locFakeRedis 假 Redis；failSet 為真時 SET 一律回錯（測 Redis 掛掉退本地快取）.
+type locFakeRedis struct {
+	data    map[string]string
+	failSet bool
+}
 
 func (f *locFakeRedis) DialHook(redis.DialHook) redis.DialHook {
 	return func(context.Context, string, string) (net.Conn, error) { return nil, fmt.Errorf("dial blocked") }
@@ -136,6 +140,9 @@ func (f *locFakeRedis) ProcessHook(redis.ProcessHook) redis.ProcessHook {
 		args := cmd.Args()
 		switch c := cmd.(type) {
 		case *redis.StatusCmd:
+			if f.failSet {
+				return fmt.Errorf("set refused")
+			}
 			key, _ := args[1].(string)
 			switch v := args[2].(type) {
 			case []byte:
@@ -241,5 +248,54 @@ func TestUserLocationsForgetDeletesOldAndNewKeys(t *testing.T) {
 	}
 	if v := fake.data["loc2:U2"]; v != "台中市|西屯區" {
 		t.Errorf("other user's key loc2:U2 = %q, want it untouched", v)
+	}
+}
+
+// [F1215-66][F1215-72] 「上一輪是查天氣」標記走 Redis 的那條路（正式環境就是這條）：Mark 寫 wturn:<id>、Take 取一次就刪、
+// Forget 一併刪；Redis 寫不進去退本地快取，照樣取得到一次（s1215c reviewer R1-02、testing-reality-checker R1-01、security-engineer R1-02）.
+func TestWeatherTurnRedisPath(t *testing.T) {
+	ctx := context.Background()
+	u, fake := newLocTestUserLocations(t, map[string]string{})
+	u.MarkWeatherTurn(ctx, "U1")
+	if fake.data["wturn:U1"] != "1" {
+		t.Fatalf("Mark must write wturn:U1 to redis, data = %v", fake.data)
+	}
+	if !u.TakeWeatherTurn(ctx, "U1") || u.TakeWeatherTurn(ctx, "U1") {
+		t.Error("Take must be true once, then false")
+	}
+	if _, ok := fake.data["wturn:U1"]; ok {
+		t.Error("Take must delete wturn:U1 from redis")
+	}
+	u.MarkWeatherTurn(ctx, "U1")
+	if err := u.Forget(ctx, "U1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fake.data["wturn:U1"]; ok || u.TakeWeatherTurn(ctx, "U1") {
+		t.Error("Forget must delete wturn:U1 so the next message is not a follow-up")
+	}
+	fake.failSet = true
+	u.MarkWeatherTurn(ctx, "U2")
+	if _, ok := fake.data["wturn:U2"]; ok {
+		t.Fatal("failing SET must not reach redis")
+	}
+	if !u.TakeWeatherTurn(ctx, "U2") || u.TakeWeatherTurn(ctx, "U2") {
+		t.Error("redis down: the local cache must still give the mark once")
+	}
+}
+
+// [F1215-75] 上次查詢的地點：「那明天呢」靠它找回同一個地點；沒有記憶回 false.
+func TestLastPlace(t *testing.T) {
+	ctx := context.Background()
+	u, _ := newLocTestUserLocations(t, map[string]string{})
+	u.Remember(ctx, "U1", "台北市", "內湖區")
+	if city, district, ok := u.LastPlace(ctx, "U1"); !ok || city != "台北市" || district != "內湖區" {
+		t.Errorf("LastPlace = %q %q %v", city, district, ok)
+	}
+	if _, _, ok := u.LastPlace(ctx, "U2"); ok {
+		t.Error("no memory, no place")
+	}
+	var none *UserLocations
+	if _, _, ok := none.LastPlace(ctx, "U1"); ok {
+		t.Error("nil UserLocations has no place")
 	}
 }

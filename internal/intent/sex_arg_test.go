@@ -16,6 +16,16 @@ func TestUpdateProfileSexMustMatchText(t *testing.T) {
 		{"text says female, model says male", "性別女 體重50", `{"weight_kg":"50","sex":"male"}`, false},
 		{"text says female, model says female", "性別女 體重50", `{"weight_kg":"50","sex":"female"}`, true},
 		{"text says male, model says male", "我是男生 體重70", `{"weight_kg":"70","sex":"male"}`, true},
+		// [F1208-67] 否定句兩個值都拒.
+		{"negated female, model says female", "性別不是女", `{"sex":"female"}`, false},
+		{"negated female, model says male", "性別不是女", `{"sex":"male"}`, false},
+		// [F1208-74] 後置否定、方言否定、反問兩個值都拒.
+		{"trailing negation, model says female", "性別男女都不是", `{"sex":"female"}`, false},
+		{"trailing negation, model says male", "性別男女都不是", `{"sex":"male"}`, false},
+		{"dialect negation, model says female", "性別毋是女", `{"sex":"female"}`, false},
+		{"dialect negation, model says male", "性別毋是女", `{"sex":"male"}`, false},
+		{"rhetorical, model says female", "性別哪是女", `{"sex":"female"}`, false},
+		{"rhetorical, model says male", "性別哪是女", `{"sex":"male"}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := aiT1Raw("update_profile", "", "high", false, tc.args)

@@ -213,7 +213,7 @@ func wpStrengthAnswerCases(t *testing.T) {
 		if w.DoneAt.Year() != want.Year() || w.DoneAt.YearDay() != want.YearDay() {
 			t.Errorf("DoneAt = %v, want the day %v", w.DoneAt, want)
 		}
-		mustContainAll(t, reply, "昨天")
+		mustContainAll(t, reply, "12/2 的") // [F1214-17] 回覆標籤寫日期（夾具時鐘 12/3）
 	})
 	t.Run("M9 chinese numerals answer", func(t *testing.T) {
 		f := newStrengthFixture(t)
@@ -534,5 +534,142 @@ func wpStrengthNothingRecorded(t *testing.T, f *strengthFixture) {
 	t.Helper()
 	if len(f.workouts.Items) != 0 || len(f.profiles.Items) != 0 || f.fake.callCount() != 0 {
 		t.Errorf("workouts=%+v profiles=%+v strengthAI=%d, want none", f.workouts.Items, f.profiles.Items, f.fake.callCount())
+	}
+}
+
+// [F1208-01][F1208-02] 回問組數的答案：帶別筆紀錄 → 當成換話題（狀態清、整句交分類器、待記重訓不併）；沒有別筆紀錄 → 照舊接回原句.
+func TestAnswerStrengthSetsExtraRecord(t *testing.T) {
+	const ask = "我今天深蹲60公斤"
+	const (
+		wantSwitch = "switch"
+		wantRecord = "record"
+		wantReask  = "reask"
+		wantOrig   = "reask_orig"
+		wantCancel = "cancel"
+		wantFresh  = "fresh"
+	)
+	tests := []struct {
+		name       string
+		answer     string
+		want       string
+		aiFails    bool // 重訓 AI 失敗（不給 answers）
+		noPendings bool
+	}{
+		{name: "other_workout", answer: "3組10下 還有跑步30分鐘", want: wantSwitch},
+		{name: "other_meal", answer: "5組 順便記早餐吃蛋餅", want: wantSwitch},
+		{name: "other_lift", answer: "3組10下 然後臥推40公斤", want: wantSwitch},
+		{name: "other_sport_name_only", answer: "3組 跑步", want: wantSwitch},
+		{name: "other_meal_eat_verb", answer: "3組10下 午餐吃了牛肉麵", want: wantSwitch},
+		{name: "other_sport_name_without_number", answer: "3組10下 還有跑步", want: wantSwitch},
+		{name: "other_lift_than_pending", answer: "3組10下 臥推", want: wantSwitch},
+		{name: "plain_sets_reps", answer: "3組10下", want: wantRecord},
+		{name: "sets_only", answer: "5組", want: wantRecord},
+		{name: "chinese_numerals", answer: "三組十下", want: wantRecord},
+		{name: "spaced", answer: "3 組 10 下", want: wantRecord},
+		{name: "per_set_then_sets", answer: "每組10下 3組", want: wantRecord},
+		{name: "weight_inside_answer", answer: "3組10下 60公斤", want: wantRecord},
+		{name: "chatter_tail_is_not_a_record", answer: "3組10下 好累", want: wantRecord},
+		{name: "reps_only_ai_ok", answer: "10下", want: wantRecord},
+		{name: "same_lift_restated_is_not_other", answer: "3組10下 深蹲", want: wantRecord},
+		{name: "chatter_tail_after_sets", answer: "5組 好累", want: wantRecord},
+		{name: "same_lift_without_reps", answer: "3組 深蹲", want: wantRecord},
+		{name: "reps_only_ai_failed", answer: "10下", want: wantReask, aiFails: true},
+		{name: "cancel_word", answer: "不用了", want: wantCancel},
+		{name: "body_unit_only", answer: "60公斤", want: wantOrig},
+		{name: "x_notation_is_not_a_signal", answer: "3x10", want: wantFresh},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var f *strengthFixture
+			var fc *fakeClassifier
+			if tt.aiFails {
+				f, fc = wpStrengthIntentFixture(t, wpStrengthLogWorkout)
+			} else {
+				f, fc = wpStrengthIntentFixture(t, wpStrengthLogWorkout, wpStrengthSquatAnswer)
+			}
+			wpStrengthWantAsked(t, f, f.send(t, ask), ask)
+			asked := fc.calls
+			fc.res = intent.Decision{Intent: intent.None, Confidence: intent.ConfidenceHigh}
+
+			reply := f.send(t, tt.answer)
+
+			switch tt.want {
+			case wantSwitch, wantFresh:
+				wpStrengthWantNoPending(t, f)
+				if fc.calls-asked != 1 || len(f.qa.asked) != 1 || len(f.workouts.Items) != 0 {
+					t.Errorf("classifier calls=%d qa=%d workouts=%+v, want 1/1/0 (the answer is a new message)", fc.calls-asked, len(f.qa.asked), f.workouts.Items)
+				}
+			case wantRecord:
+				wpStrengthWantNoPending(t, f)
+				w := f.oneWorkout(t)
+				if w.Activity != "重訓" || fc.calls != asked || len(f.qa.asked) != 0 {
+					t.Errorf("workout=%+v classifier calls=%d qa=%d, want one 重訓 record, 0 new classifier calls, 0 qa", w, fc.calls-asked, len(f.qa.asked))
+				}
+			case wantReask, wantOrig:
+				if reply != strengthSetsAskMessage {
+					t.Errorf("reply = %q, want strengthSetsAskMessage", reply)
+				}
+				st := wpStrengthState(t, f)
+				if st == nil || st.Type != conversation.TypeStrengthSets || st.Strength == nil || (tt.want == wantOrig && st.Strength.Text != ask) {
+					t.Errorf("state = %+v, want strength_sets (text %q for reask_orig)", st, ask)
+				}
+				if fc.calls != asked || len(f.workouts.Items) != 0 {
+					t.Errorf("classifier calls=%d workouts=%+v, want 0/0", fc.calls-asked, f.workouts.Items)
+				}
+			case wantCancel:
+				if reply != strengthSetsCancelMessage {
+					t.Errorf("reply = %q, want strengthSetsCancelMessage", reply)
+				}
+				wpStrengthWantNoPending(t, f)
+				if fc.calls != asked || len(f.workouts.Items) != 0 {
+					t.Errorf("classifier calls=%d workouts=%+v, want 0/0", fc.calls-asked, f.workouts.Items)
+				}
+			}
+		})
+	}
+}
+
+// [F1208-01][F1208-02] hasOtherRecord：扣掉組數字後的餘字串帶別筆紀錄（運動名、動作詞、記餐句、數字單位）才是 true；同一個動作不算.
+func TestHasOtherRecord(t *testing.T) {
+	const squat = "我今天深蹲60公斤"
+	tests := []struct {
+		name    string
+		pending string
+		answer  string
+		want    bool
+	}{
+		{"lift_other_than_pending", squat, "3組10下 臥推", true},
+		{"sport_with_minutes", squat, "3組10下 還有跑步30分鐘", true},
+		{"sport_without_number", squat, "3組10下 還有跑步", true},
+		{"meal_with_note_word", squat, "5組 順便記早餐吃蛋餅", true},
+		{"lift_with_weight", squat, "3組10下 然後臥推40公斤", true},
+		{"sport_only", squat, "3組 跑步", true},
+		{"meal_eat_verb", squat, "3組10下 午餐吃了牛肉麵", true},
+		{"ride_distance", squat, "3組10下 另外騎車5公里", true},
+		{"pending_bench_answer_squat", "我今天臥推40公斤", "3組10下 深蹲", true},
+		{"same_lift_without_reps", squat, "3組 深蹲", false},
+		{"plain_sets_reps", squat, "3組10下", false},
+		{"sets_only", squat, "5組", false},
+		{"five_sets_five_reps", squat, "五組五下", false},
+		{"chinese_numerals", squat, "三組十下", false},
+		{"spaced", squat, "3 組 10 下", false},
+		{"per_set_then_sets", squat, "每組10下 3組", false},
+		{"reps_only", squat, "10下", false},
+		{"times_only", squat, "10次", false},
+		{"seconds_only", squat, "30秒", false},
+		{"x_notation", squat, "3x10", false},
+		{"weight_inside_answer", squat, "3組10下 60公斤", false},
+		{"chatter_tail", squat, "3組10下 好累", false},
+		{"chatter_tail_sets_only", squat, "5組 好累", false},
+		{"same_lift_restated", squat, "3組10下 深蹲", false},
+		{"cancel_word", squat, "不用了", false},
+		{"empty_answer", squat, "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := hasOtherRecord(tt.answer, tt.pending); got != tt.want {
+				t.Errorf("hasOtherRecord(%q, %q) = %v, want %v", tt.answer, tt.pending, got, tt.want)
+			}
+		})
 	}
 }

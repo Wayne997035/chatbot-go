@@ -40,7 +40,9 @@ const (
 	legacyGoldenCorpusFile = "../intent/testdata/corpus.json"
 	legacyGoldenFile       = "testdata/legacy_golden.json"
 	// legacyGoldenRowCount 黃金檔與語料恰有的列數；增刪列等於改了 b083edf 快照範圍，要在 b083edf 重錄並經決策.
-	legacyGoldenRowCount = 171
+	// W53–W58 六列是依決策 eb301597 只追加（前 171 列不動），沒有在 b083edf 重錄 [F1208-27][F1208-30].
+	// [F1215-67] AW1、AW2 兩列照同一先例只追加（前 177 列不動），observed 取目前 AI 停用管線的實測回覆.
+	legacyGoldenRowCount = 179
 	// legacyGoldenOverrideTicket override 列的標記（GTD 7334212e）.
 	legacyGoldenOverrideTicket = "7334212e"
 	// legacyGoldenQAAnswer 問答 fake 的固定回答.
@@ -70,6 +72,18 @@ const legacyGoldenStrengthLimitTicket = "506208d7"
 
 // legacyGoldenStrengthLimitIDs [F1204-26] 506208d7 的 override 列：C30（1000 公斤）與 C32（單一計時組 2 小時）；b083edf 實測是記 1 分鐘與落問答.
 var legacyGoldenStrengthLimitIDs = []string{"C30", "C32"}
+
+// legacyGoldenThirdPersonTicket [F1208-91] AI 停用退路套第三人否決後行為改變的 override 列標記（GTD:d65e7a92、決策 463a596b）；W41 另見 F1208-97（GTD:8eb36315、決策 6756ddbd）.
+const legacyGoldenThirdPersonTicket = "d65e7a92"
+
+// legacyGoldenThirdPersonIDs [F1208-91] d65e7a92 的 override 列：W41（體重 70 我男友 30歲，F1208-97 右側歸屬，GTD:8eb36315、決策 6756ddbd）、W55（朋友體重80公斤）與 W57（媽媽身高160）；b083edf 實測是寫進傳訊者資料.
+var legacyGoldenThirdPersonIDs = []string{"W41", "W55", "W57"}
+
+// legacyGoldenDayLabelTicket [F1214-17] 回覆標籤改寫成日期後行為改變的 override 列標記（決策 59f65aa5：不是今天的紀錄一律寫日期）.
+const legacyGoldenDayLabelTicket = "59f65aa5"
+
+// legacyGoldenDayLabelIDs [F1214-17] 59f65aa5 的 override 列：C01（昨天運動）與 M08（昨天深蹲，多輪）；b083edf 實測回覆寫「昨天的重訓」.
+var legacyGoldenDayLabelIDs = []string{"C01", "M08"}
 
 // legacyGoldenDateMark 回覆裡不走 h.dailyNow() 的日期標記（週統計等用 time.Now()）：錄製端與比對端都正規化成 MM/DD.
 var legacyGoldenDateMark = regexp.MustCompile(`\d\d/\d\d`)
@@ -424,6 +438,22 @@ func legacyGoldenOverrideExpected(t *testing.T, obs *legacyGoldenObserved) *lega
 	return exp
 }
 
+// legacyGoldenDayLabelExpected [F1214-17] 59f65aa5 列的 expected 依固定規則產生（不手寫）：observed 的複本，
+// 只把回覆裡 nutrition.DayPrefix 產生的「已記錄：昨天的」「已記錄：前天的」換成夾具時鐘（12/3）下的「已記錄：12/2 的」「已記錄：12/1 的」.
+func legacyGoldenDayLabelExpected(t *testing.T, obs *legacyGoldenObserved) *legacyGoldenObserved {
+	t.Helper()
+	exp := legacyGoldenClone(t, obs)
+	relabel := strings.NewReplacer("已記錄：昨天的", "已記錄：12/2 的", "已記錄：前天的", "已記錄：12/1 的")
+	for i := range exp.Turns {
+		for j := range exp.Turns[i].Replies {
+			for k := range exp.Turns[i].Replies[j] {
+				exp.Turns[i].Replies[j][k].Text = relabel.Replace(exp.Turns[i].Replies[j][k].Text)
+			}
+		}
+	}
+	return exp
+}
+
 // legacyGoldenStrengthLimitExpected [F1204-26] 506208d7 列的 expected 依固定規則產生（不手寫）：observed 的複本，改成 implausibleWorkoutMessage
 // 加 activityQuickReplies 的一則回覆、0 筆、不落問答；重訓 AI 呼叫次數沿用 observed（拒收在 parseStrength 之後）.
 func legacyGoldenStrengthLimitExpected(t *testing.T, obs *legacyGoldenObserved) *legacyGoldenObserved {
@@ -498,8 +528,10 @@ func legacyGoldenCheckStructure(t *testing.T, corpus []legacyGoldenCorpusRow, go
 			overrides = append(overrides, row.ID)
 		}
 	}
-	// corpus 順序：A3 A12 A13 C03 C30 C32.
-	wantOverrides := slices.Concat(legacyGoldenOverrideIDs, legacyGoldenStrengthLimitIDs)
+	// 集合比較（不看 corpus 順序）：A3 A12 A13 C01 C03 C30 C32 W41 M08 W55 W57.
+	wantOverrides := slices.Concat(legacyGoldenOverrideIDs, legacyGoldenStrengthLimitIDs, legacyGoldenThirdPersonIDs, legacyGoldenDayLabelIDs)
+	slices.Sort(overrides)
+	slices.Sort(wantOverrides)
 	if !slices.Equal(overrides, wantOverrides) {
 		t.Errorf("override ids = %v, want exactly %v", overrides, wantOverrides)
 	}
@@ -517,6 +549,36 @@ func legacyGoldenCheckStrengthLimitRow(t *testing.T, row *legacyGoldenRow) {
 	}
 	if diff := legacyGoldenDiff(t, legacyGoldenStrengthLimitExpected(t, row.Observed), row.Expected); diff != "" {
 		t.Errorf("%s: expected must equal the rule-generated value from observed: %s", row.ID, diff)
+	}
+}
+
+// legacyGoldenCheckDayLabelRow [F1214-17] 59f65aa5 列：票號、observed 釘住 b083edf 寫的是「昨天的」、expected 等於規則產生值.
+func legacyGoldenCheckDayLabelRow(t *testing.T, row *legacyGoldenRow) {
+	t.Helper()
+	if row.Override != legacyGoldenDayLabelTicket {
+		t.Errorf("%s: override = %q, want %q", row.ID, row.Override, legacyGoldenDayLabelTicket)
+	}
+	if !strings.Contains(string(legacyGoldenMarshal(t, row.Observed)), "已記錄：昨天的") {
+		t.Errorf("%s: observed must pin the b083edf label 已記錄：昨天的", row.ID)
+	}
+	if diff := legacyGoldenDiff(t, legacyGoldenDayLabelExpected(t, row.Observed), row.Expected); diff != "" {
+		t.Errorf("%s: expected must equal the rule-generated value from observed: %s", row.ID, diff)
+	}
+}
+
+// legacyGoldenCheckThirdPersonRow [F1208-91] d65e7a92 列：票號、observed 釘住 b083edf 把他人數值寫進了傳訊者資料、
+// expected 的 profile_changed=false（規則產生）、沒有任何寫入；其餘欄位（回覆、問答次數）以實測為準.
+func legacyGoldenCheckThirdPersonRow(t *testing.T, row *legacyGoldenRow) {
+	t.Helper()
+	if row.Override != legacyGoldenThirdPersonTicket {
+		t.Errorf("%s: override = %q, want %q", row.ID, row.Override, legacyGoldenThirdPersonTicket)
+	}
+	if !row.Observed.ProfileChanged {
+		t.Errorf("%s: observed must pin that b083edf wrote the profile (profile_changed=true)", row.ID)
+	}
+	if row.Expected.ProfileChanged || row.Expected.ProfileAfter != "" || row.Expected.WorkoutWrites != 0 || row.Expected.MealWrites != 0 {
+		t.Errorf("%s: expected must carry no write (profile_changed=false, empty profile_after, 0 workout/meal writes); got %+v",
+			row.ID, row.Expected)
 	}
 }
 
@@ -538,6 +600,14 @@ func legacyGoldenCheckRow(t *testing.T, row *legacyGoldenRow) {
 	}
 	if slices.Contains(legacyGoldenStrengthLimitIDs, row.ID) {
 		legacyGoldenCheckStrengthLimitRow(t, row)
+		return
+	}
+	if slices.Contains(legacyGoldenThirdPersonIDs, row.ID) {
+		legacyGoldenCheckThirdPersonRow(t, row)
+		return
+	}
+	if slices.Contains(legacyGoldenDayLabelIDs, row.ID) {
+		legacyGoldenCheckDayLabelRow(t, row)
 		return
 	}
 	if row.Override == "" {
@@ -584,6 +654,12 @@ func legacyGoldenRecord(t *testing.T, corpus []legacyGoldenCorpusRow) {
 			case slices.Contains(legacyGoldenStrengthLimitIDs, c.ID):
 				row.Override = legacyGoldenStrengthLimitTicket
 				row.Expected = legacyGoldenStrengthLimitExpected(t, obs)
+			case slices.Contains(legacyGoldenDayLabelIDs, c.ID):
+				// [F1214-17] 不重錄：observed 是 b083edf 快照，-update 只會把它錄成修後行為.
+				t.Fatalf("%s: day-label override rows are hand-filled (never -update)", c.ID)
+			case slices.Contains(legacyGoldenThirdPersonIDs, c.ID):
+				// [F1208-91] 不重錄：W55、W57 的 expected 以人工取實測後填入，-update 只會把 observed 錄成修後行為.
+				t.Fatalf("%s: third-person override rows are hand-filled (never -update)", c.ID)
 			default:
 				row.Expected = legacyGoldenClone(t, obs)
 			}

@@ -121,7 +121,7 @@ func aiT2b2Workout(t *testing.T) (*fitnessFixture, *qaCompleter) {
 
 func aiT2b2WorkoutRecord(h *WebhookHandler) func(context.Context) bool {
 	return func(rctx context.Context) bool {
-		h.recordWorkout(rctx, "U1", "tok", fitness.Parse("跑步 30分鐘"), workout.SourceText, 0)
+		h.recordWorkout(rctx, "U1", "tok", fitness.Parse("跑步 30分鐘"), workout.SourceText, workoutDay{})
 		return true
 	}
 }
@@ -347,7 +347,7 @@ func TestAlsoAskCompose(t *testing.T) {
 	t.Run("workout_ask_duration_no_answer", func(t *testing.T) {
 		f, qa := aiT2b2Workout(t)
 		record := func(rctx context.Context) bool {
-			f.h.askDuration(rctx, "U1", "tok", "跑步")
+			f.h.askDuration(rctx, "U1", "tok", "跑步", workoutDay{})
 			return true
 		}
 		outcome, replies, msgs := aiT2b2Run(t, bg, f.h, f.api, "跑步 消耗多少", record)

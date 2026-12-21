@@ -8,6 +8,9 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // ProfileUpdate 從文字解析出的身體資料；0 / 空字串表示這次沒提到.
@@ -37,10 +40,11 @@ const (
 
 // [F1203-48] 整句規則：關鍵字片段（含它後面可有可無的單位）與單位型、單獨男/女片段；殘留字分析時，片段不論數值是否在範圍內都先拿掉.
 var (
-	reWeightFrag  = regexp.MustCompile(`體重\D{0,3}?\d{2,3}(?:\.\d+)?\s*(?:公斤|kg)?`)
-	reHeightFrag  = regexp.MustCompile(`身高\D{0,3}?\d{3}(?:\.\d+)?\s*(?:公分|cm)?`)
-	reAgeFrag     = regexp.MustCompile(`年齡\D{0,3}?\d{1,3}\s*歲?`)
-	reSexKeyword  = regexp.MustCompile(`性別\D{0,2}?([男女])[生性]?`)
+	reWeightFrag = regexp.MustCompile(`體重\D{0,3}?\d{2,3}(?:\.\d+)?\s*(?:公斤|kg)?`)
+	reHeightFrag = regexp.MustCompile(`身高\D{0,3}?\d{3}(?:\.\d+)?\s*(?:公分|cm)?`)
+	reAgeFrag    = regexp.MustCompile(`年齡\D{0,3}?\d{1,3}\s*歲?`)
+	// [F1208-74][F1208-78] 間隔只收空白、冒號、等號、是／為／为、括號；其他字一律不配對，寧可多問（決策 463a596b）；後置否定由 sexNegatedAfter 判.
+	reSexKeyword  = regexp.MustCompile(`性別[\s　:：=＝是為为(（]{0,2}?([男女])[生性]?`)
 	reSexBare     = regexp.MustCompile(`([男女])[生性]?`)
 	keywordFrags  = []*regexp.Regexp{reWeightFrag, reHeightFrag, reAgeFrag, reSexKeyword}
 	unitFrags     = []*regexp.Regexp{reWeightUnit, reHeightUnit, reAge, reSexBare}
@@ -64,6 +68,10 @@ func profileFillerPairs() []string {
 
 // isBodyOnly 拿掉所有片段、贅字、空白與標點後什麼都不剩 = 整句只有身體資料.
 func isBodyOnly(s string) bool {
+	// [F1208-74][F1208-79] 性別關鍵字不採用（sexRejected）⇒ 整句不是純身體資料（否則 reSexBare 會把殘留的男／女補抓回來）；與 keywordFields 同一個判斷.
+	if m := reSexKeyword.FindStringSubmatchIndex(s); len(m) >= 4 && sexRejected(s, m) {
+		return false
+	}
 	for _, re := range keywordFrags {
 		s = re.ReplaceAllString(s, "")
 	}
@@ -114,7 +122,20 @@ func ParseProfile(text string) (ProfileUpdate, bool) {
 	if bodyOnly {
 		u.fillFromUnits(s)
 	}
+	// [F1208-90] 決策 9d19e813：性別（關鍵字與單獨男/女兩條路）只在整句除了身體資料以外沒有其他字時寫入；
+	// 多了別記、我沒說、打錯了、客套字都不寫、寧可問（決策 463a596b）；體重身高年齡照舊採用.
+	// [F1208-93] 決策 dc4326fb J：整句含 ? 或 ？ 也不採用性別（問句不是自述；「男吧」這類語氣詞是已知殘留）.
+	// keywordFields 與 sexRejected 家族不改（HasProfileKeyword、SplitMixedSport 仍用它們）；AI 路徑的 validSex 以本函式比對，單點同步.
+	if !bodyOnly || hasQuestionMark(s) {
+		u.Sex = ""
+	}
 	return u, u.hasField()
+}
+
+// hasQuestionMark [F1208-93] 整句有半形或全形問號.
+// [F1214-06] 決策裁決 (b)：維持只認 ?？。❓ ❔ 等相容字形不是 profileNoise，帶它們的句子 isBodyOnly 已為 false、性別已不採用，fold 在這裡無作用.
+func hasQuestionMark(s string) bool {
+	return strings.ContainsAny(s, "?？")
 }
 
 // keywordFields 只取有寫 體重/身高/年齡/性別 關鍵字的片段（數值在範圍內才算）；s 是 normalize 後的文字.
@@ -124,10 +145,43 @@ func keywordFields(s string) ProfileUpdate {
 		HeightCM: inRange(firstNumber(s, reHeight), minHeight, maxHeight),
 		Age:      int(inRange(firstNumber(s, reAgeKeyword), minAge, maxAge)),
 	}
-	if m := reSexKeyword.FindStringSubmatch(s); m != nil {
-		u.Sex = sexOf(m[1])
+	if m := reSexKeyword.FindStringSubmatchIndex(s); len(m) >= 4 && !sexRejected(s, m) {
+		u.Sex = sexOf(s[m[2]:m[3]])
 	}
 	return u
+}
+
+// sexNegatedAfter [F1208-74][F1208-78] 性別關鍵字配對之後、同一子句（到 ，,。；;！!？?\n 為止；空白不算界）若又出現 男/女、否定字（含注音 ㄅ ㄇ、么、≠）或 嗎/吗，不採用.
+func sexNegatedAfter(rest string) bool {
+	if i := strings.IndexAny(rest, "，,。；;！!？?\n"); i >= 0 {
+		rest = rest[:i]
+	}
+	return strings.ContainsAny(rest, "男女不非沒無未否毋唔没无冇嗎吗ㄅㄇ么≠")
+}
+
+// sexRejected [F1208-79][F1208-82][F1208-84][F1208-85] 不採用性別：同子句內否定、整句後文有否定或改口字、關鍵字前後有另一性別字、關鍵字前同子句有否定；m 是 reSexKeyword 比對的索引.
+func sexRejected(s string, m []int) bool {
+	opp := "女"
+	if s[m[2]:m[3]] == "女" {
+		opp = "男"
+	}
+	rest := s[m[1]:]
+	if sexNegatedAfter(rest) || strings.Contains(rest, opp) {
+		return true
+	}
+	if strings.Contains(s[:m[0]], opp) || strings.ContainsAny(rest, "不非沒無未否毋唔没无冇錯错ㄅ反誤误") {
+		return true
+	}
+	return sexNegatedBefore(s[:m[0]])
+}
+
+// sexNegatedBefore [F1208-85] 性別關鍵字之前、同一子句（最後一個 ，,。；;！!？?\n 之後）有否定字，不採用（「我沒說性別女」）；前一子句的「打錯了」不算.
+func sexNegatedBefore(pre string) bool {
+	if i := strings.LastIndexAny(pre, "，,。；;！!？?\n"); i >= 0 {
+		_, w := utf8.DecodeRuneInString(pre[i:])
+		pre = pre[i+w:]
+	}
+	return strings.ContainsAny(pre, "不非沒無未否毋唔没无冇")
 }
 
 // fillFromUnits 整句只有身體資料時，補上單位型與單獨男/女的欄位（關鍵字已填的欄位不覆蓋）.
@@ -141,11 +195,17 @@ func (u *ProfileUpdate) fillFromUnits(s string) {
 	if u.Age == 0 {
 		u.Age = int(inRange(firstNumber(s, reAge), minAge, maxAge))
 	}
-	if u.Sex == "" {
+	// [F1208-88] 同一句同時出現男與女不採用（「70公斤 男，女」），寧可多問（決策 463a596b）.
+	if u.Sex == "" && !bothSexes(s) {
 		if m := reSexBare.FindStringSubmatch(s); m != nil {
 			u.Sex = sexOf(m[1])
 		}
 	}
+}
+
+// bothSexes [F1208-88] 文字同時含男與女.
+func bothSexes(s string) bool {
+	return strings.Contains(s, "男") && strings.Contains(s, "女")
 }
 
 func sexOf(c string) string {
@@ -223,10 +283,18 @@ func ValidateProfile(p *profile.Profile) error {
 }
 
 // clearKeyword [F1211-13] 關鍵字後面直接就是數字，連同它的單位（「體重 65」「體重是65公斤」「體重：65」）；「體重不是70」「體重 早餐50克」不算.
-var clearKeyword = regexp.MustCompile(`(?:體重|身高|年齡)\s*(?:[:：]|是|約|大概|現在|目前|今天)?\s*\d{1,3}(?:\.\d+)?\s*(?:公斤|kg|公分|cm|歲)?`)
+// [F1214-03] SE56-12：單位跟著關鍵字走（體重只接公斤/kg、身高只接公分/cm、年齡只接歲），「體重 170公分」「體重 30歲」的單位留在數字後面，由 numberGoesOn 判看不清.
+var clearKeyword = regexp.MustCompile(
+	`(?:體重\s*(?:[:：]|是|約|大概|現在|目前|今天)?\s*\d{1,3}(?:\.\d+)?\s*(?:公斤|kg)?|` +
+		`身高\s*(?:[:：]|是|約|大概|現在|目前|今天)?\s*\d{1,3}(?:\.\d+)?\s*(?:公分|cm)?|` +
+		`年齡\s*(?:[:：]|是|約|大概|現在|目前|今天)?\s*\d{1,3}(?:\.\d+)?\s*歲?|` +
+		`性別\s*(?:[:：]|是)?\s*[男女][生性]?)`)
 
 // numberGoesOn 關鍵字的數字與單位後面緊接這些，代表數字還沒講完或單位不同，讀出來會是錯的：「體重 1000」「65 點 5」「65公斤半」「65 多」「130 斤」「150 pounds」.
-var numberGoesOn = regexp.MustCompile(`^(?:[[:ascii:]]|[^\p{L}]*\p{N}|點\s*[\d半]|又?\s*半|又\s*\d|多|幾|[台臺市]?斤|英?[磅鎊])`)
+// [F1214-03] SE56-12：另認「天日月週周號歲度級次個克榜」「年（不含年齡）」「分鐘」「小時」「公分/公克/公里」（單位不是這個關鍵字的單位，數字是天數、分鐘、歲數或公分）.
+var numberGoesOn = regexp.MustCompile(
+	`^(?:[[:ascii:]]|[^\p{L}]*\p{N}|點\s*[\d半]|又?\s*半|又\s*\d|多|幾|[台臺市]?斤|英?[磅鎊]|` +
+		`[天日月週周號歲度級次個克榜]|年(?:[^齡]|$)|分鐘|小時|公[分克里])`)
 
 // otherNumber 關鍵字片段以外的數字. 只放過不會跟後面的字黏在一起的單位（「分」後面要空白或結尾）：「65 下午」「65 點心」「65 分享」分不出來，一律當成可能是體重，使用者多傳一次，不會寫錯.
 var otherNumber = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*(分鐘|公里|公克|分(?:\s|$))?`)
@@ -235,14 +303,16 @@ var otherNumber = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*(分鐘|公里|公克|�
 var ambiguousHundred = regexp.MustCompile(`[一二兩三四五六七八九]百`)
 
 // gluedNumeral 數字後面直接黏著國字數字（「今天65一碗沙拉」），normalize 會接成 651；看原句才分得出來.
-var gluedNumeral = regexp.MustCompile(`\p{Nd}[零一二兩三四五六七八九十]`)
+// [F1214-03] SE56-12：另認國字數字後面黏阿拉伯數字（「三65」）與國字接國字（「六十五一」）.
+var gluedNumeral = regexp.MustCompile(`\p{Nd}[零一二兩三四五六七八九十]|[零一二兩三四五六七八九十百千]\p{Nd}|[一二兩三四五六七八九]{2}[十百千]|[十百千零][一二兩三四五六七八九]{2}`)
 
 // ClearProfile [F1211-13] 句子裡的身體數字只有一種讀法才回 ok：同一個關鍵字只出現一次、數字緊接在後面、沒有別的可能是體重的數字.
 // 「我弟體重 50 我體重 65」「昨天體重 66 今天 65」「體重不是70 是65」都看不出是哪個，回 false，由呼叫端請使用者直接傳.
 func ClearProfile(text string) (ProfileUpdate, bool) {
 	s := normalize(text)
 	keywords := 0
-	for _, k := range []string{"體重", "身高", "年齡"} {
+	// [F1214-04] SE56-13：「性別」也數：兩個性別（兩個人）或中間夾「不是」都對不上 clearKeyword，回看不清.
+	for _, k := range []string{"體重", "身高", "年齡", "性別"} {
 		n := strings.Count(s, k)
 		if n > 1 {
 			return ProfileUpdate{}, false
@@ -264,7 +334,21 @@ func ClearProfile(text string) (ProfileUpdate, bool) {
 		}
 	}
 	u := keywordFields(s)
+	// [F1214-02] 與 ParseProfile 同一道閘：性別只在整句都是身體資料、且沒有問號時採用（「別記性別女 體重65 午餐吃了牛肉麵」不寫性別）.
+	if !isBodyOnly(s) || hasQuestionMark(s) {
+		u.Sex = ""
+	}
 	return u, u.hasField()
+}
+
+// SexKeywordRejected [F1208-95] 原文有性別關鍵字（reSexKeyword 命中）、但這則訊息不會寫入性別（ParseProfile 的 Sex 為空）；
+// AI 路徑的 validSex 也比對 ParseProfile，所以兩條路共用這個判斷。只有單獨男/女、沒有性別關鍵字的句子不算.
+func SexKeywordRejected(text string) bool {
+	if !reSexKeyword.MatchString(normalize(text)) {
+		return false
+	}
+	u, _ := ParseProfile(text)
+	return u.Sex == ""
 }
 
 // HasProfileKeyword [F1203-50] 文字有範圍內的 體重/身高/年齡/性別 關鍵字片段（單位型與單獨男/女不算）.
@@ -272,17 +356,23 @@ func HasProfileKeyword(text string) bool {
 	return keywordFields(normalize(text)).hasField()
 }
 
-// HasBodyData [F1203-56] 文字帶使用者的身體數字：關鍵字型（體重70）或單位型（65公斤、175公分、30歲），數值在合理範圍內；
-// 不含單獨的男/女（否則「女王頭」這類地名會被擋）. 只重用既有 regexp 與範圍.
-// ⚠ 重訓重量（「深蹲 60公斤」）也會命中，只給「不得外送第三方」的判斷用，不能拿來判斷是不是身體資料設定（那是 ParseProfile）.
-func HasBodyData(text string) bool {
-	s := normalize(text)
-	if keywordFields(s).hasField() {
-		return true
+// [F1208-92] 決策 cbf13ec3：列舉身體數值寫法的守門（整句與單位型比對）整段刪除；外送與快取改看輸出端有沒有數字字元（下方 HasNumeral），不再維護列舉.
+
+// numeralRunes [F1208-89] 決策 dc4326fb D：unicode.IsNumber 之外要算數字的中文字集：小寫、口語（兩、两）、大寫（壹貳參…）與廿卅；
+// [F1208-98][F1208-100] 決策 9843a45c：原文與 NFKC 兩份都看 —— NFKC 收掉相容字形（康熙部首 ⼋⼗、㏠），原文保住 NFKC 會轉成字母的羅馬數字（Ⅰ–ⅿ）與 〹；NFKC 不轉的簡體大寫與罕用數詞（贰陆参卌皕）補進字集；
+// 萬、億也在內，所以地名「萬華」判有數字（本地鄉鎮清單照查，只擋外送；決策 600bd8b5 接受誤拒）.
+const numeralRunes = "零〇一二兩两三四五六七八九十百千" + "壹貳參叁肆伍陸柒捌玖拾佰仟萬億廿卅" + "贰陆参卌皕"
+
+// HasNumeral [F1208-89] 決策 9843a45c：文字含任何數字字元（阿拉伯、全形、上標、圈號、中文小寫與大寫）就回 true；逐 rune 判斷原文與 NFKC 兩份，不經本檔的 normalize.
+// 外送第三方地名服務與意圖快取的唯一守門：看輸出端，不看輸入句怎麼分類.
+// [F1208-98][F1208-100] 決策 9843a45c：原文與 NFKC 兩份都看（只會多認、不會少認）：NFKC 收掉相容字形，原文保住 NFKC 會轉成字母的羅馬數字 Ⅰ–ⅿ 與 〹.
+func HasNumeral(text string) bool {
+	for _, r := range text + norm.NFKC.String(text) {
+		if unicode.IsNumber(r) || strings.ContainsRune(numeralRunes, r) {
+			return true
+		}
 	}
-	return inRange(firstNumber(s, reWeightUnit), minWeight, maxWeight) > 0 ||
-		inRange(firstNumber(s, reHeightUnit), minHeight, maxHeight) > 0 ||
-		inRange(firstNumber(s, reAge), minAge, maxAge) > 0
+	return false
 }
 
 // hasField 是否至少有一個欄位.
@@ -292,6 +382,7 @@ func (u ProfileUpdate) hasField() bool {
 
 // SplitMixedSport [F1203-60] 非重訓運動句又帶 體重/身高/年齡/性別 關鍵字時拆成兩句：
 // workoutText 是拿掉關鍵字片段的運動句；profileText 是採用的關鍵字欄位依「體重、身高、年齡、性別」順序重組（一定能被 ParseProfile 判為整句身體資料）.
+// 拆出的身體資料不帶性別（F1208-96）；只剩性別時 profileText 為空字串、mixed 仍為 true.
 func SplitMixedSport(text string) (workoutText, profileText string, mixed bool) {
 	if !HasProfileKeyword(text) || LooksLikeStrength(text) {
 		return "", "", false
@@ -301,7 +392,9 @@ func SplitMixedSport(text string) (workoutText, profileText string, mixed bool) 
 	if p := Parse(workoutText); p.Activity == nil || !p.HasAmount() {
 		return "", "", false
 	}
-	return workoutText, canonicalProfileText(keywordFields(normalize(text))), true
+	fields := keywordFields(normalize(text))
+	fields.Sex = "" // [F1208-96] 決策 9d19e813：混合句不是純身體資料句，拆出的按鈕文字不帶性別（sexRejected 認不得 別/勿/莫，不能靠它）
+	return workoutText, canonicalProfileText(fields), true
 }
 
 // StripProfileKeywords [F1203-55] normalize 後拿掉 體重/身高/年齡/性別 關鍵字片段（含它後面的單位，不論數值是否在範圍內），
@@ -325,6 +418,9 @@ func StripProfileKeywordsAndFillers(text string) string {
 func isProfileNoise(r rune) bool {
 	return unicode.IsSpace(r) || strings.ContainsRune(profileNoise, r)
 }
+
+// CanonicalText [F1208-94] 把（可能被否決掉一部分的）欄位重組成 ParseProfile 一定判為整句身體資料的句子；沒有任何欄位回空字串.
+func (u ProfileUpdate) CanonicalText() string { return canonicalProfileText(u) }
 
 // canonicalProfileText 欄位依「體重、身高、年齡、性別」順序重組成 ParseProfile 一定判為整句身體資料的句子.
 func canonicalProfileText(u ProfileUpdate) string {

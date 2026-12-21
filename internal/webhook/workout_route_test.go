@@ -11,7 +11,7 @@ func TestWorkoutSentenceWithoutSpacesWithRecordEditOn(t *testing.T) {
 	const sentence = "跑步6公里20分鐘"
 	f := newEditFixture(t)
 	f.seedMeal(t, "U1", "麵包", 150, time.Now().Add(-time.Minute)) // 使 hasEditableRecords 為 true
-	if !f.h.hasEditableRecords(t.Context(), "U1") {
+	if !f.h.hasEditableRecords(t.Context(), "U1", "") {
 		t.Fatal("positive control: the seeded meal must make hasEditableRecords true")
 	}
 	f.plan.answers = []string{`{"op":"set_workout","target":"W1","duration_min":30,"basis":"x"}`}

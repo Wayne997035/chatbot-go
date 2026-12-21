@@ -18,7 +18,7 @@ type StrengthReply struct {
 	Estimate    *StrengthEstimate
 	Fallback    bool
 	Comment     string
-	// DayLabel [F1203-34] 補記的日期字（「昨天的」「前天的」），今天為空.
+	// DayLabel [F1203-34] 補記的日期字（「12/9 的」，不是今天的紀錄一律寫日期），今天為空.
 	DayLabel string
 }
 

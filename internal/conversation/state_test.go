@@ -3,6 +3,7 @@ package conversation
 import (
 	"chatbot-go/internal/platform/localcache"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -494,5 +495,44 @@ func TestRecordFixStateRoundTripAndTTL(t *testing.T) {
 	// 對照：刪除確認在無共享儲存時仍然拒絕（證明 record_fix 沒被誤歸類）.
 	if err := NewManager(nil).Set(ctx, "U2", &State{Type: TypeDeleteDataConfirm}); err == nil {
 		t.Fatal("Set delete confirm without Redis should still error")
+	}
+}
+
+// [F1214-18] 「是哪一天？」反問卡的狀態存取：型別、原句、意圖都要完整取回，且不需要共享儲存.
+func TestStateDayClarifyRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	m := NewManager(nil)
+	want := &State{Type: TypeDayClarify, DayClarify: &PendingDayClarify{Text: "上週跑步 30分鐘", Intent: "log_workout"}}
+	if err := m.Set(ctx, "U1", want); err != nil {
+		t.Fatalf("Set day_clarify: %v", err)
+	}
+	got, err := m.Get(ctx, "U1")
+	if err != nil || got == nil {
+		t.Fatalf("Get = %+v, %v; want stored state", got, err)
+	}
+	if got.Type != TypeDayClarify || string(TypeDayClarify) != "day_clarify" {
+		t.Errorf("Type = %q, want day_clarify", got.Type)
+	}
+	if got.DayClarify == nil || got.DayClarify.Text != "上週跑步 30分鐘" || got.DayClarify.Intent != "log_workout" {
+		t.Errorf("DayClarify = %+v, want text and intent kept", got.DayClarify)
+	}
+}
+
+// [F1214-18] 舊 Redis 狀態沒有 dayOffset / dayClarify 欄位：解出零值、不報錯.
+func TestPendingWorkoutDayOffsetOldJSON(t *testing.T) {
+	old := `{"type":"workout_duration","regions":null,"workout":{"activity":"跑步","durationMin":30}}`
+	var st State
+	if err := json.Unmarshal([]byte(old), &st); err != nil {
+		t.Fatalf("Unmarshal old state: %v", err)
+	}
+	if st.Workout == nil || st.Workout.Activity != "跑步" || st.Workout.DurationMin != 30 {
+		t.Fatalf("Workout = %+v, want activity and duration kept", st.Workout)
+	}
+	if st.Workout.DayOffset != 0 || st.DayClarify != nil {
+		t.Errorf("DayOffset = %d, DayClarify = %+v; want zero values", st.Workout.DayOffset, st.DayClarify)
+	}
+	raw, err := json.Marshal(PendingWorkout{Activity: "跑步", DayOffset: -5})
+	if err != nil || !strings.Contains(string(raw), `"dayOffset":-5`) {
+		t.Errorf("Marshal = %s, %v; want dayOffset:-5", raw, err)
 	}
 }

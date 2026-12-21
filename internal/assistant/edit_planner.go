@@ -114,7 +114,7 @@ func (a *Assistant) PlanEdit(ctx context.Context, userID, text string) (*recorde
 		return &recordedit.Outcome{Kind: recordedit.OutcomeNone, Reason: "empty message"}, nil
 	}
 	now := a.now()
-	recs, err := a.editRecords(ctx, userID, now)
+	recs, err := a.editRecords(ctx, userID, now, text)
 	if err != nil {
 		slog.Warn("assistant plan edit read records", "error", redact.Error(err))
 		return &recordedit.Outcome{Kind: recordedit.OutcomeNone, Reason: "records unavailable"}, nil
@@ -146,7 +146,9 @@ func (a *Assistant) PlanEdit(ctx context.Context, userID, text string) (*recorde
 }
 
 // editRecords 近 7 天的餐點（最新 12 筆）與運動（最新 8 筆）；只留 UserID 等於 userID 的紀錄（讀取端已過濾，這裡再擋一次）.
-func (a *Assistant) editRecords(ctx context.Context, userID string, now time.Time) (*editRecords, error) {
+// [F1214-28] 句子裡指名了近 7 天窗口之外（最遠 14 天前）的日子時，另外讀那一天（每天同樣的筆數上限、同樣只留本人），
+// 以紀錄 ID 去重併在後面（由新到舊，與窗口內的排序方向相同）；沒指名日期 → 與只讀 7 天完全相同.
+func (a *Assistant) editRecords(ctx context.Context, userID string, now time.Time, text string) (*editRecords, error) {
 	recs := &editRecords{}
 	todayStart, tomorrow := nutrition.DayRange(now)
 	from := todayStart.AddDate(0, 0, -(statsDays - 1))
@@ -163,7 +165,85 @@ func (a *Assistant) editRecords(ctx context.Context, userID string, now time.Tim
 			return nil, err
 		}
 	}
+	// [F1214-47] 指名日加讀的總額度（與近 7 天窗口已讀到幾筆無關）：餐最多再加 editMealRows、運動最多再加 editWorkoutRows，用完就停.
+	quota := namedDayQuota{meals: editMealRows, workouts: editWorkoutRows}
+	offs := fitness.ExplicitDaysAt(text, now) // 由舊到新；由新到舊逐日補讀
+	for i := len(offs) - 1; i >= 0 && !quota.empty(); i-- {
+		if offs[i] >= -(statsDays - 1) {
+			continue // 已在近 7 天窗口內
+		}
+		if err := a.addNamedDay(ctx, recs, &quota, userID, todayStart.AddDate(0, 0, offs[i])); err != nil {
+			return nil, err
+		}
+	}
 	return recs, nil
+}
+
+// namedDayQuota [F1214-47] 指名日加讀還能再併入的餐 / 運動筆數.
+type namedDayQuota struct{ meals, workouts int }
+
+func (q *namedDayQuota) empty() bool { return q.meals <= 0 && q.workouts <= 0 }
+
+// addNamedDay [F1214-28] 讀 [dayStart, 隔天 00:00) 的餐與運動併入編號表（ID 已在表內的略過）.
+// 每天讀取上限取 min(每天上限, 剩餘額度)，併入幾筆就從 quota 扣幾筆.
+func (a *Assistant) addNamedDay(ctx context.Context, recs *editRecords, quota *namedDayQuota, userID string, dayStart time.Time) error {
+	dayEnd := dayStart.AddDate(0, 0, 1)
+	if a.meals != nil {
+		spec := namedDaySpec[meal.Meal]{label: "meals", n: editMealRows, key: mealKey, id: mealID}
+		if err := mergeNamedDay(ctx, a.meals.FindByUserBetween, spec, userID, dayStart, dayEnd, &recs.meals, &quota.meals); err != nil {
+			return err
+		}
+	}
+	if a.workouts == nil {
+		return nil
+	}
+	spec := namedDaySpec[workout.Workout]{label: "workouts", n: editWorkoutRows, key: workoutKey, id: workoutID}
+	return mergeNamedDay(ctx, a.workouts.FindByUserBetween, spec, userID, dayStart, dayEnd, &recs.workouts, &quota.workouts)
+}
+
+func mealID(m *meal.Meal) string          { return m.ID }
+func workoutID(w *workout.Workout) string { return w.ID }
+
+// namedDaySpec mergeNamedDay 的參數：哪一種紀錄、怎麼認人、怎麼認 ID、要讀哪一段時間.
+type namedDaySpec[T any] struct {
+	label string
+	n     int
+	key   func(*T) (string, time.Time)
+	id    func(*T) string
+}
+
+// mergeNamedDay 讀 [from, to) 的紀錄（只留本人、最多 min(n, *left) 筆）併到 *existing，併入幾筆就從 *left 扣幾筆；*left 用完不讀；讀取失敗回包裝後的錯誤、*existing 不動.
+func mergeNamedDay[T any](
+	ctx context.Context,
+	find func(ctx context.Context, userID string, from, to time.Time) ([]T, error),
+	sp namedDaySpec[T], userID string, from, to time.Time, existing *[]T, left *int,
+) error {
+	if *left <= 0 {
+		return nil
+	}
+	list, ferr := find(ctx, userID, from, to)
+	day, err := ownOrErr(list, ferr, sp.label, userID, min(sp.n, *left), sp.key)
+	if err != nil {
+		return err
+	}
+	before := len(*existing)
+	*existing = mergeNewByID(*existing, day, sp.id)
+	*left -= len(*existing) - before
+	return nil
+}
+
+// mergeNewByID 把 day 裡 ID 為空、或 ID 還沒出現在 existing 的紀錄接到 existing 後面.
+func mergeNewByID[T any](existing, day []T, id func(*T) string) []T {
+	have := map[string]bool{}
+	for i := range existing {
+		have[id(&existing[i])] = true
+	}
+	for i := range day {
+		if k := id(&day[i]); k == "" || !have[k] {
+			existing = append(existing, day[i])
+		}
+	}
+	return existing
 }
 
 func mealKey(m *meal.Meal) (string, time.Time)          { return m.UserID, m.EatenAt }

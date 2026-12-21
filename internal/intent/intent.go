@@ -55,6 +55,8 @@ var (
 type Hints struct {
 	// LastTurnOfferedEdit 上一輪助理剛提議「要不要改成…」；使用者回「好」「要」時才能判成 edit_record.
 	LastTurnOfferedEdit bool
+	// AfterWeather [F1215-67] 上一輪剛回了天氣預報；只換地點的追問（「那士林呢」）才判得出是在查天氣.
+	AfterWeather bool
 }
 
 // classifyAttemptTimeout 分類請求單次嘗試的上限：卡死的第一家 2.5 秒後換下一家，5 秒階段預算內最多兩次嘗試.
@@ -62,6 +64,9 @@ const classifyAttemptTimeout = 2500 * time.Millisecond
 
 // editOfferHint LastTurnOfferedEdit 為真時附在使用者訊息後的固定句（程式常數，不含使用者輸入）.
 const editOfferHint = "\n旗標：上一輪助理剛提議要修改紀錄；使用者的「好」「要」「對」這類肯定短句是同意修改，判 edit_record。"
+
+// afterWeatherHint [F1215-67] AfterWeather 為真時附在使用者訊息後的固定句（程式常數，不含使用者輸入）.
+const afterWeatherHint = "\n旗標：上一輪使用者剛查過天氣；只換地點的追問（例如「那士林呢」「士林那邊呢」）判 weather_query，place 填句中地點原文；問別的事照常判。"
 
 // Classifier 把訊息分類成意圖.
 type Classifier struct {
@@ -120,6 +125,9 @@ func (c *Classifier) Classify(ctx context.Context, text string, hints Hints) (De
 	prompt := "使用者訊息（JSON 字串）：" + string(quoted)
 	if hints.LastTurnOfferedEdit {
 		prompt += editOfferHint
+	}
+	if hints.AfterWeather {
+		prompt += afterWeatherHint
 	}
 	res := c.completer.Complete(ctx, &ai.Request{
 		System: BuildPrompt(),

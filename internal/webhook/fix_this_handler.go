@@ -43,7 +43,7 @@ func (h *WebhookHandler) handleFixThisKeyword(ctx context.Context, userID, text,
 	if h.blockedByErasure(ctx, userID, replyToken) {
 		return true
 	}
-	if !h.hasEditableRecords(ctx, userID) {
+	if !h.hasEditableRecords(ctx, userID, text) {
 		_ = h.line.ReplyText(ctx, replyToken, fixThisNoRecordsMessage)
 		return true
 	}

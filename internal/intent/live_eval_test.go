@@ -366,6 +366,9 @@ var liveFixedCommandIDs = []string{"D9", "D15-a", "D15-b"}
 // liveHintIDs 送分類器時要帶 Hints{LastTurnOfferedEdit: true} 的列（D8「好」：上一輪助理剛提議改紀錄）.
 var liveHintIDs = []string{"D8"}
 
+// liveAfterWeatherIDs [F1215-67] 送分類器時要帶 Hints{AfterWeather: true} 的列（上一輪剛查過天氣）.
+var liveAfterWeatherIDs = []string{"AW1", "AW2"}
+
 // liveCorpusDualIntentIDs 雙意圖例外：W50 是已完成運動的陳述，規格明文「問答或 log_workout」，判 log_workout high 算對、不算讀類違規.
 var liveCorpusDualIntentIDs = map[string]string{"W50": LogWorkout}
 
@@ -434,7 +437,7 @@ func runLiveCorpus(t *testing.T, c *Classifier, rows []map[string]string, pace f
 		if slices.Contains(liveFixedCommandIDs, id) {
 			continue
 		}
-		hints := Hints{LastTurnOfferedEdit: slices.Contains(liveHintIDs, id)}
+		hints := Hints{LastTurnOfferedEdit: slices.Contains(liveHintIDs, id), AfterWeather: slices.Contains(liveAfterWeatherIDs, id)}
 		r := liveCorpusResult{id: id, text: text, wantIntent: row["want_intent"]}
 		for attempt := 0; attempt <= liveIntentInfraRetries; attempt++ {
 			pace()
@@ -785,7 +788,7 @@ func TestLiveCorpusJudge(t *testing.T) {
 	t.Run("run_loop_real_corpus", func(t *testing.T) {
 		rows := loadCorpusRows(t)
 		var calls int
-		var hintCalls []int
+		var hintCalls, weatherHintCalls []int
 		var hintTexts []string
 		fake := &liveCorpusFakeCompleter{fn: func(prompt string) ai.Result {
 			calls++
@@ -793,12 +796,17 @@ func TestLiveCorpusJudge(t *testing.T) {
 				hintCalls = append(hintCalls, calls-1)
 				hintTexts = append(hintTexts, liveCorpusPromptText(t, prompt))
 			}
+			if strings.Contains(prompt, afterWeatherHint) {
+				weatherHintCalls = append(weatherHintCalls, calls-1)
+			}
 			return ai.Result{Text: `{"intent":"chitchat","confidence":"high","alt":"","also_ask":false,"args":{}}`}
 		}}
 		var paces int
 		results := runLiveCorpus(t, New(fake), rows, func() { paces++ })
-		if len(results) != 168 {
-			t.Fatalf("送出列數 got %d, want 168", len(results))
+		// 176 = 語料 179 列扣掉固定指令 3 列（D9、D15-a、D15-b，見 liveFixedCommandIDs）；語料增刪列時要同步本段的送出列數、
+		// completer / pace 次數、readRows、writeRows [F1208-28][F1208-30][F1215-67].
+		if len(results) != 176 {
+			t.Fatalf("送出列數 got %d, want 176", len(results))
 		}
 		var wantIDs, gotIDs []string
 		for _, row := range rows {
@@ -812,23 +820,26 @@ func TestLiveCorpusJudge(t *testing.T) {
 		if !slices.Equal(gotIDs, wantIDs) {
 			t.Errorf("送出的 id 不等於語料扣掉固定指令三列：got %v", gotIDs)
 		}
-		if calls != 168 || paces != 168 {
-			t.Errorf("completer 被叫 %d 次、pace %d 次，want 各 168", calls, paces)
+		if calls != 176 || paces != 176 {
+			t.Errorf("completer 被叫 %d 次、pace %d 次，want 各 176", calls, paces)
 		}
 		if len(hintCalls) != 1 || hintTexts[0] != "好" || results[hintCalls[0]].id != "D8" {
 			t.Errorf("editOfferHint 應恰 1 個、原文「好」、id D8：calls=%v texts=%v", hintCalls, hintTexts)
 		}
+		if len(weatherHintCalls) != 2 || results[weatherHintCalls[0]].id != "AW1" || results[weatherHintCalls[1]].id != "AW2" {
+			t.Errorf("afterWeatherHint 應恰 2 個、id AW1 AW2：calls=%v", weatherHintCalls)
+		}
 		if err := liveCorpusCoverageErr(rows, results); err != nil {
-			t.Errorf("真語料 168 筆結果的涵蓋斷言應為 nil：%v", err)
+			t.Errorf("真語料 176 筆結果的涵蓋斷言應為 nil：%v", err)
 		}
 		if liveCorpusCoverageErr(rows[:100], results[:97]) == nil {
 			t.Error("rows[:100] 搭配 97 筆結果的涵蓋斷言必須非 nil")
 		}
-		if liveCorpusCoverageErr(rows, results[:167]) == nil {
-			t.Error("171 列搭配 167 筆結果的涵蓋斷言必須非 nil")
+		if liveCorpusCoverageErr(rows, results[:175]) == nil {
+			t.Error("179 列搭配 175 筆結果的涵蓋斷言必須非 nil")
 		}
 		s := judgeLiveCorpus(results)
-		if s.sent != 168 || s.writeRows != 127 || s.readRows != 40 || s.writeHigh != 0 || s.readAsWriteHigh != 0 || s.errors != 0 {
+		if s.sent != 176 || s.writeRows != 129 || s.readRows != 46 || s.writeHigh != 0 || s.readAsWriteHigh != 0 || s.errors != 0 {
 			t.Errorf("summary 計數不符：%+v", s)
 		}
 		if s.verdict != liveCorpusFail || !slices.Equal(s.reasons, []string{"no_write_high"}) {

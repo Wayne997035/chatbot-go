@@ -95,7 +95,8 @@ func TestUpdateProfileRouteCorpus(t *testing.T) {
 		{"C24", "我 30歲 男", map[string]string{"age": "30", "sex": "male"}, profile.Profile{Age: 30, Sex: profile.SexMale}},
 		{"C25", "性別 女", map[string]string{"sex": "female"}, profile.Profile{Sex: profile.SexFemale}},
 		{"C40", "我 65公斤 175公分", map[string]string{"weight_kg": "65", "height_cm": "175"}, profile.Profile{WeightKG: 65, HeightCM: 175}},
-		{"C41", "體重 70 我男友 30歲", map[string]string{"weight_kg": "70"}, profile.Profile{WeightKG: 70}},
+		// [F1214-07] 決策 1ea7564e：右側有「我男友」、左邊沒有自述的我 → 0 寫入、回固定句（原預期寫 70）.
+		{"C41", "體重 70 我男友 30歲", map[string]string{"weight_kg": "70"}, profile.Profile{}},
 		{"args_only", "我 65公斤 175公分", map[string]string{"weight_kg": "65"}, profile.Profile{WeightKG: 65}},
 	}
 	for _, tc := range writes {

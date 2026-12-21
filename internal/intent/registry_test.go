@@ -278,3 +278,29 @@ func TestPromptT5RowsNotLeaked(t *testing.T) {
 		t.Fatalf("found %d of %d corpus rows; ids changed?", seen, len(ids))
 	}
 }
+
+// [F1208-64] TestNumberSpans 守住數字記號切法：小數整段一個記號（65.5.3 → 65.5 與 3）、句尾「.」不吞、整數自成一個記號.
+func TestNumberSpans(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		want []string
+	}{
+		{"dotted_tail", "朋友體重65.5.3", []string{"65.5", "3"}},
+		{"empty", "", []string{}},
+		{"trailing_dot", "朋友體重80.", []string{"80"}},
+		{"plain_integer", "165", []string{"165"}},
+		{"two_numbers", "朋友身高165，我65公斤", []string{"165", "65"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := []string{}
+			for _, sp := range NumberSpans(tt.text) {
+				got = append(got, tt.text[sp[0]:sp[1]])
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("NumberSpans(%q) = %q, want %q", tt.text, got, tt.want)
+			}
+		})
+	}
+}

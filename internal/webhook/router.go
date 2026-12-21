@@ -8,9 +8,11 @@ import (
 	"chatbot-go/internal/nutrition"
 	"chatbot-go/internal/reqid"
 	"chatbot-go/internal/storage/database/alertsub"
+	"chatbot-go/internal/weather"
 	"context"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -39,11 +41,18 @@ var messageHandlers = map[string]func(h *WebhookHandler, ctx context.Context, ev
 	},
 }
 
+// nonTextClearedStates [F1208-03][F1208-04] 非文字訊息要清掉的對話狀態：等組數的回答、反問卡（只對緊接著的文字有效）.
+// 刻意不含 Meal*（等店家的答案可以是位置、追問餐點的答案可以是照片）與 LocationClarify（規格驗收 2c 定案保留）.
+var nonTextClearedStates = []conversation.StateType{
+	conversation.TypeStrengthSets, conversation.TypeIntentClarify, conversation.TypeDayClarify,
+}
+
 func (h *WebhookHandler) handleMessage(ctx context.Context, event *models.Event) {
 	// [F24-06] 刪除確認只對緊接著的文字回覆有效；其他訊息類型（照片、貼圖、位置…）視為取消
 	if event.Message.Type != lineMessageTypeText {
 		h.clearDeleteConfirm(ctx, event.Source.UserID)
 		h.clearRecordFix(ctx, event.Source.UserID) // [F34-64] 武裝只對緊接著的文字有效
+		h.clearStateOfTypes(ctx, event.Source.UserID, "non-text interrupt", nonTextClearedStates...)
 	}
 	if handle, ok := messageHandlers[event.Message.Type]; ok {
 		handle(h, ctx, event)
@@ -74,6 +83,8 @@ type textMessage struct {
 	legacyStep string
 	// clarified [F1209-10] 這則是使用者在通用確認卡點按後、以原句重新分派的複本（只由 dispatchClarified 設定）：同一則訊息最多反問 1 次，混合句不再反問.
 	clarified bool
+	// afterWeather [F1215-66] 上一輪回的是天氣預報（進路由時取走標記）：「那士林呢」是在接著查天氣.
+	afterWeather bool
 }
 
 // textStep 文字訊息的一個處理步驟；回傳 true 表示已處理，後面的步驟不再執行.
@@ -91,6 +102,8 @@ var textSteps = []textStep{
 	{"conversation", (*WebhookHandler).stepConversation},
 	// [F1204-05] 固定指令：只收程式自己產生的按鈕字與文法（全等，見 fixed_commands.go），直接交給既有處理；手打的別名不在這裡，先經 AI.
 	{"fixedCommand", (*WebhookHandler).stepFixedCommand},
+	// [F1215-60] 只有官方縣市鄉鎮名的訊息（士林、士林區、士林 內湖）不經 AI 直接回天氣：正式環境 AI 把「士林」判成 none/low 落到問答.
+	{"placeOnly", (*WebhookHandler).stepPlaceOnly},
 	// [F1204-04] AI 先判斷意圖再依分派表處理（含問答前的所有意圖）；AI 不可用（未設定、逾時、全失敗、無效輸出、額度、時間不足）時走 legacySteps.
 	// AI 判斷成功後規則不得再搶訊息：handler 回 Declined 就交給後面的 assistant.
 	{"aiIntent", (*WebhookHandler).stepAIIntent},
@@ -166,7 +179,11 @@ func logTextHandled(ctx context.Context, step string) {
 func (h *WebhookHandler) handleTextMessage(ctx context.Context, userID, text, replyToken string) {
 	// [F36-01] 冪等：經 handleEventSafely 來的已有額度，直呼本函式的測試也受管.
 	ctx = ai.EnsureBudget(ctx)
-	text = strings.ReplaceAll(strings.TrimSpace(text), "臺", "台")
+	// [F1208-70] 全形數字與全形小數點先轉半形：AI 路徑、numberInText、第三人否決與退路看到同一份文字.
+	text = foldFullwidthNumber(strings.ReplaceAll(strings.TrimSpace(text), "臺", "台"))
+	ctx = withSexHint(ctx, text) // [F1208-95] 性別關鍵字被拒寫的旗標，入口設一次、回覆出口讀
+	// [F1215-66][F1215-73] 每則文字訊息一進來就取走「上一輪是查天氣」標記（含下面提前回覆的空白、超長訊息），只代表緊接在前的那一輪.
+	afterWeather := h.locations.TakeWeatherTurn(ctx, userID)
 
 	// 只有空白（例如只打了換行）
 	if text == "" {
@@ -185,7 +202,7 @@ func (h *WebhookHandler) handleTextMessage(ctx context.Context, userID, text, re
 	if err != nil {
 		slog.Error("get conversation state", "error", err)
 	}
-	m := &textMessage{userID: userID, text: text, replyToken: replyToken, state: state}
+	m := &textMessage{userID: userID, text: text, replyToken: replyToken, state: state, afterWeather: afterWeather}
 	for _, step := range textSteps {
 		if step.run(h, ctx, m) {
 			name := step.name
@@ -231,6 +248,9 @@ func (h *WebhookHandler) stepConversation(ctx context.Context, m *textMessage) b
 	case conversation.TypeIntentClarify:
 		// [F1204-20] 反問卡的按鈕回覆；回傳 false 表示照一般流程處理.
 		return clarifyAnswer(h, ctx, m)
+	case conversation.TypeDayClarify:
+		// [F1214-19] 「是哪一天？」卡的回覆；回傳 false 表示照一般流程處理（狀態已清）.
+		return h.answerDayClarify(ctx, m)
 	default:
 		return h.handleFitnessConversation(ctx, m.userID, m.text, m.replyToken, m.state)
 	}
@@ -251,7 +271,33 @@ func (h *WebhookHandler) stepWeather(ctx context.Context, m *textMessage) bool {
 	}
 	// [F1204-09] 只走官方縣市鄉鎮名的本地比對（精確、模糊），比對不到回 false 交給後面的步驟；
 	// 任何單打短句原文一律不送地名服務（決策 ca1567e6，取代 7334212e 只修游/走別名的做法）. AI 抽出的地名由意圖路徑送，不在這裡.
-	return h.replyWeatherQuery(ctx, m.userID, m.text, m.replyToken, geocodeOff)
+	if h.replyWeatherQuery(ctx, m.userID, m.text, m.replyToken, geocodeOff) {
+		return true
+	}
+	// [F1215-61] AI 不可用（限流、逾時、地名不合格整筆作廢）時「士林內湖的天氣如何」整句比不到 → 用句中的官方地名回.
+	// [F1215-64] 只接「整句只由官方地名、分隔字與查天氣用語組成、且有天氣字眼」的句子；多一個別的字就不是單純查天氣
+	// （「我在內湖 體溫幾度算發燒」「天氣好冷 士林有什麼好吃的」「我住在士林」），不搶，照舊往後交給問答.
+	return h.replyPlacesInText(ctx, m.userID, m.text, m.replyToken, placesInWeatherQuery)
+}
+
+// stepPlaceOnly [F1215-60] 整句只由官方縣市鄉鎮名（與分隔字）組成 → 不經 AI 直接回天氣；這種訊息只有查天氣一種意思，
+// 結果不受 AI 判斷或限流影響. 只走本地精確 → 模糊，不送地名服務（決策 ca1567e6）；查不到回 false 照舊交給 AI.
+func (h *WebhookHandler) stepPlaceOnly(ctx context.Context, m *textMessage) bool {
+	n := utf8.RuneCountInString(m.text)
+	if n < minPlaceQueryRunes || n > maxPlaceQueryRunes {
+		return false
+	}
+	if h.replyPlacesInText(ctx, m.userID, m.text, m.replyToken, placesOnlyMessage) {
+		return true
+	}
+	if !m.afterWeather {
+		return false
+	}
+	// [F1215-66] 上一輪剛回天氣：只換地點的追問（「那士林呢」「內湖的呢」）= 換個地點再查，不經 AI；
+	// [F1215-77] 換地點又問明天（「那士林明天呢」）= 那個地點明天的天氣卡.
+	// [F1215-75] 只換時間的追問（「那明天呢」）= 同一個地點（上次查詢的地點），回那裡明天的天氣.
+	return h.replyPlacesFollowUp(ctx, m) ||
+		weather.TomorrowFollowUp(m.text) && h.replyLastPlace(ctx, m)
 }
 
 // stepWorkout [F36-05] 規則優先：走到這裡代表 keyword 步驟的 handleWorkoutText 沒接住.
@@ -387,4 +433,12 @@ func (h *WebhookHandler) handleBareLogKeyword(ctx context.Context, _, text, repl
 	}
 	_ = h.line.ReplyText(ctx, replyToken, bareLogGuide, foodQuickReplies()[:2]...)
 	return true
+}
+
+// reDecimalMark [F1208-75][F1208-77][F1208-81] 數字夾著「。」「｡」「・」「･」且後面剛好一位數字、再後面不是數字或已到結尾，才當小數點（注音中文模式按「.」常打成「。」）；非重疊替換，「1。2。3」只摺第一個.
+var reDecimalMark = regexp.MustCompile(`(\d)[。｡・･](\d)(\D|$)`)
+
+// foldFullwidthNumber [F1208-70][F1208-75] 全形數字（０-９）與全形小數點（．）轉半形，再把「數字＋。｡・･＋單一位數字」摺成小數點（多位數不摺，避免兩個數字被併成一個）；其他字元原樣保留.
+func foldFullwidthNumber(s string) string {
+	return reDecimalMark.ReplaceAllString(strings.ReplaceAll(asciiDigits(s), "．", "."), "$1.$2$3")
 }

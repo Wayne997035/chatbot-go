@@ -594,7 +594,13 @@ func (r *namedWeatherRepo) FindByDistrict(_ context.Context, d string) ([]weathe
 	return r.byDistrict[d], nil
 }
 
+// FindByDistrictAndCity 先回 byDistrict 裡同縣市那筆（fixture 塞的明天時段要查得到），沒有才現做一筆.
 func (r *namedWeatherRepo) FindByDistrictAndCity(_ context.Context, district, city string) (*weatherstore.WeatherForecast, error) {
+	for i := range r.byDistrict[district] {
+		if fc := r.byDistrict[district][i]; fc.City == city {
+			return &fc, nil
+		}
+	}
 	f := forecastOf(city, district)
 	return &f, nil
 }

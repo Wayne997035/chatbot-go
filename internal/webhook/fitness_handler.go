@@ -3,9 +3,11 @@ package webhook
 import (
 	"chatbot-go/internal/conversation"
 	"chatbot-go/internal/fitness"
+	"chatbot-go/internal/intent"
 	"chatbot-go/internal/models"
 	"chatbot-go/internal/nutrition"
 	"chatbot-go/internal/redact"
+	"chatbot-go/internal/reqid"
 	"chatbot-go/internal/storage/database/meal"
 	"chatbot-go/internal/storage/database/profile"
 	"chatbot-go/internal/storage/database/workout"
@@ -13,6 +15,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strconv"
 	"time"
 )
 
@@ -143,6 +147,60 @@ func profileNote(ctx context.Context) string {
 	return ""
 }
 
+// sexNotUpdatedNote [F1208-95] 決策 cbf13ec3 H：句子有性別關鍵字、但根修規則拒寫（整句不是純身體資料、有問號、否定…）時，附在回覆尾端的固定提示（不含使用者輸入）.
+const sexNotUpdatedNote = "\n（性別沒有更新；要設定請只傳「性別女」或「性別男」）"
+
+// sexHintKey [F1208-95] ctx 裡「這句的性別沒有被寫入」旗標的 key.
+type sexHintKey struct{}
+
+// withSexHint [F1208-95] 入口設一次：句子有性別關鍵字且 ParseProfile 不會寫入性別時，在 ctx 記旗標；
+// 讀的出口只有四處（answerWith 兩個回覆、updateProfile 的「已更新」、askWorkoutOrProfile 的反問卡），記錄類回覆已有 profileNotUpdatedNote，不疊第二句.
+func withSexHint(ctx context.Context, text string) context.Context {
+	if !fitness.SexKeywordRejected(text) {
+		return ctx
+	}
+	return context.WithValue(ctx, sexHintKey{}, true)
+}
+
+// sexHint [F1208-95] 回覆尾端要附的設定提示；沒有旗標回空字串.
+func sexHint(ctx context.Context) string {
+	if on, _ := ctx.Value(sexHintKey{}).(bool); on {
+		return sexNotUpdatedNote
+	}
+	return ""
+}
+
+// profileUpdateArgs [F1208-91] 規則解析出的欄位格式化成 AI 路徑 args 的同一個形狀（數字字串、sex 英文值），給 vetoThirdPersonFields 在原文找數字記號.
+// [F1214-13] 原文寫「70.0」「六十五」時，第三人比對以數值比、並對正規化後的原文再判一次（thirdPersonNearNormalized），所以也否決（原本是已知殘餘，決策 dc4326fb E）.
+func profileUpdateArgs(u *fitness.ProfileUpdate) map[string]string {
+	args := map[string]string{}
+	if u.WeightKG > 0 {
+		args["weight_kg"] = strconv.FormatFloat(u.WeightKG, 'f', -1, 64)
+	}
+	if u.HeightCM > 0 {
+		args["height_cm"] = strconv.FormatFloat(u.HeightCM, 'f', -1, 64)
+	}
+	if u.Age > 0 {
+		args["age"] = strconv.Itoa(u.Age)
+	}
+	if u.Sex != "" {
+		args["sex"] = u.Sex
+	}
+	return args
+}
+
+// vetoLegacyProfile [F1208-91][F1208-94] 退路與混合句按鈕的第三人否決：與 AI 路徑 routeUpdateProfile 同一個 vetoThirdPersonFields（詞表只有一份）；
+// [F1208-97] 再加右側歸屬檢查（只在退路與按鈕；AI 路徑不加，決策 6756ddbd）.
+// text 必須是使用者原文（按鈕文字已丟掉「朋友」）；回被否決欄位清零後的 update；log 只記欄位數、不記原文.
+func vetoLegacyProfile(ctx context.Context, text string, u fitness.ProfileUpdate) fitness.ProfileUpdate {
+	args := profileUpdateArgs(&u)
+	// 左側否決先跑（Go 由左到右求值），右側只處理仍非零的欄位，兩者相加不重算；對調只會讓 log 的 fields 數虛高.
+	if n := vetoThirdPersonFields(text, args, &u) + vetoRightAttributedFields(text, args, &u); n > 0 {
+		slog.InfoContext(ctx, "legacy profile third-person veto", "fields", n, reqid.Attr(ctx))
+	}
+	return u
+}
+
 // mealRoutable [F1203-55] 這句是「帶身體資料關鍵字的記餐句」：不看記餐功能有沒有開 —— 沒開時往下落到問答、身體資料不變，
 // 不能因為記餐關閉就把餐點句裡的體重寫進去. 餐別詞只認句首，所以先拿掉關鍵字片段再判（「我體重50公斤 晚餐吃便當」）.
 func (h *WebhookHandler) mealRoutable(text string) bool {
@@ -164,6 +222,20 @@ const (
 	maxQuickReplyTextLen = 300
 )
 
+// mixedProfileText [F1208-94] 決策 dc4326fb F：「更新身體資料」按鈕文字由欄位重組、已丟掉「朋友」，按下去走一般訊息會寫進傳訊者資料；
+// 所以出按鈕前對使用者原文 text 跑第三人否決：被否決的欄位不進按鈕文字，全被否決回空字串（askWorkoutOrProfile 不出這顆）.
+func mixedProfileText(ctx context.Context, text, profileText string) string {
+	u, ok := fitness.ParseProfile(profileText)
+	if !ok {
+		return profileText
+	}
+	kept := vetoLegacyProfile(ctx, text, u)
+	if kept == u {
+		return profileText
+	}
+	return kept.CanonicalText()
+}
+
 // askWorkoutOrProfile [F1203-56] 無狀態反問：什麼都不寫；按鈕把拆好的句子當一般訊息送回來，再走既有的規則解析與範圍檢查.
 // 按鈕 text 是唯一由使用者原文衍生的字串：空的、超過 300 字、或解析不出運動／身體資料的那顆不出；兩顆都不出就請使用者分開傳.
 func (h *WebhookHandler) askWorkoutOrProfile(ctx context.Context, replyToken, workoutText, profileText string) bool {
@@ -179,7 +251,7 @@ func (h *WebhookHandler) askWorkoutOrProfile(ctx context.Context, replyToken, wo
 		return true
 	}
 	items = append(items, models.MessageItem("取消", keywordCancel))
-	_ = h.line.ReplyText(ctx, replyToken, workoutOrProfileAskMessage, items...)
+	_ = h.line.ReplyText(ctx, replyToken, workoutOrProfileAskMessage+sexHint(ctx), items...) // [F1208-99] 決策 cbf13ec3 H：混合句的性別一律不寫，反問卡附設定提示
 	return true
 }
 
@@ -202,13 +274,18 @@ func (h *WebhookHandler) handleWorkoutText(ctx context.Context, userID, text, re
 	}
 	// [F1203-56] 非重訓運動句加身體資料關鍵字（「跑步 30分鐘 體重 70」）：反問要記運動還是更新身體資料，什麼都不先寫.
 	if mixed {
-		return h.askWorkoutOrProfile(ctx, replyToken, workoutText, profileText)
+		return h.askWorkoutOrProfile(ctx, replyToken, workoutText, mixedProfileText(ctx, text, profileText))
 	}
 	// [F1203-55] 體重等關鍵字加餐點（「我體重50公斤 午餐吃了牛肉麵」）：不在這裡寫身體資料，交給記餐步驟記餐點（回覆附提醒）.
 	if h.mealRoutable(text) {
 		return false
 	}
 	if update, ok := fitness.ParseProfile(text); ok {
+		// [F1208-91] 決策 463a596b：AI 停用的退路也不把他人數值寫進傳訊者資料；全被否決就落後續步驟（與 AI 路徑的 Declined 對稱，決策 dc4326fb G）.
+		update = vetoLegacyProfile(ctx, text, update)
+		if update == (fitness.ProfileUpdate{}) {
+			return false
+		}
 		h.updateProfile(ctx, userID, replyToken, &update)
 		return true
 	}
@@ -217,12 +294,18 @@ func (h *WebhookHandler) handleWorkoutText(ctx context.Context, userID, text, re
 		return false
 	}
 	// [F1203-13] 含組數句型的重訓句即使規則抓得到時間也交給 stepWorkout 的 AI 路徑；AI 失敗時它會退回這裡本來會記的結果.
-	if strengthRoutable(text) {
+	if strengthRoutable(text, h.dailyNow()) {
 		return false
 	}
 	if parsed.HasAmount() {
-		offset, day := fitness.ParseDay(text)
+		// [F1214-20] 日期以注入的時鐘（h.dailyNow）判斷，不看真實時間.
+		offset, day := fitness.ParseDayAt(text, h.dailyNow())
 		switch day {
+		case fitness.DayVague:
+			// [F1214-21] 沒說清楚是哪一天（上週、單獨星期字）：出「是哪一天？」卡、不記；只在 HasAmount 的句子判，閒聊（「上週去健身房好累」）照舊往下走.
+			markRecordSkipAnswer(ctx, skipFollowUp)
+			h.askDayClarify(ctx, &textMessage{userID: userID, text: text, replyToken: replyToken}, intent.LogWorkout)
+			return true
 		case fitness.DayFuture:
 			// [F1203-37] 未來日是計畫：不記錄、不問時長；這裡一定帶金額/時間（HasAmount），所以回「這次沒有記錄」固定句.
 			h.rejectFuture(ctx, replyToken, text)
@@ -231,11 +314,19 @@ func (h *WebhookHandler) handleWorkoutText(ctx context.Context, userID, text, re
 			h.rejectDay(ctx, replyToken, text, day)
 			return true
 		}
-		h.recordWorkout(ctx, userID, replyToken, parsed, workout.SourceText, offset)
+		// [F1215-46] 只記做完的那段：「跑步 30 分鐘，明天繼續」只拿「跑步 30 分鐘」；那段規則記不起來就交給後面的步驟（它們同樣只看這段）.
+		if done, cut := workoutDone(text, h.dailyNow()); cut {
+			if parsed = fitness.Parse(done); !ruleRecordable(parsed) {
+				return false
+			}
+		}
+		// [F1214-48] 帶著原句有沒有講日期（含今天）
+		wd := workoutDay{offset: offset, stated: day == fitness.DayOK}
+		h.recordWorkout(ctx, userID, replyToken, parsed, workout.SourceText, wd)
 		return true
 	}
 	if fitness.IsActivityOnly(text) {
-		h.askDuration(ctx, userID, replyToken, parsed.Activity.Name)
+		h.askDuration(ctx, userID, replyToken, parsed.Activity.Name, workoutDay{}) // [F1214-22] 整句只有運動名，沒有日期
 		return true
 	}
 	return false
@@ -258,13 +349,31 @@ func (h *WebhookHandler) handleFitnessConversation(
 	return true
 }
 
-func (h *WebhookHandler) askDuration(ctx context.Context, userID, replyToken, activity string) {
+// workoutDay [F1214-48] 一筆運動要記到哪天：offset（0、-1…-14）與原句有沒有講日期（stated；offset 0 分不出「沒講」與「講了今天」）.
+type workoutDay struct {
+	offset int
+	stated bool
+}
+
+// pendingWorkoutDay [F1214-48] 從等時長 / 確認狀態還原 workoutDay；舊狀態沒有 DayStated，以 DayOffset != 0 判有沒有講.
+func pendingWorkoutDay(p *conversation.PendingWorkout) workoutDay {
+	if p == nil {
+		return workoutDay{}
+	}
+	return workoutDay{offset: p.DayOffset, stated: p.DayStated || p.DayOffset != 0}
+}
+
+// askDuration 問「多久呢？」；[F1214-22] day 是原句說的日期：存進 PendingWorkout.DayOffset / DayStated，收答時記到那天，沒有日期的句子傳 workoutDay{}.
+func (h *WebhookHandler) askDuration(ctx context.Context, userID, replyToken, activity string, day workoutDay) {
 	markRecordSkipAnswer(ctx, skipFollowUp) // [F1204-21] 使用者要先回答「多久」：記錄又問不接問答
 	if !h.convManager.Available() {
 		_ = h.line.ReplyText(ctx, replyToken, "請一次輸入運動與時間，例如「"+activity+" 30分鐘」")
 		return
 	}
-	state := &conversation.State{Type: conversation.TypeWorkoutDuration, Workout: &conversation.PendingWorkout{Activity: activity}}
+	state := &conversation.State{
+		Type:    conversation.TypeWorkoutDuration,
+		Workout: &conversation.PendingWorkout{Activity: activity, DayOffset: day.offset, DayStated: day.stated}, // [F1214-48]
+	}
 	err := h.convManager.Set(ctx, userID, state)
 	// [F291-03] 寫入之後才發現使用者已刪除資料：整份對話狀態清掉（寫入回錯也複查，可能已落地）.
 	if h.guardAfterWrite(ctx, userID, replyToken, h.undoState(userID)) {
@@ -284,6 +393,8 @@ func (h *WebhookHandler) handlePendingDuration(ctx context.Context, userID, text
 		_ = h.line.ReplyText(ctx, replyToken, "已取消")
 		return
 	}
+	// [F1215-46][F1215-54] 「昨天 30分鐘 明天 5公里」只記昨天 30 分鐘；日期也只看這段。原句講過日期 = 錨點（[F1215-59] 22466aff）.
+	text = durationAnswerPart(text, h.dailyNow(), pendingWorkoutDay(state.Workout).stated)
 	parsed := fitness.Parse(text)
 	if !parsed.HasAmount() {
 		_ = h.line.ReplyText(ctx, replyToken, "請輸入時間或距離，例如「30分鐘」「1小時」「5公里」", durationQuickReplies(state.Workout.Activity)...)
@@ -293,7 +404,48 @@ func (h *WebhookHandler) handlePendingDuration(ctx context.Context, userID, text
 	if parsed.Activity == nil {
 		parsed.Activity = fitness.ActivityByName(state.Workout.Activity)
 	}
-	h.recordWorkout(ctx, userID, replyToken, parsed, workout.SourceText, 0)
+	// [F1214-22] 記到原句說的那天；舊狀態沒有 dayOffset 欄位 = 0（今天）.
+	// [F1214-45] 回答裡講了日期也算：原句沒講（0）用回答的；原句講了且不同天 → 一次只能記一天（決策 0fd385ce）.
+	day, ok := h.durationAnswerDay(ctx, userID, text, replyToken, state)
+	if !ok {
+		return
+	}
+	h.recordWorkout(ctx, userID, replyToken, parsed, workout.SourceText, day)
+}
+
+// durationAnswerDay [F1214-45] 「多久呢？」回答的日期：回傳要記的 offset；ok = false 表示已回固定句 / 反問卡、不記.
+// [F1214-48] 原句有沒有講日期看 pendingWorkoutDay（DayStated；舊狀態以 DayOffset != 0 判），講了「今天」也算.
+func (h *WebhookHandler) durationAnswerDay(
+	ctx context.Context, userID, text, replyToken string, state *conversation.State,
+) (workoutDay, bool) {
+	prior, activity := pendingWorkoutDay(state.Workout), ""
+	if state.Workout != nil {
+		activity = state.Workout.Activity
+	}
+	offset, day := fitness.ParseDayAt(text, h.dailyNow())
+	switch day {
+	case fitness.DayOK:
+		if prior.stated && offset != prior.offset {
+			h.rejectDay(ctx, replyToken, text, fitness.DayConflict)
+			return workoutDay{}, false
+		}
+		return workoutDay{offset: offset, stated: true}, true
+	case fitness.DayVague:
+		if prior.stated { // [F1214-58] 原句講了日期、回答又說不清楚的日期：一次只能記一天，不出反問卡
+			h.rejectDay(ctx, replyToken, text, fitness.DayConflict)
+			return workoutDay{}, false
+		}
+		markRecordSkipAnswer(ctx, skipFollowUp)
+		h.askDayClarify(ctx, &textMessage{userID: userID, text: activity + " " + text, replyToken: replyToken}, intent.LogWorkout)
+		return workoutDay{}, false
+	case fitness.DayFuture:
+		h.rejectFuture(ctx, replyToken, text)
+		return workoutDay{}, false
+	case fitness.DayConflict, fitness.DayUnsupported:
+		h.rejectDay(ctx, replyToken, text, day)
+		return workoutDay{}, false
+	}
+	return prior, true
 }
 
 func (h *WebhookHandler) handlePendingConfirm(ctx context.Context, userID, text, replyToken string, state *conversation.State) {
@@ -305,7 +457,7 @@ func (h *WebhookHandler) handlePendingConfirm(ctx context.Context, userID, text,
 	p := state.Workout
 	h.recordWorkout(ctx, userID, replyToken, &fitness.Parsed{
 		Activity: fitness.ActivityByName(p.Activity), DurationMin: p.DurationMin, DistanceKM: p.DistanceKM, Calories: p.Calories,
-	}, workout.SourceAI, 0)
+	}, workout.SourceAI, pendingWorkoutDay(p)) // [F1214-22] 同 handlePendingDuration，記到暫存的日期
 }
 
 // workoutGuideMessage [F36-05] 像在記運動、規則解析不出來時的固定教學句（決策 12c6e8e6、fcfd7d54）；不含使用者輸入.
@@ -313,17 +465,16 @@ const workoutGuideMessage = "可以這樣記：跑步 30 分鐘、游泳 1 公�
 
 // [F1203-37] 一句兩個日期、或日期超出前天時的固定句（不含使用者輸入）.
 const (
-	dayConflictMessage    = "一次只能記一天的運動，請分開傳，例如「昨天 跑步 30 分鐘」"
-	dayUnsupportedMessage = "只能補記今天、昨天、前天的運動"
+	dayConflictMessage = "一次只能記一天的運動，請分開傳，例如「昨天 跑步 30 分鐘」"
 	// dayFutureMessage [F1203-37] 帶紀錄訊號的未來日句（決策 c153cd5f）：明說沒記錄，免得使用者以為有記.
 	dayFutureMessage = "這次沒有記錄（看起來是之後的計畫）；要記今天的運動請直接傳，例如「跑步 30 分鐘」"
 )
 
-// rejectDay [F1203-37] 一句兩個日期（DayConflict）或大前天（DayUnsupported）：回固定句、不寫入、不叫 AI；像重訓時留一行 log.
+// rejectDay [F1203-37] 一句兩個日期（DayConflict）或超過 14 天前（DayUnsupported，回 dayTooOldMessage）：回固定句、不寫入、不叫 AI；像重訓時留一行 log.
 func (h *WebhookHandler) rejectDay(ctx context.Context, replyToken, text string, day fitness.DayStatus) {
 	msg, exit := dayConflictMessage, exitDayConflict
 	if day == fitness.DayUnsupported {
-		msg, exit = dayUnsupportedMessage, exitDayUnsupported
+		msg, exit = dayTooOldMessage, exitDayUnsupported
 	}
 	_ = h.line.ReplyText(ctx, replyToken, msg)
 	logWorkoutNotRecorded(exit, aiSkipped, text)
@@ -338,11 +489,12 @@ func (h *WebhookHandler) rejectFuture(ctx context.Context, replyToken, text stri
 // implausibleWorkoutMessage 數值不合理時的回覆.
 const implausibleWorkoutMessage = "這筆數字看起來不太對（時間超過一天、距離超過 500 公里或熱量超過 10000 大卡），請再確認一次"
 
-// recordWorkout 計算熱量、存檔並回覆；dayOffset 為 0、-1、-2（今天、昨天、前天）.
+// recordWorkout 計算熱量、存檔並回覆；day.offset 為 0、-1、-2（今天、昨天、前天）.
 // 回傳 "" = 已寫入；否則是沒寫入的 exit（供 [F1203-40] log 用）.
 func (h *WebhookHandler) recordWorkout(
-	ctx context.Context, userID, replyToken string, p *fitness.Parsed, source string, dayOffset int,
+	ctx context.Context, userID, replyToken string, p *fitness.Parsed, source string, day workoutDay,
 ) string {
+	dayOffset := day.offset // [F1214-48] day 一路帶到 askDuration，存進等時長狀態
 	weight := h.weightOf(ctx, userID)
 	duration := p.DurationMin
 	// [F1203-25] 分鐘來源：使用者／App 給的 → user；距離換算出來的 → estimate；兩者皆無（只有熱量）→ 留空.
@@ -362,7 +514,7 @@ func (h *WebhookHandler) recordWorkout(
 		calories = fitness.Burned(p.Activity, duration, p.DistanceKM, weight)
 	}
 	if calories <= 0 {
-		h.askDuration(ctx, userID, replyToken, p.Activity.Name)
+		h.askDuration(ctx, userID, replyToken, p.Activity.Name, day) // [F1214-22] 帶著原句的日期，收答時記到那天
 		return exitAskDuration
 	}
 	if !fitness.Plausible(duration, p.DistanceKM, calories) {
@@ -394,7 +546,7 @@ func (h *WebhookHandler) recordScreenshot(ctx context.Context, userID, replyToke
 	}
 	h.recordWorkout(ctx, userID, replyToken, &fitness.Parsed{
 		Activity: fitness.ActivityByName(r.Activity), DurationMin: r.DurationMin, DistanceKM: r.DistanceKM, Calories: r.Calories,
-	}, workout.SourceScreenshot, 0)
+	}, workout.SourceScreenshot, workoutDay{})
 }
 
 func (h *WebhookHandler) weightOf(ctx context.Context, userID string) float64 {
@@ -512,7 +664,8 @@ func (h *WebhookHandler) updateProfile(ctx context.Context, userID, replyToken s
 		_ = h.line.ReplyText(ctx, replyToken, "儲存失敗，請稍後再試")
 		return
 	}
-	_ = h.line.ReplyText(ctx, replyToken, "已更新！\n"+fitness.FormatProfile(p), statsQuickReplies()[:3]...)
+	// [F1208-95] 性別被拒寫（句子有性別關鍵字）時，回覆尾端附設定提示.
+	_ = h.line.ReplyText(ctx, replyToken, "已更新！\n"+fitness.FormatProfile(p)+sexHint(ctx), statsQuickReplies()[:3]...)
 }
 
 // staleDeleteConfirmMessage [F293-05] 沒有在等刪除確認時收到「確認刪除」（舊按鈕或已過期）的回覆.
@@ -618,6 +771,11 @@ func (h *WebhookHandler) clearDeleteConfirm(ctx context.Context, userID string) 
 
 // clearStateOfType 只清指定型別的對話狀態（clearDeleteConfirm、clearRecordFix 共用）.
 func (h *WebhookHandler) clearStateOfType(ctx context.Context, userID string, typ conversation.StateType, what string) {
+	h.clearStateOfTypes(ctx, userID, what, typ)
+}
+
+// clearStateOfTypes [F1208-06] 只清集合內型別的對話狀態：一次 GetStrict；讀不到就保守清掉.
+func (h *WebhookHandler) clearStateOfTypes(ctx context.Context, userID, what string, typs ...conversation.StateType) {
 	state, err := h.convManager.GetStrict(ctx, userID)
 	if err != nil {
 		// [F24-63] 讀不到就無法確認是不是這個狀態：保守地直接清掉，避免舊狀態在非文字訊息後仍有效
@@ -625,7 +783,7 @@ func (h *WebhookHandler) clearStateOfType(ctx context.Context, userID string, ty
 		h.clearState(ctx, userID)
 		return
 	}
-	if state != nil && state.Type == typ {
+	if state != nil && slices.Contains(typs, state.Type) {
 		h.clearState(ctx, userID)
 	}
 }

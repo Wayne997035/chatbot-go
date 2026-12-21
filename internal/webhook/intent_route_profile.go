@@ -3,7 +3,9 @@ package webhook
 import (
 	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/intent"
+	"chatbot-go/internal/reqid"
 	"context"
+	"log/slog"
 	"math"
 	"strconv"
 )
@@ -59,6 +61,10 @@ func profileRouteParseArgs(args map[string]string) (fitness.ProfileUpdate, bool)
 // profileNumberUnclearMessage [F1211-13] 使用者按了「更新身體資料」，但看不出原句的哪個數字才是：不猜、不寫，請使用者直接傳（固定句，不含使用者輸入）.
 const profileNumberUnclearMessage = "我看不出要更新成多少，請直接傳，例如「體重 65」"
 
+// profileNotYoursMessage [F1214-01][F1214-12] 決策 1ea7564e、42151119：第三人否決把要寫的欄位全清掉時的固定句（按鈕路徑與 AI 路徑共用，不含使用者輸入）.
+// 已知：只有性別被否決（「我媽性別女」）時句子仍說「數字」，字面不精確（回覆字是 user 定案原文）.
+const profileNotYoursMessage = "這句的數字看起來是別人的，沒有更新你的資料；要更新請直接傳，例如「體重 65」"
+
 // routeUpdateProfile [F1204-14] high 且 args 轉得出 → 經既有 updateProfile 寫入（刪除守門與原子 Merge 都在裡面）；否則 Declined → 問答.
 func (h *WebhookHandler) routeUpdateProfile(ctx context.Context, m *textMessage, d *intent.Decision) routeOutcome {
 	if !profileRouteConfident(d) {
@@ -75,9 +81,28 @@ func (h *WebhookHandler) routeUpdateProfile(ctx context.Context, m *textMessage,
 			_ = h.line.ReplyText(ctx, m.replyToken, profileNumberUnclearMessage)
 			return routeHandled
 		}
+		// [F1214-01] 按鈕路徑沒有模型 args，下面的 vetoThirdPersonFields 看不到欄位：這裡用與 AI 關閉退路同一個 vetoLegacyProfile（左右兩側）把規則讀出的欄位過一遍.
+		if update = vetoLegacyProfile(ctx, m.text, update); update == (fitness.ProfileUpdate{}) {
+			_ = h.line.ReplyText(ctx, m.replyToken, profileNotYoursMessage)
+			return routeHandled
+		}
 	}
 	if !ok {
 		return routeDeclined
+	}
+	// [F1208-23][F1208-25] 他人身體資料逐欄否決：直達與反問卡按鈕都經這裡；放 route 層而非 Validate（Validate 失敗會掉進退路照寫）.
+	// log 只帶欄位數、不帶原文（F37-08）.
+	// [F1214-07] 決策 1ea7564e：AI 路徑帶模型數值時也加右側第三人否決（vetoRightAttributedFields，與 AI 關閉退路同一個函式，含「我」豁免 F1214-14）.
+	// 左側先跑，右側只處理仍非零的欄位.
+	n := vetoThirdPersonFields(m.text, d.Args, &update)
+	n += vetoRightAttributedFields(m.text, d.Args, &update)
+	if n > 0 {
+		slog.InfoContext(ctx, "profile third-person veto", "fields", n, reqid.Attr(ctx))
+		if update == (fitness.ProfileUpdate{}) {
+			// [F1214-12] 欄位全被清掉：回固定句、不轉問答（原本 routeDeclined）；只清掉部分欄位時照舊寫剩下的.
+			_ = h.line.ReplyText(ctx, m.replyToken, profileNotYoursMessage)
+			return routeHandled
+		}
 	}
 	h.updateProfile(ctx, m.userID, m.replyToken, &update)
 	return routeHandled
