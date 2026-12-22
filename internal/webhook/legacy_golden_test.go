@@ -42,7 +42,8 @@ const (
 	// legacyGoldenRowCount 黃金檔與語料恰有的列數；增刪列等於改了 b083edf 快照範圍，要在 b083edf 重錄並經決策.
 	// W53–W58 六列是依決策 eb301597 只追加（前 171 列不動），沒有在 b083edf 重錄 [F1208-27][F1208-30].
 	// [F1215-67] AW1、AW2 兩列照同一先例只追加（前 177 列不動），observed 取目前 AI 停用管線的實測回覆.
-	legacyGoldenRowCount = 179
+	// [F1221-18] WK1–WK14 十四列同樣只追加，SkipReason 填 legacySkipWeekAnalysis（一週分析沒有 AI 關閉退路行為可記錄）.
+	legacyGoldenRowCount = 193
 	// legacyGoldenOverrideTicket override 列的標記（GTD 7334212e）.
 	legacyGoldenOverrideTicket = "7334212e"
 	// legacyGoldenQAAnswer 問答 fake 的固定回答.
@@ -52,7 +53,9 @@ const (
 		`"store":null,"advice":"湯頭偏鹹，記得多喝水"}`
 	legacySkipNeedsAIOn = "needs_ai_on"
 	legacySkipM19       = "m19_split_unreachable_via_processEvents"
-	legacyAskSetsText   = "我今天深蹲60公斤"
+	// legacySkipWeekAnalysis [F1221-18] WK1–WK14 的略過原因.
+	legacySkipWeekAnalysis = "一週分析無 AI 關閉退路行為"
+	legacyAskSetsText      = "我今天深蹲60公斤"
 )
 
 // legacyGoldenSkips 在 AI 停用下不成立、不比對的列（M02、M16、M20 前提是 AI 成功或意圖 fake；M19 見 legacySkipM19）.
@@ -61,6 +64,10 @@ var legacyGoldenSkips = map[string]string{
 	"M16": legacySkipNeedsAIOn,
 	"M20": legacySkipNeedsAIOn,
 	"M19": legacySkipM19,
+	"WK1": legacySkipWeekAnalysis, "WK2": legacySkipWeekAnalysis, "WK3": legacySkipWeekAnalysis, "WK4": legacySkipWeekAnalysis,
+	"WK5": legacySkipWeekAnalysis, "WK6": legacySkipWeekAnalysis, "WK7": legacySkipWeekAnalysis, "WK8": legacySkipWeekAnalysis,
+	"WK9": legacySkipWeekAnalysis, "WK10": legacySkipWeekAnalysis, "WK11": legacySkipWeekAnalysis, "WK12": legacySkipWeekAnalysis,
+	"WK13": legacySkipWeekAnalysis, "WK14": legacySkipWeekAnalysis,
 }
 
 // legacyGoldenOverrideIDs override 集合恰為這四列（7334212e 擴大為「legacy 單打短句原文外送」整類，GTD ca1567e6）：

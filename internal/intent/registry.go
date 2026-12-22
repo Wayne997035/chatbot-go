@@ -55,6 +55,8 @@ type Spec struct {
 	AllowAlsoAsk bool
 	// Examples 選填 few-shot 句子，只進 prompt.
 	Examples []string
+	// Cross 選填：逐鍵驗證與必填檢查之後，對整組 args 做跨鍵檢查（nil 跳過）；回傳 false 整筆輸出作廢.
+	Cross func(args map[string]string) bool
 }
 
 // Decision 一次分類通過驗證後的結果；欄位值都來自封閉集合或已驗證的 args，Provider / Model 只給 log 用.
@@ -79,6 +81,12 @@ var (
 	sexKinds     = []string{profile.SexMale, profile.SexFemale}
 )
 
+// weatherQueryDescribe weather_query 的說明：範圍語意只寫給模型看，程式端不做任何時間詞判斷.
+const weatherQueryDescribe = "想查某個地方的天氣；args.place 填訊息中出現的地名原文（2 到 50 字，不要加字、不要改寫，句中沒有地名就不填）；" +
+	"args.from、args.to 填想查的日期範圍（台灣日期 YYYY-MM-DD，兩個一起給）：問現在、今天或沒提時間就不填 from、to；" +
+	"問特定一天（明天、後天、週三…）from、to 都填那一天；「這週」是本週星期一到星期日；「週末」是本週六到週日；" +
+	"「一週」是今天起 7 天；「未來幾天」「接下來」from 填今天、to 至少填今天加 6 天；「下個月」是下個月 1 日到月底"
+
 // registry 明確列表（不用 init() 自註冊）；順序 = prompt 內的順序.
 var registry = []Spec{
 	{
@@ -92,8 +100,13 @@ var registry = []Spec{
 	// [F1209-03] 整批刪除不在註冊表（規格第 301 行：破壞性操作不進註冊表），判 none.
 	{Name: None, Class: ClassRead, Describe: "完全無法判斷想做什麼（單字、亂碼、意思不明），或要機器人做它沒有的功能（例如一次刪光全部紀錄）"},
 	{
-		Name: WeatherQuery, Class: ClassRead, Describe: "想查某個地方的天氣，args.place 填訊息中出現的地名原文（2 到 50 字，不要加字、不要改寫）",
-		Args: []ArgSpec{{Name: "place", Required: true, Validate: validPlace}},
+		Name: WeatherQuery, Class: ClassRead, Describe: weatherQueryDescribe,
+		Args: []ArgSpec{
+			{Name: "place", Validate: validPlace},
+			{Name: ArgFrom, Validate: validDate},
+			{Name: ArgTo, Validate: validDate},
+		},
+		Cross: weatherCross,
 	},
 	{Name: ListSubscriptions, Class: ClassRead, Describe: "問自己開了哪些通知"},
 	{

@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // [F1204-01] 語料單一來源 testdata/corpus.json 的欄位與 id 全集檢查.
@@ -23,9 +25,10 @@ var corpusIntentNames = []string{
 	"weather_warning_on", "weather_warning_off", "quake_on", "quake_off",
 }
 
-// corpusWantIDs 規格「驗收語料表」的 id 全集（179 列）：A1–A15、strength 語料 C01–C57、weight-profile 52 列改名 W01–W52（W32 拆 -a -b）、
+// corpusWantIDs 規格「驗收語料表」的 id 全集（193 列）：A1–A15、strength 語料 C01–C57、weight-profile 52 列改名 W01–W52（W32 拆 -a -b）、
 // 多輪 M01–M20、D1–D17（D1、D13、D14、D15 拆句加後綴）、W53–W58（PR #50 後續件3/件4 追加的六列，接在清單尾端）[F1208-26][F1208-30]、
-// AW1–AW2（上一輪剛查過天氣的追問，帶 AfterWeather 旗標送分類器）[F1215-67].
+// AW1–AW2（上一輪剛查過天氣的追問，帶 AfterWeather 旗標送分類器）[F1215-67]、
+// WK1–WK14（一週天氣分析的日期範圍句與反例，today = 2026-12-21）[F1221-18].
 // 寫死在這裡，corpus.json 的 id 序列必須與它逐列相等.
 const corpusWantIDs = `A1 A2 A3 A4 A5 A6 A7 A8 A9 A10 A11 A12 A13 A14 A15
 C01 C02 C03 C04 C05 C06 C07 C08 C09 C10 C11 C12 C13 C14 C15 C16 C17 C18 C19 C20
@@ -37,11 +40,12 @@ W41 W42 W43 W44 W45 W46 W47 W48 W49 W50 W51 W52
 M01 M02 M03 M04 M05 M06 M07 M08 M09 M10 M11 M12 M13 M14 M15 M16 M17 M18 M19 M20
 D1-a D1-b D2 D3 D4 D5 D6 D7 D8 D9 D10 D11 D12 D13-a D13-b D13-c D13-d D13-e D14-a D14-b D14-c D14-d D15-a D15-b D16 D17
 W53 W54 W55 W56 W57 W58
-AW1 AW2`
+AW1 AW2
+WK1 WK2 WK3 WK4 WK5 WK6 WK7 WK8 WK9 WK10 WK11 WK12 WK13 WK14`
 
 const (
-	corpusWantRows    = 179
-	corpusWantBaseIDs = 169
+	corpusWantRows    = 193
+	corpusWantBaseIDs = 183
 )
 
 // corpusEmptyIntentIDs want_intent 允許為空的列：固定指令不經分類器（D9、D15）、規格只寫「低信心 → 反問卡」未指名意圖（W52）.
@@ -154,4 +158,88 @@ func TestCorpusSchema(t *testing.T) {
 			}
 		}
 	})
+}
+
+// corpusWeekWant [F1221-18] WK1–WK14 的固定內容（測試自己的字面副本，今天一律 2026-12-21；每欄逐列相等）.
+var corpusWeekWant = []struct{ id, text, intent, write string }{
+	{"WK1", "內湖這週天氣分析", "weather_query", "0 寫入;range=2026-12-21~2026-12-27;place=內湖"},
+	{"WK2", "士林跟內湖接下來天氣怎樣", "weather_query", "0 寫入;range=2026-12-21~>=2026-12-27;place=士林跟內湖"},
+	{"WK3", "這週末內湖天氣", "weather_query", "0 寫入;range=2026-12-26~2026-12-27;place=內湖"},
+	{"WK4", "週三內湖會下雨嗎", "weather_query", "0 寫入;range=2026-12-23~2026-12-23;place=內湖"},
+	{"WK5", "後天士林要帶傘嗎", "weather_query", "0 寫入;range=2026-12-23~2026-12-23;place=士林"},
+	{"WK6", "內湖明天天氣", "weather_query", "0 寫入;range=2026-12-22~2026-12-22;place=內湖"},
+	{"WK7", "那明天呢", "weather_query", "0 寫入;range=2026-12-22~2026-12-22;place=none"},
+	{"WK8", "那內湖明天呢", "weather_query", "0 寫入;range=2026-12-22~2026-12-22;place=內湖"},
+	{"WK9", "下個月內湖天氣", "weather_query", "0 寫入;range=2027-01-01~2027-01-31;place=內湖"},
+	{"WK10", "內湖天氣", "weather_query", "0 寫入;range=none;place=內湖"},
+	{"WK11", "今天內湖會下雨嗎", "weather_query", "0 寫入;range=none;place=內湖"},
+	{"WK12", "明天吃什麼", "ask_question", "0 寫入;range=none;place=none"},
+	{"WK13", "週三晚上跑步 30 分鐘", "chitchat", "0 寫入;range=none;place=none"},
+	{"WK14", "天氣好冷", "chitchat", "0 寫入;range=none;place=none"},
+}
+
+// corpusWeekRange 解析 want_write 的 range= 段：回傳 (from, to, lowerBound, none, ok).
+func corpusWeekRange(wantWrite string) (from, to string, lowerBound, none, ok bool) {
+	for _, part := range strings.Split(wantWrite, ";") {
+		v, found := strings.CutPrefix(part, "range=")
+		if !found {
+			continue
+		}
+		if v == "none" {
+			return "", "", false, true, true
+		}
+		f, rest, cut := strings.Cut(v, "~")
+		if !cut {
+			return "", "", false, false, false
+		}
+		t, lb := strings.CutPrefix(rest, ">=")
+		return f, t, lb, false, true
+	}
+	return "", "", false, false, false
+}
+
+// [F1221-18] TestCorpusWeekRows WK 列逐欄等於固定內容，want_write 的 range / place 寫法可解析、日期合法且 from ≤ to；WK12–WK14 是讀類的非天氣意圖.
+func TestCorpusWeekRows(t *testing.T) {
+	byID := map[string]map[string]string{}
+	for _, row := range loadCorpusRows(t) {
+		byID[row["id"]] = row
+	}
+	for _, w := range corpusWeekWant {
+		t.Run(w.id, func(t *testing.T) {
+			row, ok := byID[w.id]
+			if !ok {
+				t.Fatalf("corpus lacks %s", w.id)
+			}
+			if row["text"] != w.text || row["want_intent"] != w.intent || row["want_write"] != w.write ||
+				row["want_alt"] != "" || row["want_also_ask"] != "false" {
+				t.Errorf("%s = %v, want text %q intent %q write %q alt \"\" also_ask false", w.id, row, w.text, w.intent, w.write)
+			}
+			from, to, _, none, rangeOK := corpusWeekRange(row["want_write"])
+			if !rangeOK {
+				t.Fatalf("%s want_write %q has no parsable range=", w.id, row["want_write"])
+			}
+			if !none {
+				f, errF := time.Parse("2006-01-02", from)
+				e, errT := time.Parse("2006-01-02", to)
+				if errF != nil || errT != nil || f.After(e) {
+					t.Errorf("%s range %s~%s: dates must be valid and from <= to", w.id, from, to)
+				}
+			}
+			if !strings.Contains(row["want_write"], ";place=") {
+				t.Errorf("%s want_write %q lacks place=", w.id, row["want_write"])
+			}
+			spec, found := lookup(row["want_intent"])
+			if !found {
+				t.Fatalf("%s want_intent %q is not registered", w.id, row["want_intent"])
+			}
+			isWeather := row["want_intent"] == WeatherQuery
+			if n, _ := strconv.Atoi(strings.TrimPrefix(w.id, "WK")); n <= 11 {
+				if !isWeather {
+					t.Errorf("%s must be weather_query", w.id)
+				}
+			} else if isWeather || spec.Class != ClassRead {
+				t.Errorf("%s must be a non-weather read intent, got %q", w.id, row["want_intent"])
+			}
+		})
+	}
 }

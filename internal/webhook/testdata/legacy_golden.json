@@ -12157,5 +12157,117 @@
       "pending_state": ""
     },
     "override": ""
+  },
+  {
+    "id": "WK1",
+    "text": "內湖這週天氣分析",
+    "skip_reason": "一週分析無 AI 關閉退路行為",
+    "observed": null,
+    "expected": null,
+    "override": ""
+  },
+  {
+    "id": "WK2",
+    "text": "士林跟內湖接下來天氣怎樣",
+    "skip_reason": "一週分析無 AI 關閉退路行為",
+    "observed": null,
+    "expected": null,
+    "override": ""
+  },
+  {
+    "id": "WK3",
+    "text": "這週末內湖天氣",
+    "skip_reason": "一週分析無 AI 關閉退路行為",
+    "observed": null,
+    "expected": null,
+    "override": ""
+  },
+  {
+    "id": "WK4",
+    "text": "週三內湖會下雨嗎",
+    "skip_reason": "一週分析無 AI 關閉退路行為",
+    "observed": null,
+    "expected": null,
+    "override": ""
+  },
+  {
+    "id": "WK5",
+    "text": "後天士林要帶傘嗎",
+    "skip_reason": "一週分析無 AI 關閉退路行為",
+    "observed": null,
+    "expected": null,
+    "override": ""
+  },
+  {
+    "id": "WK6",
+    "text": "內湖明天天氣",
+    "skip_reason": "一週分析無 AI 關閉退路行為",
+    "observed": null,
+    "expected": null,
+    "override": ""
+  },
+  {
+    "id": "WK7",
+    "text": "那明天呢",
+    "skip_reason": "一週分析無 AI 關閉退路行為",
+    "observed": null,
+    "expected": null,
+    "override": ""
+  },
+  {
+    "id": "WK8",
+    "text": "那內湖明天呢",
+    "skip_reason": "一週分析無 AI 關閉退路行為",
+    "observed": null,
+    "expected": null,
+    "override": ""
+  },
+  {
+    "id": "WK9",
+    "text": "下個月內湖天氣",
+    "skip_reason": "一週分析無 AI 關閉退路行為",
+    "observed": null,
+    "expected": null,
+    "override": ""
+  },
+  {
+    "id": "WK10",
+    "text": "內湖天氣",
+    "skip_reason": "一週分析無 AI 關閉退路行為",
+    "observed": null,
+    "expected": null,
+    "override": ""
+  },
+  {
+    "id": "WK11",
+    "text": "今天內湖會下雨嗎",
+    "skip_reason": "一週分析無 AI 關閉退路行為",
+    "observed": null,
+    "expected": null,
+    "override": ""
+  },
+  {
+    "id": "WK12",
+    "text": "明天吃什麼",
+    "skip_reason": "一週分析無 AI 關閉退路行為",
+    "observed": null,
+    "expected": null,
+    "override": ""
+  },
+  {
+    "id": "WK13",
+    "text": "週三晚上跑步 30 分鐘",
+    "skip_reason": "一週分析無 AI 關閉退路行為",
+    "observed": null,
+    "expected": null,
+    "override": ""
+  },
+  {
+    "id": "WK14",
+    "text": "天氣好冷",
+    "skip_reason": "一週分析無 AI 關閉退路行為",
+    "observed": null,
+    "expected": null,
+    "override": ""
   }
 ]
