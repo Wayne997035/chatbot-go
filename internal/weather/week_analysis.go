@@ -13,7 +13,7 @@ import (
 	"unicode/utf8"
 )
 
-// 本檔是一週天氣分析 AI 請求與驗證；詳見 .implement/weekwx/contract.md.
+// 本檔是一週天氣分析 AI 請求與驗證.
 // internal/weather 不得 import internal/ai（import_guard_test.go），所以 AI 介面用自己的窄型別，由 webhook 端接 *ai.Router.
 
 // WeekCompleter 是 AI 的窄介面.

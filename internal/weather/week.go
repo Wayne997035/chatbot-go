@@ -12,7 +12,7 @@ import (
 	weatherstore "chatbot-go/internal/storage/database/weather"
 )
 
-// 本檔是一週天氣的逐日彙整與回覆組裝；型別與簽名見 .implement/weekwx/contract.md.
+// 本檔是一週天氣的逐日彙整與回覆組裝.
 // 一週資料只讀 WeatherForecast.Week，不讀 Elements / NextDays，也不呼叫氣象署.
 
 // weekTaipei 台灣時區（日期鍵與「今天」都用它）；載入失敗時用固定 +8.

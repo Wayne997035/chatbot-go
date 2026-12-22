@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// 本檔是 weather_query 日期範圍的跨 leaf 契約；詳見 .implement/weekwx/contract.md.
+// 本檔是 weather_query 的日期範圍參數：格式驗證、跨鍵檢查與取值.
 
 // weather_query 的日期範圍鍵名.
 const (
