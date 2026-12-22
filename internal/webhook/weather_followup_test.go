@@ -200,7 +200,7 @@ func followUpDateRangeWithoutLastPlace(t *testing.T) {
 
 func followUpIgnoresLastPlaceAfterChat(t *testing.T) {
 	seam := installWeekSeam(t, "不該出現")
-	f, c := weekFixture(t, intent.Decision{Intent: intent.Chitchat, Confidence: intent.ConfidenceHigh, Args: map[string]string{}})
+	f, c := weekFixture(t, &intent.Decision{Intent: intent.Chitchat, Confidence: intent.ConfidenceHigh, Args: map[string]string{}})
 	f.say(t, "內湖")
 	f.say(t, "士林夜市好吃嗎") // 取走「上一輪是天氣」標記；上次地點仍在
 	c.setRes(weekDecision(""))
@@ -287,14 +287,6 @@ func TestChatAboutWeatherDoesNotBringUpLastPlace(t *testing.T) {
 	}
 }
 
-// sendsToAI 說一句，回傳這句有沒有送意圖 AI 與回覆.
-func sendsToAI(t *testing.T, f *intentFixture, rec *promptRecorder, text string) (toAI bool, reply string) {
-	t.Helper()
-	before := len(rec.prompts)
-	reply = f.say(t, text)
-	return len(rec.prompts) != before, reply
-}
-
 // [F1221-19] 決策 8b12f88a：剛查完天氣說「那明天呢」不再回明天卡 → 一律送意圖分類；分類帶日期範圍（沒有地點）時，
 // 剛查完天氣才用上次查詢地點走一週分析（回覆文字內容由 B 與第三棒守；這裡驗送進去的請求與回覆 = 假 build 的訊息）.
 // 「那士林明天呢」換地點也送分類、不回今天卡. 聊了別的、沒查過天氣沒有上次地點可用；一次回好幾個地點沒有單一地點，NEVER 猜成更早查過的內湖.
@@ -324,13 +316,14 @@ func TestTomorrowFollowUpAfterWeather(t *testing.T) {
 	before := c.count()
 	reply := replyTextOf(t, f.say(t, "那士林明天呢"))
 	if req := seam.lastReq(t); c.count() != before+1 || len(req.Places) != 1 || req.Places[0].Label != "台北市 士林區" || strings.Contains(reply, "降雨機率") {
-		t.Errorf("「那士林明天呢」 must go to the classifier and analyse 士林: request=%+v reply=%s", req, reply)
+		t.Errorf("「那士林明天呢」 must go to the classifier and analyze 士林: request=%+v reply=%s", req, reply)
 	}
-	c.setRes(intent.Decision{Intent: intent.Chitchat, Confidence: intent.ConfidenceHigh, Args: map[string]string{}})
+	c.setRes(&intent.Decision{Intent: intent.Chitchat, Confidence: intent.ConfidenceHigh, Args: map[string]string{}})
 	f.say(t, "士林夜市好吃嗎")
 	c.setRes(weekDecision(""))
 	builds := seam.builds()
-	if f.say(t, "那明天呢"); seam.builds() != builds {
+	f.say(t, "那明天呢")
+	if seam.builds() != builds {
 		t.Error("after a chat turn the last place must not be used")
 	}
 	f.say(t, "內湖")
@@ -352,7 +345,7 @@ func TestTipFollowsTheDayItIsBasedOn(t *testing.T) {
 	if strings.Contains(card, "明天天氣預報") || strings.Contains(card, "10%") {
 		t.Errorf("the card is about today only:\n%s", card)
 	}
-	f.h = f.h.WithIntent(&aiT2Classifier{res: weekDecision("內湖")})
+	f.h = f.h.WithIntent(&aiT2Classifier{res: *weekDecision("內湖")})
 	reply := replyTextOf(t, f.say(t, "那內湖明天呢"))
 	if seam.builds() != 1 || reply != "分析" {
 		t.Errorf("tomorrow goes to the week analysis: builds=%d reply=%s", seam.builds(), reply)
@@ -481,7 +474,7 @@ func TestManyPlacesForgetFailureLeavesNoFollowUp(t *testing.T) {
 	mustContain(t, f.say(t, "中正區"), "台北市", "基隆市")
 	before := c.count()
 	if reply := f.say(t, "那明天呢"); c.count() != before+1 || seam.builds() != 0 || strings.Contains(reply, "內湖區") {
-		t.Errorf("the last place could not be forgotten: must not analyse 內湖, classifier=%d builds=%d: %s", c.count()-before, seam.builds(), reply)
+		t.Errorf("the last place could not be forgotten: must not analyze 內湖, classifier=%d builds=%d: %s", c.count()-before, seam.builds(), reply)
 	}
 }
 

@@ -391,8 +391,7 @@ func TestCountMissingWeek(t *testing.T) {
 	}
 	upserts := []weatherstore.WeatherForecast{
 		{ID: "null-week", City: "新北市", District: "E", Elements: elements, Week: nil, CreateTime: "2026-11-10 05:41:00"},
-		{ID: "with-week", City: "新北市", District: "F", Elements: elements, CreateTime: "2026-11-10 05:41:00",
-			Week: []weatherstore.ForecastElement{{ElementName: "MaxT", Value: "24"}}},
+		{ID: "with-week", City: "新北市", District: "F", Elements: elements, Week: []weatherstore.ForecastElement{{ElementName: "MaxT", Value: "24"}}, CreateTime: "2026-11-10 05:41:00"},
 	}
 	for i := range upserts {
 		if err := repo.Upsert(ctx, &upserts[i]); err != nil {

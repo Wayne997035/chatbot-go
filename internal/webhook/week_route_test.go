@@ -68,26 +68,26 @@ func (s *weekSeam) lastReq(t *testing.T) weather.WeekRequest {
 }
 
 // weekDecision 帶日期範圍的 weather_query；place 為空 = 沒有 place 鍵.
-func weekDecision(place string) intent.Decision {
+func weekDecision(place string) *intent.Decision {
 	args := map[string]string{"from": "2026-12-22", "to": "2026-12-28"}
 	if place != "" {
 		args["place"] = place
 	}
-	return intent.Decision{Intent: intent.WeatherQuery, Args: args, Confidence: intent.ConfidenceHigh}
+	return &intent.Decision{Intent: intent.WeatherQuery, Args: args, Confidence: intent.ConfidenceHigh}
 }
 
 // weekFixture 全台官方清單、每筆預報有明天時段、意圖分類換成假分類器（直接回 Decision，含 from/to）.
-func weekFixture(t *testing.T, res intent.Decision) (*intentFixture, *aiT2Classifier) {
+func weekFixture(t *testing.T, res *intent.Decision) (*intentFixture, *aiT2Classifier) {
 	t.Helper()
 	f := newFollowUpFixtureWith(t, &promptRecorder{answer: answerJSON("none", "", "low")}, true)
-	c := &aiT2Classifier{res: res}
+	c := &aiT2Classifier{res: *res}
 	f.h = f.h.WithIntent(c)
 	return f, c
 }
 
-func (c *aiT2Classifier) setRes(res intent.Decision) {
+func (c *aiT2Classifier) setRes(res *intent.Decision) {
 	c.mu.Lock()
-	c.res = res
+	c.res = *res
 	c.mu.Unlock()
 }
 
@@ -158,7 +158,7 @@ func TestWeekAnalysisRoute(t *testing.T) {
 	})
 	t.Run("without range keeps the weather card", func(t *testing.T) {
 		seam := installWeekSeam(t, "不該出現")
-		f, _ := weekFixture(t, intent.Decision{
+		f, _ := weekFixture(t, &intent.Decision{
 			Intent: intent.WeatherQuery, Args: map[string]string{"place": "內湖"}, Confidence: intent.ConfidenceHigh,
 		})
 		reply := f.say(t, "內湖天氣怎麼樣")
@@ -234,7 +234,7 @@ func TestWeekRouteLastPlaceOnlyAfterWeather(t *testing.T) {
 	})
 	t.Run("last place exists but previous turn was not weather", func(t *testing.T) {
 		seam := installWeekSeam(t, "ok")
-		f, c := weekFixture(t, intent.Decision{Intent: intent.Chitchat, Confidence: intent.ConfidenceHigh, Args: map[string]string{}})
+		f, c := weekFixture(t, &intent.Decision{Intent: intent.Chitchat, Confidence: intent.ConfidenceHigh, Args: map[string]string{}})
 		f.say(t, "內湖")
 		f.say(t, "士林夜市好吃嗎") // 聊別的：取走「上一輪是天氣」標記，上次地點還在
 		c.setRes(weekDecision(""))

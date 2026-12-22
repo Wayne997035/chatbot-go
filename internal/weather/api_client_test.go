@@ -459,12 +459,12 @@ func TestCWAElementValueDecodesMaxMinTemperature(t *testing.T) {
 }
 
 // weekPeriod 一週資料的一個 12 小時時段（以 hour 當天 06:00 起算的第 n 段，EndTime = StartTime + 12 小時）.
-func weekPeriod(n int, ev models.CWAElementValue) models.CWATime {
+func weekPeriod(n int, ev *models.CWAElementValue) models.CWATime {
 	start := time.Date(2024, 1, 15, 6, 0, 0, 0, time.FixedZone("CST", 8*3600)).Add(time.Duration(n) * 12 * time.Hour)
 	return models.CWATime{
 		StartTime:    start.Format(time.RFC3339),
 		EndTime:      start.Add(12 * time.Hour).Format(time.RFC3339),
-		ElementValue: []models.CWAElementValue{ev},
+		ElementValue: []models.CWAElementValue{*ev},
 	}
 }
 
@@ -472,7 +472,7 @@ func weekPeriod(n int, ev models.CWAElementValue) models.CWATime {
 func TestExtractWeek(t *testing.T) {
 	cst := time.FixedZone("CST", 8*3600)
 	now := time.Date(2024, 1, 15, 18, 0, 0, 0, cst) // 第 0 段（06:00-18:00）EndTime 恰等於 now
-	pop := func(v string) models.CWAElementValue { return models.CWAElementValue{ProbabilityOfPrecipitation: v} }
+	pop := func(v string) *models.CWAElementValue { return &models.CWAElementValue{ProbabilityOfPrecipitation: v} }
 
 	many := make([]models.CWATime, 0, 20)
 	for i := 1; i <= 17; i++ {
@@ -532,7 +532,7 @@ func TestExtractWeek(t *testing.T) {
 		{
 			name: "includes max temperature",
 			input: []models.CWAWeatherElement{{ElementName: "最高溫度", Time: []models.CWATime{
-				weekPeriod(1, models.CWAElementValue{MaxTemperature: "24"}),
+				weekPeriod(1, &models.CWAElementValue{MaxTemperature: "24"}),
 			}}},
 			check: func(t *testing.T, got []weatherstore.ForecastElement) {
 				if len(got) != 1 || got[0].ElementName != "MaxT" || got[0].Value != "24" {
@@ -543,7 +543,7 @@ func TestExtractWeek(t *testing.T) {
 		{
 			name: "includes min temperature",
 			input: []models.CWAWeatherElement{{ElementName: "最低溫度", Time: []models.CWATime{
-				weekPeriod(1, models.CWAElementValue{MinTemperature: "15"}),
+				weekPeriod(1, &models.CWAElementValue{MinTemperature: "15"}),
 			}}},
 			check: func(t *testing.T, got []weatherstore.ForecastElement) {
 				if len(got) != 1 || got[0].ElementName != "MinT" || got[0].Value != "15" {
@@ -574,7 +574,7 @@ func TestExtractWeek(t *testing.T) {
 		{
 			name: "unparseable EndTime skipped",
 			input: []models.CWAWeatherElement{{ElementName: "12小時降雨機率", Time: []models.CWATime{
-				{StartTime: "2024-01-16T06:00:00+08:00", EndTime: "garbage", ElementValue: []models.CWAElementValue{pop("30")}},
+				{StartTime: "2024-01-16T06:00:00+08:00", EndTime: "garbage", ElementValue: []models.CWAElementValue{*pop("30")}},
 			}}},
 			check: func(t *testing.T, got []weatherstore.ForecastElement) {
 				if len(got) != 0 {
@@ -607,9 +607,9 @@ func TestFetchAndStoreStoresWeek(t *testing.T) {
 	resp := models.CWAResponse{Success: "true", Records: models.CWARecords{Locations: []models.CWALocations{{
 		LocationsName: "臺北市",
 		Location: []models.CWALocation{{LocationName: "內湖區", WeatherElement: []models.CWAWeatherElement{
-			{ElementName: "12小時降雨機率", Time: []models.CWATime{weekPeriod(0, models.CWAElementValue{ProbabilityOfPrecipitation: "10"})}},
-			{ElementName: "最高溫度", Time: []models.CWATime{weekPeriod(0, models.CWAElementValue{MaxTemperature: "24"})}},
-			{ElementName: "最低溫度", Time: []models.CWATime{weekPeriod(0, models.CWAElementValue{MinTemperature: "15"})}},
+			{ElementName: "12小時降雨機率", Time: []models.CWATime{weekPeriod(0, &models.CWAElementValue{ProbabilityOfPrecipitation: "10"})}},
+			{ElementName: "最高溫度", Time: []models.CWATime{weekPeriod(0, &models.CWAElementValue{MaxTemperature: "24"})}},
+			{ElementName: "最低溫度", Time: []models.CWATime{weekPeriod(0, &models.CWAElementValue{MinTemperature: "15"})}},
 		}}},
 	}}}}
 	body, err := json.Marshal(resp)

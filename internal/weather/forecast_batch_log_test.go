@@ -112,13 +112,13 @@ func TestFetchAndProcessLogsWeekMinMaxMissing(t *testing.T) {
 	t.Cleanup(func() { forecastNow = oldNow })
 
 	pop := models.CWAWeatherElement{ElementName: "12小時降雨機率", Time: []models.CWATime{
-		weekPeriod(0, models.CWAElementValue{ProbabilityOfPrecipitation: "10"}),
+		weekPeriod(0, &models.CWAElementValue{ProbabilityOfPrecipitation: "10"}),
 	}}
 	maxT := models.CWAWeatherElement{ElementName: "最高溫度", Time: []models.CWATime{
-		weekPeriod(0, models.CWAElementValue{MaxTemperature: "24"}),
+		weekPeriod(0, &models.CWAElementValue{MaxTemperature: "24"}),
 	}}
 	minT := models.CWAWeatherElement{ElementName: "最低溫度", Time: []models.CWATime{
-		weekPeriod(0, models.CWAElementValue{MinTemperature: "15"}),
+		weekPeriod(0, &models.CWAElementValue{MinTemperature: "15"}),
 	}}
 	resp := models.CWAResponse{Success: "true", Records: models.CWARecords{Locations: []models.CWALocations{{
 		LocationsName: "臺北市",
