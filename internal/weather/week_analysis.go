@@ -143,7 +143,8 @@ func checkWeekSentence(label, text string, in *WeekAnalysisInput) error {
 	if err := checkWeekText(label, text); err != nil {
 		return err
 	}
-	if slices.ContainsFunc(in.Days, func(d DayForecast) bool { return mayRain(&d) }) && deniesRain(text) {
+	lowPoP := strings.HasPrefix(weekRainLead(in.Days), lowPoPLead)
+	if slices.ContainsFunc(in.Days, func(d DayForecast) bool { return mayRain(&d) }) && deniesRain(text, lowPoP) {
 		return fmt.Errorf("C6: %s denies rain although a day may be rainy", label)
 	}
 	return nil

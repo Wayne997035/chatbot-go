@@ -15,8 +15,9 @@ import (
 
 const (
 	weekTextMaxRunes = 60
-	// weekPunctuation 句子裡除了漢字以外准許的字元；刻意不含半形與全形句點、斜線、@（網址、帳號）.
-	weekPunctuation = " ，。、；：！？（）「」『』“”‘’～—…,!?:;()~-"
+	lowPoPLead       = "降雨機率都不高"
+	// weekPunctuation 句子裡除了漢字以外准許的字元；刻意不含半形與全形句點、@（網址、帳號）.
+	weekPunctuation = " ，。、；：！？（）「」『』“”‘’～—…,!?:;()~-/／\u3000"
 )
 
 var (
@@ -24,10 +25,11 @@ var (
 	weekLatinWords = strings.NewReplacer("UV", "", "T恤", "", "T 恤", "", "POLO衫", "", "POLO 衫", "")
 	// weekNeutral 含有日子字樣、但不是在講日子的常用詞；比對前先換掉.
 	weekNeutral = strings.NewReplacer(
+		"下一週中", "下一週", "上一週中", "上一週", "下一周中", "下一周", "上一周中", "上一周",
 		"本週中午", "中午", "這週中午", "中午", "整週中午", "中午", "一週中", "", "本周中午", "中午", "這周中午", "中午", "整周中午", "中午", "一周中", "",
-		"前半小時", "", "後半小時", "", "前半夜", "夜", "後半夜", "夜", "清明", "",
-		"不如今", "不如今", "假如今", "假如今", "比如今", "比如今", "例如今", "例如今", "如今", "", "說明", "", "早上", "早", "晚上", "晚", "路上", "路",
-		"避免", "避", "以免", "以", "難免", "難",
+		"週間歇", "間歇", "周間歇", "間歇", "周邊", "附近", "週邊", "附近",
+		"前半小時", "", "後半小時", "", "前半夜", "夜", "後半夜", "夜", "清明", "", "黎明", "清早", "透明", "",
+		"避免", "避", "以免", "以", "難免", "難", "不可以不帶", "要帶", "免得", "以", "免不了", "難", "為免", "為", "不可不帶", "要帶",
 	)
 	// weekDayWords 指到某一天或某幾天的字詞（星期、第幾天、上下週另外判）；不收「前天」（「目前天氣」會被誤擋）.
 	weekDayWords = []string{
@@ -38,18 +40,30 @@ var (
 	reWeekday   = regexp.MustCompile(`(?:週|周|星期|禮拜)([一二三四五六日天])`)
 	reWeekShift = regexp.MustCompile(`[上下][個一]?(?:週|周|星期|禮拜)`)
 	reDayCount  = regexp.MustCompile(`(?:第[一二三四五六七八九十]+|最後一|[二三四五六七八九十兩]個?)[天日]`)
-	// reWordNumber 中文數字加單位（七成、十幾度、二十二號）.
-	reWordNumber = regexp.MustCompile(`[一二三四五六七八九十百兩廿卅幾零]多?(?:成|度|%|％|級|分之|號|月)|(?:[二三四五六七八九十廿卅幾]|[十廿卅]一)日|[攝華]氏[零一二三四五六七八九十百兩廿卅]|過半`)
-	// reNoRain、reNoUmbrella 有雨的時候不得說沒有雨、不用帶傘.
-	reNoRain     = regexp.MustCompile(`(?:不太?會|不|沒有?|無)(?:再|什麼|下|降|有)*雨`)
-	reNoUmbrella = regexp.MustCompile(`(?:不太?用|不必|不太?需要?|無需|無須|免)(?:再|特別|準備|攜帶|帶|撐|擔心|下)*(?:傘|雨)|可以不帶傘|傘(?:不用帶|不必帶|(?:可以|可)收(?:起|進包|了))`)
-	// reNotADenial 含有「沒有雨」字樣、但不是在說不會下雨（不管有沒有下雨、帶把傘就不用擔心下雨、趁沒下雨、不下雨就去散步）.
-	reNotADenial = regexp.MustCompile(`(?:有沒有|下不)下?雨|(?:傘|雨衣|雨具)[，,]?就(?:不用|不必)擔心(?:下雨|淋雨|淋濕)` +
-		`|趁(?:著|現在)?(?:沒有?|不|還沒)下?雨|(?:^|[，,、。；;！!])(?:不|沒有?)下雨就`)
-	// dryMomentTails 接在「沒有雨」後面時講的是時段或雨具（趁無雨時段、不下雨的日子、沒有雨具），不是否認下雨.
-	dryMomentTails = []string{"的話", "時", "的時", "空檔", "的空檔", "的日子", "具", "傘"}
-	// ifWords 接在「沒有雨」前面時是條件句（若不下雨可安排散步），不是否認下雨.
-	ifWords = []string{"若是", "如果是", "就算", "即使", "若", "如果", "要是", "假如", "只要"}
+	// reWordNumber 中文數字加單位（七成、十幾度、二十二號、十一點）與連續的中文數字（電話號碼）.
+	reWordNumber = regexp.MustCompile(`[一二三四五六七八九十百兩廿卅幾零]多?(?:成|度|%|％|級|分之|號|月)|(?:[二三四五六七八九十廿卅幾]|[十廿卅]一)日|(?:[二三四五六七八九十兩]|十一)點|` +
+		`[零〇一二三四五六七八九十]{4,}|[攝華]氏[零一二三四五六七八九十百兩廿卅]|過半`)
+	// 有雨的時候不得說沒有雨、不用帶傘，也不得說整段都放晴；逐個子句比對（reClause）.
+	reClause = regexp.MustCompile(`[，,、。；;：:！!？?]`)
+	// reCondition 子句裡有這些詞就是在講條件或時段（若當天沒下雨、只要不下雨、趁沒下雨、等雨停、不管有沒有下雨），不是否認下雨.
+	reCondition = regexp.MustCompile(`若|如果|要是|假如|只要|即使|即便|就算|除非|不管|無論|不論|有沒有|有無|下不下|趁|等(?:到|沒|不|雨|天)|^(?:沒有?|不|無)(?:下|降)?雨就`)
+	reNoRain    = regexp.MustCompile(`(?:不太?(?:會|可能|容易)?|不[大易]會?|沒有?|無)(?:再|什麼|明顯|任何|遇到|下|降|有)*雨`)
+	reNoGear    = regexp.MustCompile(`(?:不用|不必|不太?需要?|無需|無須|免|沒有?必要|用不到|用不著|可以?不帶).{0,6}(?:傘|雨具)|` +
+		`不帶(?:傘|雨具)(?:出門)?也(?:沒|可|行|無)|可以把(?:雨)?(?:傘|雨具)收|` +
+		`(?:傘|雨具)[^，]{0,4}(?:(?:不用|不必|不需要?|免)(?:帶|準備|攜帶)|(?:可以|可|就)收(?:起|進包|了)|放家)`)
+	// reRaincoat 穿雨衣所以不撐傘，不是叫人不用帶雨具.
+	reRaincoat = regexp.MustCompile(`(?:雨衣|防潑水|防水)[^。；]{0,8}(?:不用|不必|免)撐傘|(?:不用|不必)撐傘[，,]?(?:改|就)?穿雨衣`)
+	// reNoWorry 叫人不用擔心下雨；整句有做法（reRainPlan）時是正常建議.
+	reNoWorry  = regexp.MustCompile(`(?:不用|不必|不需要?|無需|無須)(?:再|太|特別)*擔心(?:會)?[下淋降]?雨`)
+	reRainPlan = regexp.MustCompile(`室內|傘|雨衣|雨具|雨鞋|雨靴|防水`)
+	reAllDry   = regexp.MustCompile(`(?:整週|這週|本週|這幾天|每天|天天|全程)(?:的|天氣|都|很|會|是|持續)*(?:放晴|晴)`)
+	// reLowPoP 說降雨機率低；程式自己就寫「降雨機率都不高」時，跟著講不算矛盾.
+	reLowPoP = regexp.MustCompile(`降雨(?:機率|機會)(?:都|很|偏|較|會)*(?:低|不高)`)
+	// dryMomentTails 接在「沒有雨」後面時講的是時段、做法或雨具（無雨的早晨、沒下雨再出門、沒有雨具），不是否認下雨.
+	dryMomentTails = []string{
+		"的話", "時", "的時", "空檔", "的空檔", "的日子", "日", "的早晨", "的早上", "的上午", "的中午", "的午後", "的下午", "的傍晚", "的晚上",
+		"再", "後", "具", "傘", "衣的", "衣就", "鞋",
+	}
 	// blanketWords 接在「沒有雨」前面時是整段期間的斷言（整週都是無雨的日子），後面接時段詞也算否認.
 	blanketWords = []string{"都", "都是", "皆", "皆是", "全是", "整週", "天天"}
 	// stillAfter 這些詞後面的「後天」仍是後天（不過後天有雨）.
@@ -57,7 +71,7 @@ var (
 	// wholeWeekTails 「這週」「整週」後面接這些詞時，「天」「日」「一」屬於後面的詞（這週天氣、本週日夜溫差、這週一直），不是星期幾.
 	wholeWeekTails = []string{
 		"天氣", "天天", "天空", "天色", "天晴", "天熱", "天冷", "天涼", "天乾", "天候", "日夜", "日間", "日照", "日光", "日曬", "日溫差",
-		"一直", "一定", "一片", "一律", "一樣", "一件", "一整", "一路",
+		"一直", "一定", "一片", "一律", "一樣", "一件", "一整", "一路", "一起", "一般",
 	}
 )
 
@@ -96,7 +110,7 @@ func namesWeekday(text string) bool {
 		whole := strings.ContainsRune("這本整一個", before)
 		rest := text[loc[2]:]
 		sunday := strings.HasPrefix(rest, "天天氣") && !strings.HasPrefix(rest, "天天氣溫")
-		if whole && !sunday && hasAnyPrefix(rest, wholeWeekTails) {
+		if strings.HasPrefix(rest, "一次") || whole && !sunday && hasAnyPrefix(rest, wholeWeekTails) { // 每週一次
 			continue
 		}
 		return true
@@ -122,7 +136,7 @@ func namesDayAfterTomorrow(text string) bool {
 		}
 		// 前一字讓「後」屬於前面的詞（雨後天晴、午後日照）；或後面是「天氣」（「後天氣溫」除外）、「日常」.
 		weather := strings.HasPrefix(after, "天氣") && !strings.HasPrefix(after, "天氣溫")
-		if !strings.ContainsRune("雨午之晴過停晚夜晨落班動飯以然隨往而稍", prev) && !weather && !strings.HasPrefix(after, "日常") {
+		if !strings.ContainsRune("雨午之晴過停晚夜晨早落班動飯汗以然隨往而稍", prev) && !weather && !strings.HasPrefix(after, "日常") {
 			return true
 		}
 	}
@@ -136,15 +150,36 @@ func hasAnySuffix(s string, suffixes []string) bool {
 	return slices.ContainsFunc(suffixes, func(p string) bool { return strings.HasSuffix(s, p) })
 }
 
-// deniesRain 文字說不會下雨或不用帶傘；「趁無雨時段」「若不下雨」這種只講某個時段或條件的不算.
-func deniesRain(text string) bool {
-	text = reNotADenial.ReplaceAllString(weekNeutral.Replace(strings.Join(strings.Fields(text), "")), "")
-	if reNoUmbrella.MatchString(text) {
+// deniesRain 文字說不會下雨或不用帶傘；條件句與只講某個時段的不算. lowPoPPrinted = 程式自己寫了「降雨機率都不高」.
+func deniesRain(text string, lowPoPPrinted bool) bool {
+	text = weekNeutral.Replace(strings.Join(strings.Fields(text), ""))
+	text = reRaincoat.ReplaceAllString(text, "雨衣")
+	if reNoWorry.MatchString(text) && !reRainPlan.MatchString(text) {
 		return true
 	}
-	for _, loc := range reNoRain.FindAllStringIndex(text, -1) {
-		before, after := text[:loc[0]], text[loc[1]:]
-		if !hasAnySuffix(before, ifWords) && (hasAnySuffix(before, blanketWords) || !hasAnyPrefix(after, dryMomentTails)) {
+	return slices.ContainsFunc(reClause.Split(text, -1), func(clause string) bool {
+		if reNoGear.MatchString(clause) {
+			return true
+		}
+		return !reCondition.MatchString(clause) && (claimsDry(reAllDry, clause) ||
+			!lowPoPPrinted && claimsDry(reLowPoP, clause) || claimsNoRain(clause))
+	})
+}
+
+// claimsNoRain 子句說沒有雨；「無雨的早晨」「沒下雨再出門」不算，「整週都是無雨的日子」算.
+func claimsNoRain(clause string) bool {
+	for _, loc := range reNoRain.FindAllStringIndex(clause, -1) {
+		if hasAnySuffix(clause[:loc[0]], blanketWords) || !hasAnyPrefix(clause[loc[1]:], dryMomentTails) {
+			return true
+		}
+	}
+	return false
+}
+
+// claimsDry 子句說整段都放晴或降雨機率低；「降雨機率低的時段」不算.
+func claimsDry(re *regexp.Regexp, clause string) bool {
+	for _, loc := range re.FindAllStringIndex(clause, -1) {
+		if !hasAnyPrefix(clause[loc[1]:], []string{"的", "時"}) {
 			return true
 		}
 	}
@@ -193,7 +228,7 @@ func weekRainLead(days []DayForecast) string {
 	case known == 0:
 		return ""
 	case len(rainy) == 0:
-		return "降雨機率都不高" + popCoverage(days) + "。"
+		return lowPoPLead + popCoverage(days) + "。"
 	case len(rainy) == len(days) && len(days) > 1:
 		return "每天都有雨。"
 	}

@@ -91,7 +91,7 @@ func TestLiveWeekAnalysis(t *testing.T) {
 	} {
 		var msgs []string
 		for attempt := range 3 {
-			ai := &liveWeekAI{inner: NewRouterWeekCompleter(r)}
+			ai := &liveWeekAI{t: t, inner: NewRouterWeekCompleter(r)}
 			ctx, cancel := context.WithTimeout(context.Background(), weekAnalysisTimeout)
 			msgs = weather.BuildWeekReply(ctx, ai, &weather.WeekRequest{
 				Places: tc.places, Now: now, From: tc.from, To: tc.to, UserText: tc.text,
@@ -128,6 +128,7 @@ func TestLiveWeekAnalysis(t *testing.T) {
 
 // liveWeekAI 記下有沒有任何模型真的回答過（限流與逾時不算回答）.
 type liveWeekAI struct {
+	t        *testing.T
 	inner    weather.WeekCompleter
 	answered bool
 }
@@ -135,7 +136,11 @@ type liveWeekAI struct {
 func (a *liveWeekAI) CompleteJSON(ctx context.Context, system, prompt string, accept func(string) bool) (string, bool) {
 	return a.inner.CompleteJSON(ctx, system, prompt, func(text string) bool {
 		a.answered = true
-		return accept(text)
+		if !accept(text) {
+			a.t.Logf("被擋的回答（原因見上一行 log）：%s", text) // 夾具資料，不含使用者內容
+			return false
+		}
+		return true
 	})
 }
 
