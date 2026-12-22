@@ -235,7 +235,7 @@ func weekPromptDay(d *DayForecast) string {
 	return strings.Join(parts, " ")
 }
 
-// analyzeWeek [F1221-10] 只在至少一個地點有印出的天時呼叫 AI 一次；回傳 block 索引 → 分析；AI 不可用或輸出不合格回 nil（程式摘要）.
+// analyzeWeek [F1221-10] 只在至少一個地點有印出的天時呼叫 AI 一次；回傳 block 索引 → 分析；沒有 AI 句子可用的地點不在 map 裡.
 func analyzeWeek(ctx context.Context, ai WeekCompleter, req *WeekRequest, today string, blocks []weekBlock) map[int]*PlaceAnalysis {
 	var inputs []WeekAnalysisInput
 	var idx []int
@@ -276,7 +276,7 @@ func analyzeWeek(ctx context.Context, ai WeekCompleter, req *WeekRequest, today 
 	return out
 }
 
-// validWeekSentences 回答裡合格的句子（id → 分析，不合格的句子清成空字串）與合格的句數；整份解不開回 nil，重複的 id、沒有一句合格的地點都不取.
+// validWeekSentences 回答裡合格的句子（id → 分析，不合格的句子清成空字串）與合格的句數；整份解不開回 nil，重複的 id 不取.
 func validWeekSentences(raw string, inputs []WeekAnalysisInput) (valid map[string]*PlaceAnalysis, n int) {
 	places, err := decodeWeekPlaces(raw)
 	if err != nil {
@@ -292,18 +292,14 @@ func validWeekSentences(raw string, inputs []WeekAnalysisInput) (valid map[strin
 			if places[i].ID != inputs[k].ID || count[places[i].ID] != 1 {
 				continue
 			}
-			kept := 0
 			for _, s := range places[i].sentences() {
 				if checkWeekSentence(s.label, *s.text, &inputs[k]) != nil {
 					*s.text = ""
 					continue
 				}
-				kept++
+				n++
 			}
-			if kept > 0 {
-				out[inputs[k].ID] = &places[i]
-				n += kept
-			}
+			out[inputs[k].ID] = &places[i]
 		}
 	}
 	return out, n

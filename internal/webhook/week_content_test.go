@@ -270,7 +270,7 @@ func TestWeekReplyContentDataGaps(t *testing.T) {
 	}
 }
 
-// [F1221-22][V9] AI 不可用（回不可用、沒接、額度用完）：程式摘要照回，不說沒資料.
+// [F1221-22][V9] AI 不可用（回不可用、沒接、額度用完）：每日行與程式寫的「下雨」「最適合出門」照回，不說沒資料.
 func TestWeekReplyContentAIFallback(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -298,8 +298,8 @@ func TestWeekReplyContentAIFallback(t *testing.T) {
 			tc.setup(t, f, ai)
 			f.say(t, "內湖明天天氣")
 			msg := weekContentOnly(t, f)
-			mustContain(t, msg.Text, "12/22(二)天氣:", "12/22(二) 陰短暫雨 16-20°C 降雨70%")
-			for _, ban := range []string{"下雨:", "我這邊沒有", "無法"} {
+			mustContain(t, msg.Text, "12/22(二)天氣:", "12/22(二) 陰短暫雨 16-20°C 降雨70%", "下雨:週二。\n最適合出門:沒有特別適合的日子。")
+			for _, ban := range []string{"穿著:", "戶外運動:", "我這邊沒有", "無法"} {
 				if strings.Contains(msg.Text, ban) {
 					t.Errorf("reply must not contain %q:\n%s", ban, msg.Text)
 				}

@@ -272,6 +272,9 @@ func wkAdviceTail(rain, best string) string {
 	return "\n下雨:" + rain + "有雨記得帶傘\n最適合出門:" + best + "降雨較低適合出門\n穿著:早晚偏涼加件外套\n戶外運動:紫外線偏弱不用特別防曬"
 }
 
+// wkNoAITail 沒有 AI 的句子時只剩程式寫的兩行.
+func wkNoAITail(rain, best string) string { return "\n下雨:" + rain + "\n最適合出門:" + best }
+
 func wkReq(f *weatherstore.WeatherForecast, now, from, to string) *WeekRequest {
 	return &WeekRequest{Places: []WeekPlace{{Label: "台北市 內湖區", Forecast: f}}, Now: wkTimeMust(now), From: from, To: to, UserText: "分析內湖這週天氣"}
 }
@@ -308,7 +311,7 @@ func TestBuildWeekReplyLayout(t *testing.T) {
 		{
 			name: "min equals max",
 			req:  wkReq(wkRows(wkRow{"2026-12-22", "陰", "20", "20", "70"}), wkNow, "2026-12-22", "2026-12-22"),
-			want: "台北市 內湖區\n12/22(二)天氣:\n12/22(二) 陰 20°C 降雨70%",
+			want: "台北市 內湖區\n12/22(二)天氣:\n12/22(二) 陰 20°C 降雨70%" + wkNoAITail("週二。", "沒有特別適合的日子。"),
 		},
 		{
 			name: "no PoP",
@@ -318,25 +321,26 @@ func TestBuildWeekReplyLayout(t *testing.T) {
 		{
 			name: "no Wx",
 			req:  wkReq(wkRows(wkRow{"2026-12-22", "", "16", "20", "70"}), wkNow, "2026-12-22", "2026-12-22"),
-			want: "台北市 內湖區\n12/22(二)天氣:\n12/22(二) 16-20°C 降雨70%",
+			want: "台北市 內湖區\n12/22(二)天氣:\n12/22(二) 16-20°C 降雨70%" + wkNoAITail("週二。", "沒有特別適合的日子。"),
 		},
 		{
 			name: "no temperature when only one side exists",
 			req:  wkReq(wkRows(wkRow{"2026-12-22", "陰", "16", "", "70"}), wkNow, "2026-12-22", "2026-12-22"),
-			want: "台北市 內湖區\n12/22(二)天氣:\n12/22(二) 陰 降雨70%",
+			want: "台北市 內湖區\n12/22(二)天氣:\n12/22(二) 陰 降雨70%" + wkNoAITail("週二。", "沒有特別適合的日子。"),
 		},
 		{
 			name: "from earlier than the first data day and not in the past",
 			req: wkReq(wkRows(wkRow{"2026-12-23", "多雲", "15", "21", "30"}, wkRow{"2026-12-27", "多雲", "15", "23", "20"}),
 				mon, "2026-12-21", "2026-12-27"),
-			want: "台北市 內湖區\n12/23(三)~12/27(日)天氣:\n12/23(三) 多雲 15-21°C 降雨30%\n12/27(日) 多雲 15-23°C 降雨20%",
+			want: "台北市 內湖區\n12/23(三)~12/27(日)天氣:\n12/23(三) 多雲 15-21°C 降雨30%\n12/27(日) 多雲 15-23°C 降雨20%" +
+				wkNoAITail("降雨機率都不高。", "週日。"),
 		},
 		{
 			name: "to later than the last data day",
 			req: wkReq(wkRows(wkRow{"2026-12-26", "晴", "14", "22", "0"}, wkRow{"2026-12-27", "多雲", "15", "23", "20"}),
 				wkNow, "2026-12-26", "2026-12-29"),
 			want: "台北市 內湖區\n12/26(六)~12/27(日)天氣:\n12/26(六) 晴 14-22°C 降雨0%\n12/27(日) 多雲 15-23°C 降雨20%\n" +
-				"12/28 之後的預報還沒有，目前只到 12/27(日)",
+				"12/28 之後的預報還沒有，目前只到 12/27(日)" + wkNoAITail("降雨機率都不高。", "週六。"),
 		},
 	}
 	for _, tt := range tests {
@@ -433,11 +437,12 @@ func TestBuildWeekReplyFallbackSummary(t *testing.T) {
 			if len(got) != 1 {
 				t.Fatalf("want 1 message, got %q", got)
 			}
-			want := "台北市 內湖區\n12/22(二)~12/23(三)天氣:\n12/22(二) 陰短暫雨 16-20°C 降雨70%\n12/23(三) 多雲 15-21°C 降雨30%"
+			want := "台北市 內湖區\n12/22(二)~12/23(三)天氣:\n12/22(二) 陰短暫雨 16-20°C 降雨70%\n12/23(三) 多雲 15-21°C 降雨30%" +
+				wkNoAITail("週二。", "週三。")
 			if got[0] != want {
 				t.Errorf("summary = %q, want %q", got[0], want)
 			}
-			for _, bad := range []string{"下雨:", "我這邊沒有", "無法", "暫時"} {
+			for _, bad := range []string{"穿著:", "戶外運動:", "我這邊沒有", "無法", "暫時"} {
 				if strings.Contains(got[0], bad) {
 					t.Errorf("summary must not contain %q: %q", bad, got[0])
 				}
@@ -609,10 +614,11 @@ func TestWeekClipPastDays(t *testing.T) {
 	})
 	open := "12/21(一)到12/22(二)已經過了，以下是今天到12/27(日)\n"
 	title := "台北市 內湖區\n12/23(三)~12/27(日)天氣:\n" + strings.Join(wkFullWeekLines[2:], "\n")
+	noAI := wkNoAITail("週四。", "週六。")
 	t.Run("from in the past is clipped to today with one opening line", func(t *testing.T) {
 		got := BuildWeekReply(context.Background(), nil, wkReq(full, wed, "2026-12-21", "2026-12-27"))
-		if len(got) != 1 || got[0] != open+title {
-			t.Errorf("got %q\nwant %q", got, open+title)
+		if len(got) != 1 || got[0] != open+title+noAI {
+			t.Errorf("got %q\nwant %q", got, open+title+noAI)
 		}
 		if n := strings.Count(got[0], "°C"); n != 5 {
 			t.Errorf("want 5 daily lines from today, got %d", n)
@@ -620,20 +626,20 @@ func TestWeekClipPastDays(t *testing.T) {
 	})
 	t.Run("from is yesterday", func(t *testing.T) {
 		got := BuildWeekReply(context.Background(), nil, wkReq(full, wed, "2026-12-22", "2026-12-27"))
-		want := "12/22(二)已經過了，以下是今天到12/27(日)\n" + title
+		want := "12/22(二)已經過了，以下是今天到12/27(日)\n" + title + noAI
 		if len(got) != 1 || got[0] != want {
 			t.Errorf("got %q\nwant %q", got, want)
 		}
 	})
 	t.Run("from equals today has no opening line", func(t *testing.T) {
 		got := BuildWeekReply(context.Background(), nil, wkReq(full, wed, "2026-12-23", "2026-12-27"))
-		if len(got) != 1 || got[0] != title {
-			t.Errorf("got %q\nwant %q", got, title)
+		if len(got) != 1 || got[0] != title+noAI {
+			t.Errorf("got %q\nwant %q", got, title+noAI)
 		}
 	})
 	t.Run("opening line ends at the last day that has data", func(t *testing.T) {
 		got := BuildWeekReply(context.Background(), nil, wkReq(full, wed, "2026-12-21", "2027-01-05"))
-		want := open + title + "\n12/28 之後的預報還沒有，目前只到 12/27(日)"
+		want := open + title + "\n12/28 之後的預報還沒有，目前只到 12/27(日)" + noAI
 		if len(got) != 1 || got[0] != want {
 			t.Errorf("got %q\nwant %q", got, want)
 		}
@@ -641,8 +647,8 @@ func TestWeekClipPastDays(t *testing.T) {
 	t.Run("opening line stays when the AI fails", func(t *testing.T) {
 		ai := &fakeWeekAI{ok: false}
 		got := BuildWeekReply(context.Background(), ai, wkReq(full, wed, "2026-12-21", "2026-12-27"))
-		if len(got) != 1 || got[0] != open+title || ai.calls != 1 {
-			t.Errorf("got %q (calls %d)\nwant %q", got, ai.calls, open+title)
+		if len(got) != 1 || got[0] != open+title+noAI || ai.calls != 1 {
+			t.Errorf("got %q (calls %d)\nwant %q", got, ai.calls, open+title+noAI)
 		}
 	})
 	t.Run("opening line stays when the AI succeeds", func(t *testing.T) {
@@ -877,12 +883,13 @@ func TestAnalysisStaysWithItsPlace(t *testing.T) {
 			t.Errorf("the program's own rain sentence and the other three stay: %q", got)
 		}
 	})
-	t.Run("a place without a single valid sentence shows its daily lines only", func(t *testing.T) {
+	t.Run("a place without a single valid sentence keeps the two lines the program writes", func(t *testing.T) {
 		bad := strings.ReplaceAll(wkNamedAnalysis(t, "p1", "p2"), "甲地", "週二甲地")
 		got := BuildWeekReply(context.Background(), &fakeWeekAI{candidates: []string{bad}}, wkTwoPlaces(wkFullWeek(), wkFullWeek(), wkNow, from, to))
 		parts := strings.Split(strings.Join(got, weekPlaceSep), weekPlaceSep)
-		if len(parts) != 2 || strings.Contains(parts[0], "下雨:") || strings.Contains(parts[0], "甲地") || strings.Count(parts[1], "乙地") != 4 {
-			t.Errorf("want daily lines only for the first place: %q", got)
+		if len(parts) != 2 || !strings.HasSuffix(parts[0], wkNoAITail("週二。", "沒有特別適合的日子。")) || strings.Contains(parts[0], "甲地") ||
+			strings.Count(parts[1], "乙地") != 4 {
+			t.Errorf("want only the program's lines for the first place: %q", got)
 		}
 	})
 	t.Run("a line with nothing to say is not printed", func(t *testing.T) {

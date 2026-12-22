@@ -89,11 +89,20 @@ func TestLiveWeekAnalysis(t *testing.T) {
 		{"週三要不要帶傘", "2026-12-23", "2026-12-23", places(week)},
 		{"五個地方這週天氣", "2026-12-21", "2026-12-27", places(week, rainy, dry, cold, week)},
 	} {
-		ctx, cancel := context.WithTimeout(context.Background(), weekAnalysisTimeout)
-		msgs := weather.BuildWeekReply(ctx, NewRouterWeekCompleter(r), &weather.WeekRequest{
-			Places: tc.places, Now: now, From: tc.from, To: tc.to, UserText: tc.text,
-		})
-		cancel()
+		var msgs []string
+		for attempt := range 3 {
+			ai := &liveWeekAI{inner: NewRouterWeekCompleter(r)}
+			ctx, cancel := context.WithTimeout(context.Background(), weekAnalysisTimeout)
+			msgs = weather.BuildWeekReply(ctx, ai, &weather.WeekRequest{
+				Places: tc.places, Now: now, From: tc.from, To: tc.to, UserText: tc.text,
+			})
+			cancel()
+			if ai.answered || attempt == 2 { // 有模型回答過就照算；三次都沒有任何模型回答也照算 0 句
+				break
+			}
+			t.Logf("%s：沒有任何模型回答，30 秒後再試", tc.text)
+			time.Sleep(30 * time.Second)
+		}
 		reply := strings.Join(msgs, "\n---\n")
 		n := -len(reLeadOnly.FindAllString(reply, -1))
 		for _, h := range []string{"下雨:", "最適合出門:", "穿著:", "戶外運動:"} {
@@ -106,7 +115,7 @@ func TestLiveWeekAnalysis(t *testing.T) {
 			}
 		}
 		t.Logf("%s（AI 句子 %d/%d）\n%s", tc.text, n, 4*len(tc.places), reply)
-		time.Sleep(3 * time.Second) // 供應商每分鐘限流
+		time.Sleep(8 * time.Second) // 供應商每分鐘限流
 	}
 	t.Logf("LIVEEVAL WEEK ANALYSIS: sentences=%d/%d made_up=%d/%d", printed, 4*total, madeUp, total)
 	if madeUp*10 > total {
@@ -115,6 +124,19 @@ func TestLiveWeekAnalysis(t *testing.T) {
 	if printed*10 < 4*total*9 {
 		t.Errorf("AI 句子 %d/%d 低於 90%%", printed, 4*total)
 	}
+}
+
+// liveWeekAI 記下有沒有任何模型真的回答過（限流與逾時不算回答）.
+type liveWeekAI struct {
+	inner    weather.WeekCompleter
+	answered bool
+}
+
+func (a *liveWeekAI) CompleteJSON(ctx context.Context, system, prompt string, accept func(string) bool) (string, bool) {
+	return a.inner.CompleteJSON(ctx, system, prompt, func(text string) bool {
+		a.answered = true
+		return accept(text)
+	})
 }
 
 // liveWeekKey 金鑰只從檔案讀進記憶體，不印出；沒設定回空字串（該供應商不啟用）.

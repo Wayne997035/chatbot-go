@@ -307,7 +307,7 @@ func weekRangeTitle(days []DayForecast) string {
 	return first + "~" + last + "天氣:"
 }
 
-// text 這個地點的整段文字；a 非 nil 時接至多四行建議（日子由程式寫，後面接 AI 的句子）.
+// text 這個地點的整段文字，每日行後面接至多四行建議（日子由程式寫，後面接 AI 的句子；a 為 nil = 沒有 AI 的句子）.
 func (b *weekBlock) text(a *PlaceAnalysis) string {
 	lines := make([]string, 0, len(b.days)+8)
 	if b.label != "" {
@@ -320,16 +320,17 @@ func (b *weekBlock) text(a *PlaceAnalysis) string {
 	if b.tail != "" {
 		lines = append(lines, b.tail)
 	}
-	if a != nil {
-		for _, l := range [][2]string{
-			{"下雨:", weekRainLead(b.days) + strings.TrimSpace(a.RainText)},
-			{"最適合出門:", weekBestLead(b.days) + strings.TrimSpace(a.BestText)},
-			{"穿著:", strings.TrimSpace(a.ClothingText)},
-			{"戶外運動:", strings.TrimSpace(a.OutdoorText)},
-		} {
-			if l[1] != "" { // AI 那句不合格被拿掉、程式也沒有話可寫時，整行不印
-				lines = append(lines, l[0]+l[1])
-			}
+	if a == nil {
+		a = &PlaceAnalysis{} // 沒有 AI 的句子時，程式寫的「下雨」「最適合出門」照樣印
+	}
+	for _, l := range [][2]string{
+		{"下雨:", weekRainLead(b.days) + strings.TrimSpace(a.RainText)},
+		{"最適合出門:", weekBestLead(b.days) + strings.TrimSpace(a.BestText)},
+		{"穿著:", strings.TrimSpace(a.ClothingText)},
+		{"戶外運動:", strings.TrimSpace(a.OutdoorText)},
+	} {
+		if l[1] != "" { // 程式和 AI 都沒有話可寫時，整行不印
+			lines = append(lines, l[0]+l[1])
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -354,7 +355,7 @@ func weekOpening(req *WeekRequest, today, last string) string {
 }
 
 // BuildWeekReply 一週回覆的單一入口：回傳要依序送出的訊息文字（至少 1 則、至多 5 則，單則不超過 4500 UTF-16）.
-// 只有至少一個地點有印出的天時才呼叫 AI，且整則訊息只呼叫一次；ai 為 nil 或不可用時退回程式摘要（只有每日行）.
+// 只有至少一個地點有印出的天時才呼叫 AI，且整則訊息只呼叫一次；ai 為 nil 或不可用時只有程式寫的部分（每日行、下雨、最適合出門）.
 func BuildWeekReply(ctx context.Context, ai WeekCompleter, req *WeekRequest) []string {
 	today := req.Now.In(weekTaipei).Format(weekDateLayout)
 	if req.To < today {
