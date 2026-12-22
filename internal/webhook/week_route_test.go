@@ -232,6 +232,15 @@ func TestWeekRouteLastPlaceOnlyAfterWeather(t *testing.T) {
 			t.Errorf("classifier hints = %+v, want AfterWeather", c.hints)
 		}
 	})
+	t.Run("a place named in the text beats the last place", func(t *testing.T) {
+		seam := installWeekSeam(t, "ok")
+		f, _ := weekFixture(t, weekDecision("")) // AI 漏了 place
+		mustContain(t, f.say(t, "士林"), "士林區")
+		f.say(t, "那內湖明天呢")
+		if req := seam.lastReq(t); len(req.Places) != 1 || req.Places[0].Label != "台北市 內湖區" {
+			t.Errorf("places = %+v, want 台北市 內湖區 named in the text", req.Places)
+		}
+	})
 	t.Run("last place exists but previous turn was not weather", func(t *testing.T) {
 		seam := installWeekSeam(t, "ok")
 		f, c := weekFixture(t, &intent.Decision{Intent: intent.Chitchat, Confidence: intent.ConfidenceHigh, Args: map[string]string{}})
@@ -311,6 +320,15 @@ func TestWeekRouteManyPlaces(t *testing.T) {
 		}
 		msgs := weekReplyMsgs(t, f)
 		mustContain(t, msgs[len(msgs)-1].Text, "一次最多查 5 個地點")
+	})
+	t.Run("the AI names only one of two places", func(t *testing.T) {
+		seam := installWeekSeam(t, "ok")
+		f, _ := weekFixture(t, weekDecision("士林"))
+		f.say(t, "士林跟內湖接下來天氣怎樣")
+		req := seam.lastReq(t)
+		if len(req.Places) != 2 || req.Places[0].Label != "台北市 士林區" || req.Places[1].Label != "台北市 內湖區" {
+			t.Errorf("places = %+v, want both 士林區 and 內湖區", req.Places)
+		}
 	})
 	t.Run("two places have no note and no last place", func(t *testing.T) {
 		seam := installWeekSeam(t, "ok")

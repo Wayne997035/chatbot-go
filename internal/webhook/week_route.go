@@ -115,29 +115,31 @@ func (h *WebhookHandler) intentWeekQuery(ctx context.Context, m *textMessage, ar
 	return true
 }
 
-// weekPlaceEntries 一週路徑的地點（去重、依出現順序）：有 place 鍵 → 官方清單比對（先 place、再原句）；
-// 沒有 place 鍵 → 只有上一輪剛回天氣且有上次地點才用它（J9），否則回 false.
+// weekPlaceEntries 一週路徑的地點（去重、依出現順序）. 原句有兩個以上官方地名 → 以原句為準（AI 可能只抽到其中一個，
+// 同 intentWeatherQuery）；否則先用 AI 的 place，查不到或沒給就用原句的地名. 句中沒有任何地名、AI 也沒給 place 時，
+// 只有上一輪剛回天氣且有上次地點才用它（J9），否則回 false.
 func (h *WebhookHandler) weekPlaceEntries(
 	ctx context.Context, m *textMessage, args map[string]string,
 ) ([]weather.DistrictEntry, bool) {
 	place, hasPlace := args["place"]
-	if !hasPlace {
-		if !m.afterWeather {
-			return nil, false
+	tokens := h.placeTokens(ctx, m.text, placesAnywhere)
+	if hasPlace && len(tokens) < 2 {
+		place = strings.ReplaceAll(strings.TrimSpace(place), "臺", "台")
+		if fromAI := h.placeTokens(ctx, place, placesAnywhere); len(fromAI) > 0 {
+			tokens = fromAI
 		}
-		city, district, ok := h.locations.LastPlace(ctx, m.userID)
-		if !ok {
-			return nil, false
-		}
-		return []weather.DistrictEntry{{City: city, District: district}}, true
 	}
-	place = strings.ReplaceAll(strings.TrimSpace(place), "臺", "台")
-	tokens := h.placeTokens(ctx, place, placesAnywhere)
-	if len(tokens) == 0 {
-		tokens = h.placeTokens(ctx, m.text, placesAnywhere)
+	if entries := distinctEntries(tokens); len(entries) > 0 {
+		return entries, true
 	}
-	entries := distinctEntries(tokens)
-	return entries, len(entries) > 0
+	if hasPlace || !m.afterWeather {
+		return nil, false
+	}
+	city, district, ok := h.locations.LastPlace(ctx, m.userID)
+	if !ok {
+		return nil, false
+	}
+	return []weather.DistrictEntry{{City: city, District: district}}, true
 }
 
 // capEntries 取前 limit 個；超過回 truncated.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"regexp"
 	"strconv"
@@ -243,9 +244,14 @@ func checkWeekText(label, text string) error {
 	return nil
 }
 
-// hasRelativeDay 文字含「今天」「明天」「昨天」「今日」「明日」「大後天」任一，或「後天」後面不是「氣」（之後天氣、雨後天氣不算）.
+// relativeDayWords 相對日的字詞；不收「前天」（「目前天氣」會被誤擋）.
+var relativeDayWords = []string{
+	"今天", "明天", "昨天", "今日", "明日", "大後天", "今晚", "明晚", "昨晚", "今早", "明早", "今夜", "明夜", "今明", "明後",
+}
+
+// hasRelativeDay 文字含 relativeDayWords 任一，或「後天」後面不是「氣」（之後天氣、雨後天氣不算）.
 func hasRelativeDay(text string) bool {
-	for _, w := range []string{"今天", "明天", "昨天", "今日", "明日", "大後天"} {
+	for _, w := range relativeDayWords {
 		if strings.Contains(text, w) {
 			return true
 		}
@@ -294,12 +300,12 @@ func checkWeekFacts(label, text string, info *weekDayInfo) error {
 	return nil
 }
 
-// checkWeekdayWords 「週X / 星期X / 禮拜X」都要是要求日期的星期；「週天氣」「一週天氣」的「週天」不是星期日.
+// checkWeekdayWords 「週X / 星期X / 禮拜X」都要是要求日期的星期；「一週天氣」「整週天天有雨」的「週天」不是星期日.
 func checkWeekdayWords(label, t string, info *weekDayInfo) error {
 	for _, loc := range reWeekdayWord.FindAllStringSubmatchIndex(t, -1) {
 		ch := t[loc[2]:loc[3]]
 		if ch == "天" {
-			if next, _ := utf8.DecodeRuneInString(t[loc[1]:]); next == '氣' {
+			if next, _ := utf8.DecodeRuneInString(t[loc[1]:]); next == '氣' || next == '天' {
 				continue
 			}
 			ch = "日"
@@ -431,7 +437,13 @@ func analyzeWeek(ctx context.Context, ai WeekCompleter, req *WeekRequest, today 
 	if ai == nil || len(inputs) == 0 {
 		return nil
 	}
-	accept := func(t string) bool { return ValidateWeekAnalysis(t, inputs) == nil }
+	accept := func(t string) bool {
+		err := ValidateWeekAnalysis(t, inputs)
+		if err != nil {
+			slog.WarnContext(ctx, "week analysis rejected", "error", err) // error 只有規則代號與欄位名，不含 AI 原文
+		}
+		return err == nil
+	}
 	text, ok := ai.CompleteJSON(ctx, weekSystemPrompt, weekPrompt(req, today, inputs), accept)
 	if !ok || !accept(text) {
 		return nil

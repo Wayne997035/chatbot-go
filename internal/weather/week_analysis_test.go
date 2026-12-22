@@ -169,6 +169,17 @@ func TestValidateWeekAnalysis(t *testing.T) {
 		{name: "後天 in the middle", wantErr: true, body: rainText("後天適合出門")},
 		{name: "後天 at the end", wantErr: true, body: rainText("適合出門的日子是後天")},
 		{name: "大後天", wantErr: true, body: rainText("大後天有雨")},
+		{name: "relative word 今晚", wantErr: true, body: rainText("今晚有雨")},
+		{name: "relative word 明晚", wantErr: true, body: rainText("明晚雨勢較大")},
+		{name: "relative word 昨晚", wantErr: true, body: rainText("昨晚下過雨")},
+		{name: "relative word 今早", wantErr: true, body: rainText("今早有雨")},
+		{name: "relative word 明早", wantErr: true, body: rainText("到明早有雨")},
+		{name: "relative word 今夜", wantErr: true, body: rainText("今夜有雨")},
+		{name: "relative word 明夜", wantErr: true, body: rainText("明夜有雨")},
+		{name: "relative word 今明", wantErr: true, body: rainText("今明兩天有雨")},
+		{name: "relative word 明後", wantErr: true, body: rainText("明後兩天有雨")},
+		{name: "目前天氣 is not a relative day", wantErr: false, body: rainText("目前天氣穩定")},
+		{name: "整週天天有雨 does not name Sunday", wantErr: false, body: rainText("整週天天有雨")},
 		{name: "今天", wantErr: true, body: rainText("今天有雨")},
 	}
 	for _, tt := range tests {

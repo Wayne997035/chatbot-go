@@ -1,8 +1,10 @@
 package weather
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"reflect"
 	"strings"
 	"testing"
@@ -381,6 +383,19 @@ func TestAnalysisSwitchesModelOnInvalid(t *testing.T) {
 	}
 }
 
+// 不合格的回答在 log 留下是哪條規則擋的，但不留 AI 原文.
+func TestRejectedAnalysisLogsRuleOnly(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	bad := strings.Replace(wkAnalysisJSON(t, 1, []string{"2026-12-22"}, ""), "有雨記得帶傘", "降雨機率99", 1)
+	BuildWeekReply(context.Background(), &fakeWeekAI{candidates: []string{bad}}, wkReq(wkFullWeek(), wkNow, "2026-12-22", "2026-12-22"))
+	if got := buf.String(); !strings.Contains(got, "C4: rain_text") || strings.Contains(got, "降雨機率99") {
+		t.Errorf("log = %s, want the rule code and field name without the AI text", got)
+	}
+}
+
 func TestBuildWeekReplyFallbackSummary(t *testing.T) {
 	// 形狀合格、內容不合格（數字不在資料內），而且 completer 沒有先用 accept 擋下.
 	badNumber := strings.Replace(wkAnalysisJSON(t, 1, []string{"2026-12-22"}, ""), "有雨記得帶傘", "降雨機率99", 1)
@@ -571,6 +586,13 @@ func TestWeekClipPastDays(t *testing.T) {
 		got := BuildWeekReply(context.Background(), nil, wkReq(full, wed, "2026-12-23", "2026-12-27"))
 		if len(got) != 1 || got[0] != title {
 			t.Errorf("got %q\nwant %q", got, title)
+		}
+	})
+	t.Run("opening line ends at the last day that has data", func(t *testing.T) {
+		got := BuildWeekReply(context.Background(), nil, wkReq(full, wed, "2026-12-21", "2027-01-05"))
+		want := open + title + "\n12/28 之後的預報還沒有，目前只到 12/27(日)"
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("got %q\nwant %q", got, want)
 		}
 	})
 	t.Run("opening line stays when the AI fails", func(t *testing.T) {

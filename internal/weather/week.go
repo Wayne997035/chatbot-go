@@ -331,12 +331,13 @@ func (b *weekBlock) text(a *PlaceAnalysis) string {
 	return strings.Join(lines, "\n")
 }
 
-// weekOpening [F1221-12] From 早於今天時整則最上面的一句；From 就是昨天時只寫那一天.
-func weekOpening(req *WeekRequest, today string) string {
+// weekOpening [F1221-12] From 早於今天時整則最上面的一句；From 就是昨天時只寫那一天. last 是實際印出的最後一天
+// （資料可能只到範圍中途，不能寫 req.To）.
+func weekOpening(req *WeekRequest, today, last string) string {
 	if req.From >= today {
 		return ""
 	}
-	to := weekMDW(req.To)
+	to := weekMDW(last)
 	t, err := time.Parse(weekDateLayout, today)
 	if err != nil {
 		return ""
@@ -372,13 +373,17 @@ func BuildWeekReply(ctx context.Context, ai WeekCompleter, req *WeekRequest) []s
 	}
 	analysis := analyzeWeek(ctx, ai, req, today, blocks)
 	sections := make([]string, len(blocks))
-	anyDays := false
+	last := "" // 各地點實際印出的最後一天
 	for i := range blocks {
 		sections[i] = weekSection(&blocks[i], analysis[i], len(blocks) == 1)
-		anyDays = anyDays || len(blocks[i].days) > 0
+		if days := blocks[i].days; len(days) > 0 {
+			last = max(last, days[len(days)-1].Date)
+		}
 	}
-	if opening := weekOpening(req, today); opening != "" && anyDays {
-		sections[0] = opening + "\n" + sections[0]
+	if last != "" {
+		if opening := weekOpening(req, today, last); opening != "" {
+			sections[0] = opening + "\n" + sections[0]
+		}
 	}
 	return splitWeekMessages(sections)
 }
