@@ -148,7 +148,7 @@ func parseWeekSeg(e *weatherstore.ForecastElement, now time.Time) (weekSeg, bool
 
 var weekdayChars = [...]string{"日", "一", "二", "三", "四", "五", "六"}
 
-// fmtNum 數字字串化的唯一寫法（每日行與 AI 文字的數字比對共用，否則比對會拒絕每日行上看得到的數字）.
+// fmtNum 數字字串化的唯一寫法（每日行與給 AI 的資料共用）.
 func fmtNum(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
 // WeekDays [F1221-07] 把 Week 彙整成逐日預報：日期鍵 = StartTime 的台灣日期；EndTime <= now 的時段丟掉；
