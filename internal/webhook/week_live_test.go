@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,7 +22,7 @@ import (
 //
 //	GROQ_API_KEY_FILE=<金鑰檔> go test -tags liveeval ./internal/webhook/ -run TestLiveWeekAnalysis -v -count=1
 //
-// 每個情境印出整則回覆給人看；有建議的地點低於 90% 即紅.
+// 每個情境印出整則回覆給人看；印出來的 AI 句子低於應有的 90%（每個地點四句），或超過 10% 的地點提到資料裡沒有的紫外線 / 風勢即紅（夾具沒有這兩項）.
 func TestLiveWeekAnalysis(t *testing.T) {
 	client := &http.Client{Timeout: 60 * time.Second}
 	r := ai.NewRouter(
@@ -70,7 +71,10 @@ func TestLiveWeekAnalysis(t *testing.T) {
 		}
 		return out
 	}
-	total, advised := 0, 0
+	reMadeUp := regexp.MustCompile("紫外線|風勢|風速|風大|風小|無風|強風")
+	// 程式寫的那句後面沒有接 AI 的句子 = 那一句被驗證拿掉了.
+	reLeadOnly := regexp.MustCompile(`(?m)^(下雨|最適合出門):(降雨機率都不高|每天都有雨|沒有特別適合的日子|每天都可以|週[一二三四五六日](、週[一二三四五六日])*)(（[^）]*）)?。$`)
+	total, printed, madeUp := 0, 0, 0
 	for _, tc := range []struct {
 		text, from, to string
 		places         []weather.WeekPlace
@@ -91,14 +95,25 @@ func TestLiveWeekAnalysis(t *testing.T) {
 		})
 		cancel()
 		reply := strings.Join(msgs, "\n---\n")
-		n := strings.Count(reply, "\n最適合出門:")
-		total, advised = total+len(tc.places), advised+n
-		t.Logf("%s（有建議 %d/%d）\n%s", tc.text, n, len(tc.places), reply)
+		n := -len(reLeadOnly.FindAllString(reply, -1))
+		for _, h := range []string{"下雨:", "最適合出門:", "穿著:", "戶外運動:"} {
+			n += strings.Count(reply, "\n"+h)
+		}
+		total, printed = total+len(tc.places), printed+n
+		for _, place := range strings.Split(reply, "\n---\n") {
+			if reMadeUp.MatchString(place) {
+				madeUp++
+			}
+		}
+		t.Logf("%s（AI 句子 %d/%d）\n%s", tc.text, n, 4*len(tc.places), reply)
 		time.Sleep(3 * time.Second) // 供應商每分鐘限流
 	}
-	t.Logf("LIVEEVAL WEEK ANALYSIS: advised=%d/%d", advised, total)
-	if advised*10 < total*9 {
-		t.Errorf("有建議的地點 %d/%d 低於 90%%", advised, total)
+	t.Logf("LIVEEVAL WEEK ANALYSIS: sentences=%d/%d made_up=%d/%d", printed, 4*total, madeUp, total)
+	if madeUp*10 > total {
+		t.Errorf("%d/%d 個地點提到資料裡沒有的紫外線或風勢", madeUp, total)
+	}
+	if printed*10 < 4*total*9 {
+		t.Errorf("AI 句子 %d/%d 低於 90%%", printed, 4*total)
 	}
 }
 

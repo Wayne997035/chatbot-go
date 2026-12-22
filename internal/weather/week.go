@@ -307,7 +307,7 @@ func weekRangeTitle(days []DayForecast) string {
 	return first + "~" + last + "天氣:"
 }
 
-// text 這個地點的整段文字；a 非 nil 時接四行建議（日子由程式寫，後面接 AI 的句子）.
+// text 這個地點的整段文字；a 非 nil 時接至多四行建議（日子由程式寫，後面接 AI 的句子）.
 func (b *weekBlock) text(a *PlaceAnalysis) string {
 	lines := make([]string, 0, len(b.days)+8)
 	if b.label != "" {
@@ -321,12 +321,16 @@ func (b *weekBlock) text(a *PlaceAnalysis) string {
 		lines = append(lines, b.tail)
 	}
 	if a != nil {
-		lines = append(lines,
-			"下雨:"+weekRainLead(b.days)+strings.TrimSpace(a.RainText),
-			"最適合出門:"+weekBestLead(b.days)+strings.TrimSpace(a.BestText),
-			"穿著:"+strings.TrimSpace(a.ClothingText),
-			"戶外運動:"+strings.TrimSpace(a.OutdoorText),
-		)
+		for _, l := range [][2]string{
+			{"下雨:", weekRainLead(b.days) + strings.TrimSpace(a.RainText)},
+			{"最適合出門:", weekBestLead(b.days) + strings.TrimSpace(a.BestText)},
+			{"穿著:", strings.TrimSpace(a.ClothingText)},
+			{"戶外運動:", strings.TrimSpace(a.OutdoorText)},
+		} {
+			if l[1] != "" { // AI 那句不合格被拿掉、程式也沒有話可寫時，整行不印
+				lines = append(lines, l[0]+l[1])
+			}
+		}
 	}
 	return strings.Join(lines, "\n")
 }

@@ -999,6 +999,9 @@ func TestLiveWeatherRange(t *testing.T) {
 			if err == nil {
 				break
 			}
+			if attempt < liveIntentInfraRetries {
+				time.Sleep(20 * time.Second) // 供應商全部限流時馬上重試只會再撞一次；三次都沒回答照樣算錯
+			}
 		}
 		if err != nil {
 			t.Errorf("%q 分類失敗（fail-closed）：%v", row.text, err)

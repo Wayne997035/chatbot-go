@@ -409,10 +409,13 @@ func TestRejectedAnalysisLogsRuleOnly(t *testing.T) {
 }
 
 func TestBuildWeekReplyFallbackSummary(t *testing.T) {
-	// 形狀合格、內容不合格（數字不在資料內），而且 completer 沒有先用 accept 擋下.
-	badNumber := strings.Replace(wkAnalysisJSON(t, 1), "有雨記得帶傘", "降雨機率99", 1)
-	if !strings.Contains(badNumber, "99") {
-		t.Fatal("fixture does not carry the bad number")
+	// 形狀合格、四句都不合格，而且 completer 沒有先用 accept 擋下.
+	badNumber := wkAnalysisJSON(t, 1)
+	for _, s := range []string{"有雨記得帶傘", "降雨較低適合出門", "早晚偏涼加件外套", "紫外線偏弱不用特別防曬"} {
+		badNumber = strings.Replace(badNumber, s, "降雨機率99", 1)
+	}
+	if strings.Count(badNumber, "99") != 4 {
+		t.Fatal("fixture does not carry four bad sentences")
 	}
 	tests := []struct {
 		name string
@@ -512,6 +515,29 @@ func TestWeekPromptAndInputs(t *testing.T) {
 	}
 	if ai.accept(strings.Replace(both, `"p2"`, `"p3"`, 1)) {
 		t.Error("accept must reject an id that was not given (p3)")
+	}
+}
+
+func TestWeekPromptNamesMissingData(t *testing.T) {
+	uvi := wkSeg("UVI", "2026-12-23T06:00:00+08:00", "2026-12-23T18:00:00+08:00", "7")
+	ws := wkSeg("WS", "2026-12-24T06:00:00+08:00", "2026-12-24T18:00:00+08:00", "3")
+	days := append(wkDaySegs("2026-12-23", "晴", "14", "20", "10"), wkDaySegs("2026-12-24", "晴", "14", "20", "10")...)
+	for _, tt := range []struct {
+		name, want string
+		extra      []weatherstore.ForecastElement
+	}{
+		{"neither", "不要提到：紫外線、風速\n", nil},
+		{"one day has UVI", "不要提到：風速\n", []weatherstore.ForecastElement{uvi}},
+		{"one day has wind", "不要提到：紫外線\n", []weatherstore.ForecastElement{ws}},
+		{"both", "", []weatherstore.ForecastElement{uvi, ws}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ai := &fakeWeekAI{ok: false}
+			BuildWeekReply(context.Background(), ai, wkReq(wkForecast(days, tt.extra), "2026-12-23T03:00:00+08:00", "2026-12-23", "2026-12-24"))
+			if tt.want == "" && strings.Contains(ai.prompt, "不要提到") || !strings.Contains(ai.prompt, tt.want) {
+				t.Errorf("want %q in prompt %q", tt.want, ai.prompt)
+			}
+		})
 	}
 }
 
@@ -824,15 +850,15 @@ func TestAnalysisStaysWithItsPlace(t *testing.T) {
 			t.Errorf("the only place with data must carry the advice: %q", got)
 		}
 	})
-	t.Run("the answer with the most valid places wins", func(t *testing.T) {
+	t.Run("the answer with the most valid sentences wins", func(t *testing.T) {
 		req := wkTwoPlaces(wkFullWeek(), wkFullWeek(), wkNow, from, to)
 		req.Places = append(req.Places, WeekPlace{Label: "第三個地點", Forecast: wkFullWeek()})
 		all := wkNamedAnalysis(t, "p1", "p2", "p3")
 		twoValid := strings.Replace(all, "甲地有雨", "機率99", 1)
 		oneValid := strings.Replace(strings.Replace(all, "甲地有雨", "機率99", 1), "乙地有雨", "機率99", 1)
 		got := strings.Join(BuildWeekReply(context.Background(), &fakeWeekAI{candidates: []string{twoValid, oneValid}}, req), "")
-		if strings.Contains(got, "甲地") || strings.Count(got, "乙地") != 4 || strings.Count(got, "丙地") != 4 {
-			t.Errorf("want the advice of the two valid places from the first answer: %q", got)
+		if strings.Count(got, "甲地") != 3 || strings.Count(got, "乙地") != 4 || strings.Count(got, "丙地") != 4 {
+			t.Errorf("want the first answer, which lost one sentence only: %q", got)
 		}
 	})
 	t.Run("a place answered twice gets no advice", func(t *testing.T) {
@@ -842,12 +868,29 @@ func TestAnalysisStaysWithItsPlace(t *testing.T) {
 			t.Errorf("only the place answered once keeps its advice: %q", got)
 		}
 	})
-	t.Run("one place fails validation, the other keeps its advice", func(t *testing.T) {
+	t.Run("only the failing sentence is dropped", func(t *testing.T) {
 		bad := strings.Replace(wkNamedAnalysis(t, "p1", "p2"), "甲地有雨", "甲地降雨機率99%", 1)
 		got := BuildWeekReply(context.Background(), &fakeWeekAI{candidates: []string{bad}}, wkTwoPlaces(wkFullWeek(), wkFullWeek(), wkNow, from, to))
 		parts := strings.Split(strings.Join(got, weekPlaceSep), weekPlaceSep)
-		if len(parts) != 2 || strings.Contains(parts[0], "下雨:") || strings.Contains(parts[0], "99") || strings.Count(parts[1], "乙地") != 4 {
-			t.Errorf("only the failing place loses its advice: %q", got)
+		if len(parts) != 2 || !strings.Contains(parts[0], "\n下雨:週二。\n最適合出門:") || strings.Contains(parts[0], "99") ||
+			strings.Count(parts[0], "甲地") != 3 || strings.Count(parts[1], "乙地") != 4 {
+			t.Errorf("the program's own rain sentence and the other three stay: %q", got)
+		}
+	})
+	t.Run("a place without a single valid sentence shows its daily lines only", func(t *testing.T) {
+		bad := strings.ReplaceAll(wkNamedAnalysis(t, "p1", "p2"), "甲地", "週二甲地")
+		got := BuildWeekReply(context.Background(), &fakeWeekAI{candidates: []string{bad}}, wkTwoPlaces(wkFullWeek(), wkFullWeek(), wkNow, from, to))
+		parts := strings.Split(strings.Join(got, weekPlaceSep), weekPlaceSep)
+		if len(parts) != 2 || strings.Contains(parts[0], "下雨:") || strings.Contains(parts[0], "甲地") || strings.Count(parts[1], "乙地") != 4 {
+			t.Errorf("want daily lines only for the first place: %q", got)
+		}
+	})
+	t.Run("a line with nothing to say is not printed", func(t *testing.T) {
+		bad := strings.Replace(wkNamedAnalysis(t, "p1", "p2"), "甲地穿", "週二甲地穿", 1)
+		got := BuildWeekReply(context.Background(), &fakeWeekAI{candidates: []string{bad}}, wkTwoPlaces(wkFullWeek(), wkFullWeek(), wkNow, from, to))
+		parts := strings.Split(strings.Join(got, weekPlaceSep), weekPlaceSep)
+		if len(parts) != 2 || strings.Contains(parts[0], "穿著:") || strings.Count(parts[0], "甲地") != 3 || !strings.Contains(parts[1], "穿著:") {
+			t.Errorf("the dropped clothing line must not leave an empty heading: %q", got)
 		}
 	})
 }
