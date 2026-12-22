@@ -29,6 +29,12 @@ type latestCreateTimer interface {
 	LatestCreateTimes(ctx context.Context) (map[string]string, error)
 }
 
+// weekMissingCounter [F1221-03] 數「createTime 不早於 since 卻沒有 week 欄位」的預報文件；窄介面理由同 latestCreateTimer.
+// 沒實作就略過「一週資料是否缺」這條判斷.
+type weekMissingCounter interface {
+	CountMissingWeek(ctx context.Context, since string) (int64, error)
+}
+
 // newForecastClient 沒有注入客戶端時用的預設客戶端（只有測試與未接線的情況會用到）.
 func newForecastClient(cfg *config.Config) *cwa.Client {
 	settings := cfg.CWASettings()
@@ -162,7 +168,22 @@ func (s *Scheduler) needsCatchUp(ctx context.Context, cron string) bool {
 			return true
 		}
 	}
-	return false
+	return s.weekMissing(ctx, trigger)
+}
+
+// weekMissing [F1221-03] 最近一次排程之後寫入、卻沒有 week 的文件數 > 0（或查詢出錯）才補抓.
+// 只數 createTime >= trigger 的文件：不再被同步覆寫的孤兒舊文件永遠沒有 week，不能讓每次喚醒都補抓一輪.
+func (s *Scheduler) weekMissing(ctx context.Context, trigger time.Time) bool {
+	repo, ok := s.weatherRepo.(weekMissingCounter)
+	if !ok {
+		return false
+	}
+	n, err := repo.CountMissingWeek(ctx, trigger.In(s.loc).Format(createTimeLayout))
+	if err != nil {
+		slog.Warn("weather week missing count failed, syncing", "error", redact.Error(err))
+		return true
+	}
+	return n > 0
 }
 
 // Stop 停止排程並直接取消進行中的同步（同步可能要好幾分鐘，資料下次啟動會再抓），等它收尾.

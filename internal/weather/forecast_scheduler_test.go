@@ -352,3 +352,74 @@ func TestManualTriggerIgnoresFreshness(t *testing.T) {
 		t.Fatalf("requests = %d, want 23", srv.Total())
 	}
 }
+
+// [F1221-03] createTime 全新鮮，但有文件缺 week → 補抓完整一輪（23 次）.
+func TestStartupSyncRunsWhenWeekMissing(t *testing.T) {
+	logs := fcstCaptureLogs(t)
+	srv := fcstNewServer(t, nil)
+	repo := &fcstWeekRepo{fcstLatestRepo: fcstLatestRepo{latest: fcstLatest("2026-11-10 05:41:00")}, missing: 3}
+	fcstStartAt(t, repo, srv, fcstFixedNow(t, 41))
+
+	fcstWaitFor(t, "sync completed", func() bool { return strings.Contains(logs.String(), "weather sync completed") })
+	if srv.Total() != 23 {
+		t.Fatalf("requests = %d, want 23", srv.Total())
+	}
+}
+
+// [F1221-03] createTime 全新鮮且沒有缺 week 的文件 → 不補抓.
+func TestStartupSyncSkippedWhenWeekPresent(t *testing.T) {
+	logs := fcstCaptureLogs(t)
+	srv := fcstNewServer(t, nil)
+	repo := &fcstWeekRepo{fcstLatestRepo: fcstLatestRepo{latest: fcstLatest("2026-11-10 05:41:00")}, missing: 0}
+	fcstStartAt(t, repo, srv, fcstFixedNow(t, 50))
+
+	fcstWaitFor(t, "initial sync decision", func() bool { return strings.Contains(logs.String(), "weather initial sync skipped") })
+	if srv.Total() != 0 {
+		t.Fatalf("requests = %d, want 0", srv.Total())
+	}
+	if got := len(repo.Since()); got != 1 {
+		t.Errorf("CountMissingWeek calls = %d, want 1", got)
+	}
+}
+
+// [F1221-03] 查缺 week 的文件數出錯 → 補抓（fail-safe），Warn 不含位址.
+func TestStartupSyncWeekCheckErrorSyncs(t *testing.T) {
+	logs := fcstCaptureLogs(t)
+	srv := fcstNewServer(t, nil)
+	repo := &fcstWeekRepo{
+		fcstLatestRepo: fcstLatestRepo{latest: fcstLatest("2026-11-10 05:41:00")},
+		weekErr:        &fcstAddrError{"dial tcp 10.0.0.9:27017: connection refused"},
+	}
+	fcstStartAt(t, repo, srv, fcstFixedNow(t, 41))
+
+	fcstWaitFor(t, "sync completed", func() bool { return strings.Contains(logs.String(), "weather sync completed") })
+	if srv.Total() != 23 {
+		t.Errorf("requests = %d, want 23", srv.Total())
+	}
+	out := logs.String()
+	if !strings.Contains(out, "weather week missing count failed") {
+		t.Errorf("want a Warn for the failed week count: %s", out)
+	}
+	if strings.Contains(out, "10.0.0.9") {
+		t.Errorf("log leaks address: %s", out)
+	}
+}
+
+// [F1221-03] since = 最近一次觸發時刻以 createTimeLayout 格式化的字串（不是空字串、不是現在）.
+func TestStartupSyncWeekCheckSinceIsTrigger(t *testing.T) {
+	repo := &fcstWeekRepo{fcstLatestRepo: fcstLatestRepo{latest: fcstLatest("2026-11-10 05:41:00")}}
+	s, err := NewScheduler(repo, &config.Config{}, nil, fcstTaipei(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Stop(context.Background()) })
+	s.now = fcstFixedNow(t, 47)
+
+	if s.needsCatchUp(context.Background(), fcstProductionCron) {
+		t.Fatal("needsCatchUp = true, want false (fresh data, nothing missing)")
+	}
+	want := time.Date(2026, 11, 10, 5, 40, 0, 0, fcstTaipei(t)).Format(createTimeLayout)
+	if got := repo.Since(); len(got) != 1 || got[0] != want {
+		t.Errorf("since = %v, want [%s]", got, want)
+	}
+}
