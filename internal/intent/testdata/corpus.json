@@ -1797,7 +1797,7 @@
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 寫入;range=2026-12-21~2026-12-27;place=內湖",
-    "ai_off_want": "實測(47c50a0):AI 關閉不經分類器,落到問答(助理回答 1 次),不查天氣卡、0 寫入、0 次地名查詢"
+    "ai_off_want": "實測:AI 關閉→問答(助理回答 1 次),不回天氣卡,0 寫入"
   },
   {
     "id": "WK2",
@@ -1807,7 +1807,7 @@
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 寫入;range=2026-12-21~>=2026-12-27;place=士林跟內湖",
-    "ai_off_want": "實測(47c50a0):AI 關閉不經分類器,落到問答(助理回答 1 次),不查天氣卡、0 寫入、0 次地名查詢"
+    "ai_off_want": "實測:AI 關閉→問答(助理回答 1 次),不回天氣卡,0 寫入"
   },
   {
     "id": "WK3",
@@ -1817,7 +1817,7 @@
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 寫入;range=2026-12-26~2026-12-27;place=內湖",
-    "ai_off_want": "實測(47c50a0):AI 關閉不經分類器,落到問答(助理回答 1 次),不查天氣卡、0 寫入、0 次地名查詢"
+    "ai_off_want": "實測:AI 關閉→問答(助理回答 1 次),不回天氣卡,0 寫入"
   },
   {
     "id": "WK4",
@@ -1827,7 +1827,7 @@
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 寫入;range=2026-12-23~2026-12-23;place=內湖",
-    "ai_off_want": "實測(47c50a0):AI 關閉不經分類器,落到問答(助理回答 1 次),不查天氣卡、0 寫入、0 次地名查詢"
+    "ai_off_want": "實測:AI 關閉→問答(助理回答 1 次),不回天氣卡,0 寫入"
   },
   {
     "id": "WK5",
@@ -1837,7 +1837,7 @@
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 寫入;range=2026-12-23~2026-12-23;place=士林",
-    "ai_off_want": "實測(47c50a0):AI 關閉不經分類器,落到問答(助理回答 1 次),不查天氣卡、0 寫入、0 次地名查詢"
+    "ai_off_want": "實測:AI 關閉→天氣卡(只有今天),0 寫入,助理回答 0 次"
   },
   {
     "id": "WK6",
@@ -1847,7 +1847,7 @@
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 寫入;range=2026-12-22~2026-12-22;place=內湖",
-    "ai_off_want": "實測(47c50a0):AI 關閉不經分類器,落到問答(助理回答 1 次),不查天氣卡、0 寫入、0 次地名查詢"
+    "ai_off_want": "實測:AI 關閉→天氣卡(只有今天),0 寫入,助理回答 0 次"
   },
   {
     "id": "WK7",
@@ -1857,7 +1857,7 @@
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 寫入;range=2026-12-22~2026-12-22;place=none",
-    "ai_off_want": "實測(47c50a0):AI 關閉不經分類器,落到問答(助理回答 1 次),不查天氣卡、0 寫入、0 次地名查詢"
+    "ai_off_want": "實測:AI 關閉→問答(助理回答 1 次),不回天氣卡,0 寫入"
   },
   {
     "id": "WK8",
@@ -1867,7 +1867,7 @@
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 寫入;range=2026-12-22~2026-12-22;place=內湖",
-    "ai_off_want": "實測(47c50a0):AI 關閉不經分類器,落到問答(助理回答 1 次),不查天氣卡、0 寫入、0 次地名查詢"
+    "ai_off_want": "實測:AI 關閉→問答(助理回答 1 次),不回天氣卡,0 寫入"
   },
   {
     "id": "WK9",
@@ -1877,7 +1877,7 @@
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 寫入;range=2027-01-01~2027-01-31;place=內湖",
-    "ai_off_want": "實測(47c50a0):AI 關閉不經分類器,落到問答(助理回答 1 次),不查天氣卡、0 寫入、0 次地名查詢"
+    "ai_off_want": "實測:AI 關閉→問答(助理回答 1 次),不回天氣卡,0 寫入"
   },
   {
     "id": "WK10",
@@ -1887,7 +1887,7 @@
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 寫入;range=none;place=內湖",
-    "ai_off_want": "實測(47c50a0):AI 關閉不經分類器,落到問答(助理回答 1 次),不查天氣卡、0 寫入、0 次地名查詢"
+    "ai_off_want": "實測:AI 關閉→天氣卡(只有今天),0 寫入,助理回答 0 次"
   },
   {
     "id": "WK11",
@@ -1897,7 +1897,7 @@
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 寫入;range=none;place=內湖",
-    "ai_off_want": "實測(47c50a0):AI 關閉不經分類器,落到問答(助理回答 1 次),不查天氣卡、0 寫入、0 次地名查詢"
+    "ai_off_want": "實測:AI 關閉→天氣卡(只有今天),0 寫入,助理回答 0 次"
   },
   {
     "id": "WK12",
@@ -1907,7 +1907,7 @@
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 寫入;range=none;place=none",
-    "ai_off_want": "實測(47c50a0):AI 關閉不經分類器,落到問答(助理回答 1 次),不查天氣卡、0 寫入、0 次地名查詢"
+    "ai_off_want": "實測:AI 關閉→問答(助理回答 1 次),不回天氣卡,0 寫入"
   },
   {
     "id": "WK13",
@@ -1927,6 +1927,6 @@
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 寫入;range=none;place=none",
-    "ai_off_want": "實測(47c50a0):AI 關閉不經分類器,落到問答(助理回答 1 次),不查天氣卡、0 寫入、0 次地名查詢"
+    "ai_off_want": "實測:AI 關閉→問答(助理回答 1 次),不回天氣卡,0 寫入"
   }
 ]

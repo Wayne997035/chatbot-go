@@ -156,7 +156,7 @@ func (h *WebhookHandler) weekPlaces(ctx context.Context, entries []weather.Distr
 		return nil, true
 	}
 	for _, e := range entries {
-		f, err := h.weatherLookup.ByCityAndDistrict(ctx, e.City, e.District)
+		f, err := h.weatherLookup.WeekByCityAndDistrict(ctx, e.City, e.District)
 		if err != nil {
 			slog.ErrorContext(ctx, "weather lookup by city and district (week)", "error", err)
 			return nil, true

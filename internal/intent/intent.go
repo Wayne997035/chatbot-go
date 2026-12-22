@@ -85,10 +85,22 @@ func loadTaipei() *time.Location {
 // weekdayNames 依 time.Weekday 排列（週日 = 0）.
 var weekdayNames = [...]string{"日", "一", "二", "三", "四", "五", "六"}
 
-// todayLine [F1221-05] 分類 Prompt 最前面的一行：台灣日期與星期，讓模型換算「明天」「這週」.
+// todayLine [F1221-05] 分類 Prompt 最前面的一行：台灣日期、星期與日期對照. 模型自己推算「這週」會算錯
+// （實測週一問「這週」回上週六到這週五），所以常用的範圍都由程式算好給它照抄.
 func todayLine(now time.Time) string {
 	local := now.In(taipei)
-	return "今天是 " + local.Format("2006-01-02") + "（星期" + weekdayNames[local.Weekday()] + "）\n"
+	day := func(n int) time.Time { return local.AddDate(0, 0, n) }
+	span := func(from, to time.Time) string { return from.Format(dateLayout) + "～" + to.Format(dateLayout) }
+	week := make([]string, 0, 7)
+	for i := range 7 {
+		week = append(week, day(i).Format(dateLayout)+"（"+weekdayNames[day(i).Weekday()]+"）")
+	}
+	monday := -(int(local.Weekday()) + 6) % 7 // 這週一離今天幾天（週一 = 0、週日 = -6）
+	nextMonth := time.Date(local.Year(), local.Month()+1, 1, 0, 0, 0, 0, taipei)
+	return "今天是 " + local.Format(dateLayout) + "（星期" + weekdayNames[local.Weekday()] + "）。日期對照：明天 " +
+		day(1).Format(dateLayout) + "；後天 " + day(2).Format(dateLayout) + "；今天起七天 " + strings.Join(week, "、") +
+		"；這週 " + span(day(monday), day(monday+6)) + "；這週末 " + span(day(monday+5), day(monday+6)) +
+		"；下週 " + span(day(monday+7), day(monday+13)) + "；下個月 " + span(nextMonth, nextMonth.AddDate(0, 1, -1)) + "\n"
 }
 
 // Classifier 把訊息分類成意圖.

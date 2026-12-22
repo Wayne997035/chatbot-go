@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"chatbot-go/internal/assistant"
 	"chatbot-go/internal/intent"
 	"encoding/json"
 	"os"
@@ -17,6 +18,7 @@ type weekCorpusRow struct {
 	Text       string `json:"text"`
 	WantIntent string `json:"want_intent"`
 	WantWrite  string `json:"want_write"`
+	AIOffWant  string `json:"ai_off_want"`
 }
 
 func weekCorpusRows(t *testing.T) []weekCorpusRow {
@@ -134,5 +136,35 @@ func TestWeekCorpusRoutesThroughAnalysis(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// 語料 ai_off_want 記的是 AI 關閉（沒有意圖分類）時的實際行為：逐列實跑比對，紀錄寫錯就紅.
+// WK13 要先問是哪一天，需要運動紀錄庫，由 TestWorkoutVagueAsksDay 的 rule 路徑比對同一句.
+func TestWeekCorpusAIOff(t *testing.T) {
+	checked := 0
+	for _, row := range weekCorpusRows(t) {
+		if row.ID == "WK13" {
+			mustContain(t, row.AIOffWant, "是哪一天？")
+			continue
+		}
+		t.Run(row.ID, func(t *testing.T) {
+			f := newPlacesFixtureWith(t, "", false, allTownshipEntries())
+			f.h = f.h.WithAssistant(assistant.New(&assistant.Config{Completer: f.qa}), nil)
+			got := "問答"
+			if strings.Contains(f.say(t, row.Text), "天氣預報:") {
+				got = "天氣卡"
+			}
+			if (got == "問答") != (len(f.qa.asked) == 1) {
+				t.Errorf("%q: reply looks like %s but the assistant was asked %d times", row.Text, got, len(f.qa.asked))
+			}
+			if !strings.HasPrefix(row.AIOffWant, "實測:AI 關閉→"+got) {
+				t.Errorf("%q with the AI off gives %s, the corpus says %q", row.Text, got, row.AIOffWant)
+			}
+		})
+		checked++
+	}
+	if checked != 13 {
+		t.Errorf("checked %d rows, want 13", checked)
 	}
 }

@@ -42,7 +42,7 @@ const (
 	// legacyGoldenRowCount 黃金檔與語料恰有的列數；增刪列等於改了 b083edf 快照範圍，要在 b083edf 重錄並經決策.
 	// W53–W58 六列是依決策 eb301597 只追加（前 171 列不動），沒有在 b083edf 重錄 [F1208-27][F1208-30].
 	// [F1215-67] AW1、AW2 兩列照同一先例只追加（前 177 列不動），observed 取目前 AI 停用管線的實測回覆.
-	// [F1221-18] WK1–WK14 十四列同樣只追加，SkipReason 填 legacySkipNoAIOffExit（一週分析沒有 AI 關閉退路行為可記錄）.
+	// [F1221-18] WK1–WK14 十四列同樣只追加，SkipReason 填 legacySkipNoAIOffExit（AI 關閉的行為由 TestWeekCorpusAIOff 逐列比對）.
 	legacyGoldenRowCount = 193
 	// legacyGoldenOverrideTicket override 列的標記（GTD 7334212e）.
 	legacyGoldenOverrideTicket = "7334212e"
@@ -54,7 +54,7 @@ const (
 	legacySkipNeedsAIOn = "needs_ai_on"
 	legacySkipM19       = "m19_split_unreachable_via_processEvents"
 	// legacySkipNoAIOffExit [F1221-18] WK1–WK14 的略過原因.
-	legacySkipNoAIOffExit = "一週分析無 AI 關閉退路行為"
+	legacySkipNoAIOffExit = "AI 關閉的行為由 TestWeekCorpusAIOff 比對"
 	legacyAskSetsText     = "我今天深蹲60公斤"
 )
 

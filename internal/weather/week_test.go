@@ -155,6 +155,15 @@ func TestWeekDaysRange(t *testing.T) {
 			want: []DayForecast{{Date: "2026-12-24", Weekday: "四", Wx: "雨", MinTemp: wkPtr(14), MaxTemp: wkPtr(18), PoP: wkPtr(80)}},
 		},
 		{
+			name: "Wx comes from the segment covering noon, not the first one", now: "2026-12-22T03:00:00+08:00",
+			week: []weatherstore.ForecastElement{
+				wkSeg("Wx", "2026-12-22T00:00:00+08:00", "2026-12-22T06:00:00+08:00", "夜間雷雨"),
+				wkSeg("Wx", "2026-12-22T06:00:00+08:00", a2, "晴"),
+			},
+			from: "2026-12-22", to: "2026-12-22",
+			want: []DayForecast{{Date: "2026-12-22", Weekday: "二", Wx: "晴"}},
+		},
+		{
 			name: "only an evening segment, Wx comes from that segment", now: wkNow,
 			week: []weatherstore.ForecastElement{wkSeg("Wx", a2, b2, "多雲"), wkSeg("MaxT", a2, b2, "19")},
 			from: "2026-12-22", to: "2026-12-22",
@@ -242,12 +251,12 @@ func (f *fakeWeekAI) CompleteJSON(_ context.Context, system, prompt string, acce
 }
 
 // wkAnalysisJSON 產生 n 個地點（p1..pn）的合格分析 JSON：文字不含數字與星期，所以對任何日期範圍都合格.
-func wkAnalysisJSON(t *testing.T, n int, rain []string, best string) string {
+func wkAnalysisJSON(t *testing.T, n int) string {
 	t.Helper()
 	wa := WeekAnalysis{}
 	for i := 1; i <= n; i++ {
 		wa.Places = append(wa.Places, PlaceAnalysis{
-			ID: "p" + string(rune('0'+i)), RainDays: rain, RainText: "有雨記得帶傘", BestDay: best,
+			ID: "p" + string(rune('0'+i)), RainText: "有雨記得帶傘",
 			BestText: "降雨較低適合出門", ClothingText: "早晚偏涼加件外套", OutdoorText: "紫外線偏弱不用特別防曬",
 		})
 	}
@@ -258,7 +267,10 @@ func wkAnalysisJSON(t *testing.T, n int, rain []string, best string) string {
 	return string(b)
 }
 
-const wkAdviceTail = "\n下雨:有雨記得帶傘\n最適合出門:降雨較低適合出門\n穿著:早晚偏涼加件外套\n戶外運動:紫外線偏弱不用特別防曬"
+// wkAdviceTail 四行建議；rain、best 是程式寫的那句（哪幾天下雨、哪天最適合出門）.
+func wkAdviceTail(rain, best string) string {
+	return "\n下雨:" + rain + "有雨記得帶傘\n最適合出門:" + best + "降雨較低適合出門\n穿著:早晚偏涼加件外套\n戶外運動:紫外線偏弱不用特別防曬"
+}
 
 func wkReq(f *weatherstore.WeatherForecast, now, from, to string) *WeekRequest {
 	return &WeekRequest{Places: []WeekPlace{{Label: "台北市 內湖區", Forecast: f}}, Now: wkTimeMust(now), From: from, To: to, UserText: "分析內湖這週天氣"}
@@ -284,14 +296,14 @@ func TestBuildWeekReplyLayout(t *testing.T) {
 		{
 			name: "single day with advice",
 			req:  wkReq(wkFullWeek(), wkNow, "2026-12-22", "2026-12-22"),
-			ai:   wkAnalysisJSON(t, 1, []string{"2026-12-22"}, ""),
-			want: "台北市 內湖區\n12/22(二)天氣:\n12/22(二) 陰短暫雨 16-20°C 降雨70%" + wkAdviceTail,
+			ai:   wkAnalysisJSON(t, 1),
+			want: "台北市 內湖區\n12/22(二)天氣:\n12/22(二) 陰短暫雨 16-20°C 降雨70%" + wkAdviceTail("週二。", "沒有特別適合的日子。"),
 		},
 		{
 			name: "seven days with advice",
 			req:  wkReq(wkFullWeek(), mon, "2026-12-21", "2026-12-27"),
-			ai:   wkAnalysisJSON(t, 1, []string{"2026-12-24"}, "2026-12-26"),
-			want: "台北市 內湖區\n12/21(一)~12/27(日)天氣:\n" + strings.Join(wkFullWeekLines, "\n") + wkAdviceTail,
+			ai:   wkAnalysisJSON(t, 1),
+			want: "台北市 內湖區\n12/21(一)~12/27(日)天氣:\n" + strings.Join(wkFullWeekLines, "\n") + wkAdviceTail("週二、週四。", "週六。"),
 		},
 		{
 			name: "min equals max",
@@ -351,7 +363,7 @@ func wkTwoPlaces(f1, f2 *weatherstore.WeatherForecast, now, from, to string) *We
 // [F1221-10] AI 只呼叫一次.
 func TestBuildWeekReplyCallsAIOnce(t *testing.T) {
 	t.Run("two places with data call the AI once", func(t *testing.T) {
-		ai := &fakeWeekAI{reply: wkAnalysisJSON(t, 2, []string{"2026-12-22"}, ""), ok: true}
+		ai := &fakeWeekAI{reply: wkAnalysisJSON(t, 2), ok: true}
 		got := BuildWeekReply(context.Background(), ai, wkTwoPlaces(wkFullWeek(), wkFullWeek(), wkNow, "2026-12-22", "2026-12-22"))
 		if ai.calls != 1 {
 			t.Errorf("CompleteJSON calls = %d, want 1", ai.calls)
@@ -361,7 +373,7 @@ func TestBuildWeekReplyCallsAIOnce(t *testing.T) {
 		}
 	})
 	t.Run("empty Week never calls the AI", func(t *testing.T) {
-		ai := &fakeWeekAI{reply: wkAnalysisJSON(t, 1, nil, ""), ok: true}
+		ai := &fakeWeekAI{reply: wkAnalysisJSON(t, 1), ok: true}
 		empty := &weatherstore.WeatherForecast{City: "台北市"}
 		BuildWeekReply(context.Background(), ai, wkTwoPlaces(empty, nil, wkNow, "2026-12-22", "2026-12-27"))
 		if ai.calls != 0 {
@@ -371,14 +383,14 @@ func TestBuildWeekReplyCallsAIOnce(t *testing.T) {
 }
 
 func TestAnalysisSwitchesModelOnInvalid(t *testing.T) {
-	bad := strings.Replace(wkAnalysisJSON(t, 1, []string{"2026-12-22"}, ""), "有雨記得帶傘", "降雨機率99", 1)
-	good := strings.Replace(wkAnalysisJSON(t, 1, []string{"2026-12-22"}, ""), "有雨記得帶傘", "早點出門比較好", 1)
+	bad := strings.Replace(wkAnalysisJSON(t, 1), "有雨記得帶傘", "降雨機率99", 1)
+	good := strings.Replace(wkAnalysisJSON(t, 1), "有雨記得帶傘", "早點出門比較好", 1)
 	ai := &fakeWeekAI{candidates: []string{bad, good}}
 	got := BuildWeekReply(context.Background(), ai, wkReq(wkFullWeek(), wkNow, "2026-12-22", "2026-12-22"))
 	if ai.calls != 1 {
 		t.Errorf("CompleteJSON calls = %d, want 1", ai.calls)
 	}
-	if len(got) != 1 || !strings.Contains(got[0], "下雨:早點出門比較好") || strings.Contains(got[0], "99") {
+	if len(got) != 1 || !strings.Contains(got[0], "下雨:週二。早點出門比較好") || strings.Contains(got[0], "99") {
 		t.Errorf("reply must carry the second (valid) candidate's advice, got %q", got)
 	}
 }
@@ -389,7 +401,7 @@ func TestRejectedAnalysisLogsRuleOnly(t *testing.T) {
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
 	t.Cleanup(func() { slog.SetDefault(prev) })
-	bad := strings.Replace(wkAnalysisJSON(t, 1, []string{"2026-12-22"}, ""), "有雨記得帶傘", "降雨機率99", 1)
+	bad := strings.Replace(wkAnalysisJSON(t, 1), "有雨記得帶傘", "降雨機率99", 1)
 	BuildWeekReply(context.Background(), &fakeWeekAI{candidates: []string{bad}}, wkReq(wkFullWeek(), wkNow, "2026-12-22", "2026-12-22"))
 	if got := buf.String(); !strings.Contains(got, "C4: rain_text") || strings.Contains(got, "降雨機率99") {
 		t.Errorf("log = %s, want the rule code and field name without the AI text", got)
@@ -398,7 +410,7 @@ func TestRejectedAnalysisLogsRuleOnly(t *testing.T) {
 
 func TestBuildWeekReplyFallbackSummary(t *testing.T) {
 	// 形狀合格、內容不合格（數字不在資料內），而且 completer 沒有先用 accept 擋下.
-	badNumber := strings.Replace(wkAnalysisJSON(t, 1, []string{"2026-12-22"}, ""), "有雨記得帶傘", "降雨機率99", 1)
+	badNumber := strings.Replace(wkAnalysisJSON(t, 1), "有雨記得帶傘", "降雨機率99", 1)
 	if !strings.Contains(badNumber, "99") {
 		t.Fatal("fixture does not carry the bad number")
 	}
@@ -472,7 +484,7 @@ func TestWeekPromptAndInputs(t *testing.T) {
 		t.Fatalf("want exactly one call with an accept func, calls = %d", ai.calls)
 	}
 	p := ai.prompt
-	for _, must := range []string{"今天：2026-12-23（星期三）", "p1", "p2", "83"} {
+	for _, must := range []string{"今天：2026-12-23（星期三）", "p1", "p2", "83", "下雨:每天都有雨。", "最適合出門:每天都可以。"} {
 		if !strings.Contains(p, must) {
 			t.Errorf("prompt must contain %q, got %q", must, p)
 		}
@@ -482,18 +494,23 @@ func TestWeekPromptAndInputs(t *testing.T) {
 			t.Errorf("prompt must not contain %q, got %q", not, p)
 		}
 	}
-	if !ai.accept(wkAnalysisJSON(t, 2, []string{"2026-12-24"}, "")) {
-		t.Error("accept must take a valid JSON that cites 12/24")
+	both := wkAnalysisJSON(t, 2)
+	if !ai.accept(both) {
+		t.Error("accept must take a valid JSON with p1 and p2")
 	}
-	// 只有甲（p1）引用被夾掉的 12/22；丙（p2）沒有 12/22 本來就會被拒，所以 p2 給空陣列，讓「被拒」只能來自 p1 的 12/22.
-	citeClipped := strings.Replace(wkAnalysisJSON(t, 2, []string{}, ""), `"rain_days":[]`, `"rain_days":["2026-12-22"]`, 1)
-	if ai.accept(citeClipped) {
-		t.Error("accept must reject rain_days that cite the clipped day 12/22")
+	// 甲兩天都是雨天、丙兩天都是 10%：同一句「不會下雨」只有甲要被拒.
+	head, tail, ok := strings.Cut(both, `"p2"`)
+	if !ok {
+		t.Fatal("fixture has no p2")
 	}
-	if !ai.accept(wkAnalysisJSON(t, 2, []string{}, "")) {
-		t.Error("accept must take empty rain_days for both places")
+	const rain, dry = "有雨記得帶傘", "不會下雨不用帶傘"
+	if ai.accept(strings.Replace(head, rain, dry, 1) + `"p2"` + tail) {
+		t.Error("accept must reject a rain denial for the rainy place")
 	}
-	if ai.accept(strings.Replace(wkAnalysisJSON(t, 2, []string{"2026-12-24"}, ""), `"p2"`, `"p3"`, 1)) {
+	if !ai.accept(head + `"p2"` + strings.Replace(tail, rain, dry, 1)) {
+		t.Error("accept must take the same sentence for the dry place")
+	}
+	if ai.accept(strings.Replace(both, `"p2"`, `"p3"`, 1)) {
 		t.Error("accept must reject an id that was not given (p3)")
 	}
 }
@@ -520,9 +537,9 @@ func TestBuildWeekReplyDataGaps(t *testing.T) {
 		{name: "7b range after the last data day", req: wkReq(wkFullWeek(), wkNow, "2027-01-01", "2027-01-03"), want: "預報只到 12/27(日)"},
 		{
 			name: "7c range runs past the last data day", req: wkReq(wkFullWeek(), wkNow, "2026-12-26", "2026-12-29"),
-			ai: wkAnalysisJSON(t, 1, []string{"2026-12-27"}, "2026-12-26"), wantAI: 1,
+			ai: wkAnalysisJSON(t, 1), wantAI: 1,
 			want: "台北市 內湖區\n12/26(六)~12/27(日)天氣:\n12/26(六) 晴 14-22°C 降雨0%\n12/27(日) 多雲 15-23°C 降雨20%\n" +
-				"12/28 之後的預報還沒有，目前只到 12/27(日)" + wkAdviceTail,
+				"12/28 之後的預報還沒有，目前只到 12/27(日)" + wkAdviceTail("降雨機率都不高。", "週六。"),
 		},
 		{name: "7d every segment already ended", req: wkReq(ended, "2026-12-23T07:00:00+08:00", "2026-12-23", "2026-12-27"), want: wkUpdating},
 		{
@@ -535,8 +552,8 @@ func TestBuildWeekReplyDataGaps(t *testing.T) {
 		},
 		{
 			name: "multi place, one has data one does not", req: wkTwoPlaces(wkFullWeek(), nil, wkNow, "2026-12-22", "2026-12-22"),
-			ai: wkAnalysisJSON(t, 1, []string{"2026-12-22"}, ""), wantAI: 1,
-			want: "台北市 內湖區\n12/22(二)天氣:\n12/22(二) 陰短暫雨 16-20°C 降雨70%" + wkAdviceTail + "\n---\n新北市 板橋區" + wkUpdating,
+			ai: wkAnalysisJSON(t, 1), wantAI: 1,
+			want: "台北市 內湖區\n12/22(二)天氣:\n12/22(二) 陰短暫雨 16-20°C 降雨70%" + wkAdviceTail("週二。", "沒有特別適合的日子。") + "\n---\n新北市 板橋區" + wkUpdating,
 		},
 	}
 	for _, tt := range tests {
@@ -603,10 +620,10 @@ func TestWeekClipPastDays(t *testing.T) {
 		}
 	})
 	t.Run("opening line stays when the AI succeeds", func(t *testing.T) {
-		ai := &fakeWeekAI{reply: wkAnalysisJSON(t, 1, []string{"2026-12-24"}, "2026-12-26"), ok: true}
+		ai := &fakeWeekAI{reply: wkAnalysisJSON(t, 1), ok: true}
 		got := BuildWeekReply(context.Background(), ai, wkReq(full, wed, "2026-12-21", "2026-12-27"))
-		if len(got) != 1 || got[0] != open+title+wkAdviceTail {
-			t.Errorf("got %q\nwant %q", got, open+title+wkAdviceTail)
+		if len(got) != 1 || got[0] != open+title+wkAdviceTail("週四。", "週六。") {
+			t.Errorf("got %q\nwant %q", got, open+title+wkAdviceTail("週四。", "週六。"))
 		}
 	})
 	t.Run("from in the past and Week empty is only the updating sentence", func(t *testing.T) {
@@ -620,7 +637,7 @@ func TestWeekClipPastDays(t *testing.T) {
 		"data present": full, "Week empty": {}, "nil forecast": nil,
 	} {
 		t.Run("yesterday only, "+name, func(t *testing.T) {
-			ai := &fakeWeekAI{reply: wkAnalysisJSON(t, 1, nil, ""), ok: true}
+			ai := &fakeWeekAI{reply: wkAnalysisJSON(t, 1), ok: true}
 			got := BuildWeekReply(context.Background(), ai, wkReq(f, wed, "2026-12-22", "2026-12-22"))
 			if len(got) != 1 || got[0] != pastOnly || ai.calls != 0 {
 				t.Errorf("got %q (calls %d), want only %q with no AI call", got, ai.calls, pastOnly)
@@ -628,7 +645,7 @@ func TestWeekClipPastDays(t *testing.T) {
 		})
 	}
 	t.Run("yesterday only, multi place with one empty", func(t *testing.T) {
-		ai := &fakeWeekAI{reply: wkAnalysisJSON(t, 1, nil, ""), ok: true}
+		ai := &fakeWeekAI{reply: wkAnalysisJSON(t, 1), ok: true}
 		got := BuildWeekReply(context.Background(), ai, wkTwoPlaces(full, nil, wed, "2026-12-22", "2026-12-22"))
 		if len(got) != 1 || got[0] != pastOnly || ai.calls != 0 {
 			t.Errorf("got %q (calls %d), want only %q with no AI call", got, ai.calls, pastOnly)
@@ -647,7 +664,7 @@ func wkPlaces(n int, label func(i int) string, f *weatherstore.WeatherForecast) 
 func wkU16(s string) int { return utf16Len(s) }
 
 func TestWeekReplyMultiPlace(t *testing.T) {
-	ai := &fakeWeekAI{reply: wkAnalysisJSON(t, 2, []string{"2026-12-22"}, ""), ok: true}
+	ai := &fakeWeekAI{reply: wkAnalysisJSON(t, 2), ok: true}
 	got := BuildWeekReply(context.Background(), ai, wkTwoPlaces(wkFullWeek(), wkFullWeek(), wkNow, "2026-12-22", "2026-12-22"))
 	if len(got) != 1 {
 		t.Fatalf("want one message, got %d", len(got))
@@ -675,7 +692,7 @@ func TestWeekReplyLengthGuard(t *testing.T) {
 		}
 	}
 	t.Run("labels of about 900 characters are split at place boundaries", func(t *testing.T) {
-		ai := &fakeWeekAI{reply: wkAnalysisJSON(t, 5, []string{"2026-12-22"}, ""), ok: true}
+		ai := &fakeWeekAI{reply: wkAnalysisJSON(t, 5), ok: true}
 		msgs := BuildWeekReply(context.Background(), ai, oneDay(longLabel, 5, "2026-12-22", "2026-12-22", wkNow))
 		checkEach(t, msgs)
 		if len(msgs) < 2 || len(msgs) > 5 {
@@ -693,7 +710,7 @@ func TestWeekReplyLengthGuard(t *testing.T) {
 		wa := WeekAnalysis{}
 		for i := 1; i <= 5; i++ {
 			wa.Places = append(wa.Places, PlaceAnalysis{
-				ID: "p" + string(rune('0'+i)), RainDays: []string{}, RainText: text, BestText: text, ClothingText: text, OutdoorText: text,
+				ID: "p" + string(rune('0'+i)), RainText: text, BestText: text, ClothingText: text, OutdoorText: text,
 			})
 		}
 		raw, err := json.Marshal(wa)
@@ -707,7 +724,7 @@ func TestWeekReplyLengthGuard(t *testing.T) {
 		if len(msgs) != 1 || len(joined) <= 4500 || wkU16(joined) > 4500 {
 			t.Errorf("want 1 message with bytes > 4500 and UTF-16 <= 4500, got %d messages, bytes %d, utf16 %d", len(msgs), len(joined), wkU16(joined))
 		}
-		if !strings.Contains(joined, "下雨:"+text) {
+		if !strings.Contains(joined, "下雨:週二、週四。"+text) {
 			t.Errorf("the 60 character advice must survive: %q", joined)
 		}
 	})
@@ -724,7 +741,7 @@ func TestWeekReplyLengthGuard(t *testing.T) {
 		}
 	})
 	t.Run("opening line only on the first message", func(t *testing.T) {
-		ai := &fakeWeekAI{reply: wkAnalysisJSON(t, 5, []string{"2026-12-23"}, ""), ok: true}
+		ai := &fakeWeekAI{reply: wkAnalysisJSON(t, 5), ok: true}
 		req := oneDay(longLabel, 5, "2026-12-21", "2026-12-23", "2026-12-23T07:00:00+08:00")
 		msgs := BuildWeekReply(context.Background(), ai, req)
 		if len(msgs) < 2 {
@@ -746,7 +763,7 @@ func TestWeekReplyLengthGuard(t *testing.T) {
 			Places: wkPlaces(5, func(i int) string { return strings.Repeat("北", 11) + wkLetter(i) }, wkRows(rows...)),
 			Now:    wkTimeMust("2026-12-21T07:00:00+08:00"), From: "2026-12-21", To: "2026-12-27", UserText: "這週",
 		}
-		ai := &fakeWeekAI{reply: wkAnalysisJSON(t, 5, []string{"2026-12-22"}, ""), ok: true}
+		ai := &fakeWeekAI{reply: wkAnalysisJSON(t, 5), ok: true}
 		msgs := BuildWeekReply(context.Background(), ai, req)
 		checkEach(t, msgs)
 		if len(msgs) != 5 {
@@ -755,7 +772,7 @@ func TestWeekReplyLengthGuard(t *testing.T) {
 	})
 	t.Run("only the first five places are handled", func(t *testing.T) {
 		label := func(i int) string { return "地點" + wkLetter(i) + "標" }
-		ai := &fakeWeekAI{reply: wkAnalysisJSON(t, 5, []string{"2026-12-22"}, ""), ok: true}
+		ai := &fakeWeekAI{reply: wkAnalysisJSON(t, 5), ok: true}
 		msgs := BuildWeekReply(context.Background(), ai, oneDay(label, 6, "2026-12-22", "2026-12-22", wkNow))
 		all := strings.Join(msgs, "")
 		if !strings.Contains(all, "地點E標") || strings.Contains(all, "地點F標") {
@@ -768,3 +785,69 @@ func utf8Runes(s string) int { return len([]rune(s)) }
 
 // wkLetter 第 i 個地點的辨識字母（A..G）.
 func wkLetter(i int) string { return "ABCDEFG"[i : i+1] }
+
+// wkNamedAnalysis 每個地點四段文字都帶自己的記號，用來認出建議落在哪個地點.
+func wkNamedAnalysis(t *testing.T, ids ...string) string {
+	t.Helper()
+	wa := WeekAnalysis{}
+	for _, id := range ids {
+		mark := map[string]string{"p1": "甲", "p2": "乙", "p3": "丙"}[id]
+		wa.Places = append(wa.Places, PlaceAnalysis{
+			ID: id, RainText: mark + "地有雨", BestText: mark + "地出門",
+			ClothingText: mark + "地穿著", OutdoorText: mark + "地運動",
+		})
+	}
+	b, err := json.Marshal(wa)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// 建議依地點 id 配對，不看 AI 回答的順序，也不看地點在訊息裡的位置.
+func TestAnalysisStaysWithItsPlace(t *testing.T) {
+	const from, to = "2026-12-22", "2026-12-22"
+	t.Run("answer in reverse order", func(t *testing.T) {
+		ai := &fakeWeekAI{candidates: []string{wkNamedAnalysis(t, "p2", "p1")}}
+		got := BuildWeekReply(context.Background(), ai, wkTwoPlaces(wkFullWeek(), wkFullWeek(), wkNow, from, to))
+		parts := strings.Split(strings.Join(got, weekPlaceSep), weekPlaceSep)
+		if len(parts) != 2 || strings.Count(parts[0], "甲地") != 4 || strings.Contains(parts[0], "乙地") ||
+			strings.Count(parts[1], "乙地") != 4 || strings.Contains(parts[1], "甲地") {
+			t.Errorf("advice is on the wrong place: %q", got)
+		}
+	})
+	t.Run("first place has no data", func(t *testing.T) {
+		ai := &fakeWeekAI{candidates: []string{wkNamedAnalysis(t, "p1")}}
+		got := BuildWeekReply(context.Background(), ai, wkTwoPlaces(nil, wkFullWeek(), wkNow, from, to))
+		parts := strings.Split(strings.Join(got, weekPlaceSep), weekPlaceSep)
+		if len(parts) != 2 || !strings.Contains(parts[0], wkUpdating) || strings.Contains(parts[0], "甲地") || strings.Count(parts[1], "甲地") != 4 {
+			t.Errorf("the only place with data must carry the advice: %q", got)
+		}
+	})
+	t.Run("the answer with the most valid places wins", func(t *testing.T) {
+		req := wkTwoPlaces(wkFullWeek(), wkFullWeek(), wkNow, from, to)
+		req.Places = append(req.Places, WeekPlace{Label: "第三個地點", Forecast: wkFullWeek()})
+		all := wkNamedAnalysis(t, "p1", "p2", "p3")
+		twoValid := strings.Replace(all, "甲地有雨", "機率99", 1)
+		oneValid := strings.Replace(strings.Replace(all, "甲地有雨", "機率99", 1), "乙地有雨", "機率99", 1)
+		got := strings.Join(BuildWeekReply(context.Background(), &fakeWeekAI{candidates: []string{twoValid, oneValid}}, req), "")
+		if strings.Contains(got, "甲地") || strings.Count(got, "乙地") != 4 || strings.Count(got, "丙地") != 4 {
+			t.Errorf("want the advice of the two valid places from the first answer: %q", got)
+		}
+	})
+	t.Run("a place answered twice gets no advice", func(t *testing.T) {
+		ai := &fakeWeekAI{candidates: []string{wkNamedAnalysis(t, "p1", "p1", "p2")}}
+		got := strings.Join(BuildWeekReply(context.Background(), ai, wkTwoPlaces(wkFullWeek(), wkFullWeek(), wkNow, from, to)), "")
+		if strings.Contains(got, "甲地") || strings.Count(got, "乙地") != 4 {
+			t.Errorf("only the place answered once keeps its advice: %q", got)
+		}
+	})
+	t.Run("one place fails validation, the other keeps its advice", func(t *testing.T) {
+		bad := strings.Replace(wkNamedAnalysis(t, "p1", "p2"), "甲地有雨", "甲地降雨機率99%", 1)
+		got := BuildWeekReply(context.Background(), &fakeWeekAI{candidates: []string{bad}}, wkTwoPlaces(wkFullWeek(), wkFullWeek(), wkNow, from, to))
+		parts := strings.Split(strings.Join(got, weekPlaceSep), weekPlaceSep)
+		if len(parts) != 2 || strings.Contains(parts[0], "下雨:") || strings.Contains(parts[0], "99") || strings.Count(parts[1], "乙地") != 4 {
+			t.Errorf("only the failing place loses its advice: %q", got)
+		}
+	})
+}

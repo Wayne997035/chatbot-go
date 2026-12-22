@@ -427,11 +427,25 @@ func TestClassifyPromptHasToday(t *testing.T) {
 		name string
 		now  time.Time
 		want string
-		not  string
 	}{
-		{"noon in Taipei", time.Date(2026, 12, 21, 12, 0, 0, 0, taipeiLoc), "今天是 2026-12-21（星期一）", "2026-12-22"},
-		{"16:30Z is already next day in Taipei", time.Date(2026, 12, 21, 16, 30, 0, 0, time.UTC), "今天是 2026-12-22（星期二）", "2026-12-21"},
-		{"sunday", time.Date(2026, 12, 27, 9, 0, 0, 0, taipeiLoc), "今天是 2026-12-27（星期日）", "2026-12-28"},
+		{
+			"monday noon in Taipei", time.Date(2026, 12, 21, 12, 0, 0, 0, taipeiLoc),
+			"今天是 2026-12-21（星期一）。日期對照：明天 2026-12-22；後天 2026-12-23；今天起七天 2026-12-21（一）、2026-12-22（二）、2026-12-23（三）、" +
+				"2026-12-24（四）、2026-12-25（五）、2026-12-26（六）、2026-12-27（日）；這週 2026-12-21～2026-12-27；這週末 2026-12-26～2026-12-27；" +
+				"下週 2026-12-28～2027-01-03；下個月 2027-01-01～2027-01-31\n",
+		},
+		{
+			"16:30Z is already next day in Taipei", time.Date(2026, 12, 21, 16, 30, 0, 0, time.UTC),
+			"今天是 2026-12-22（星期二）。日期對照：明天 2026-12-23；後天 2026-12-24；今天起七天 2026-12-22（二）、2026-12-23（三）、2026-12-24（四）、" +
+				"2026-12-25（五）、2026-12-26（六）、2026-12-27（日）、2026-12-28（一）；這週 2026-12-21～2026-12-27；這週末 2026-12-26～2026-12-27；" +
+				"下週 2026-12-28～2027-01-03；下個月 2027-01-01～2027-01-31\n",
+		},
+		{
+			"sunday still belongs to the week that began on monday; next month is short", time.Date(2027, 1, 31, 9, 0, 0, 0, taipeiLoc),
+			"今天是 2027-01-31（星期日）。日期對照：明天 2027-02-01；後天 2027-02-02；今天起七天 2027-01-31（日）、2027-02-01（一）、2027-02-02（二）、" +
+				"2027-02-03（三）、2027-02-04（四）、2027-02-05（五）、2027-02-06（六）；這週 2027-01-25～2027-01-31；這週末 2027-01-30～2027-01-31；" +
+				"下週 2027-02-01～2027-02-07；下個月 2027-02-01～2027-02-28\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -445,9 +459,6 @@ func TestClassifyPromptHasToday(t *testing.T) {
 			req := f.reqs[0]
 			if !strings.HasPrefix(req.Prompt, tt.want) {
 				t.Errorf("Prompt must start with %q, got %q", tt.want, req.Prompt)
-			}
-			if strings.Contains(req.Prompt, tt.not) {
-				t.Errorf("Prompt must not carry %q: %q", tt.not, req.Prompt)
 			}
 			if strings.Contains(req.System, "今天是") || strings.Contains(req.System, tt.now.In(taipeiLoc).Format("2006-01-02")) {
 				t.Errorf("System must not carry the date: %q", req.System)

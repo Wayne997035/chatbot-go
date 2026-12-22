@@ -532,3 +532,22 @@ func TestRouterWeekCompleter(t *testing.T) {
 		t.Errorf("empty answer = %q %v, want unavailable", text, ok)
 	}
 }
+
+// 快取裡是部署前的舊預報（沒有一週資料），資料庫已經補抓好.
+func TestWeekRouteReadsPastStaleCache(t *testing.T) {
+	seam := installWeekSeam(t, "ok")
+	f, _ := weekFixture(t, weekDecision("內湖"))
+	named, ok := f.h.weatherRepo.(*namedWeatherRepo)
+	if !ok {
+		t.Fatalf("fixture repo is %T", f.h.weatherRepo)
+	}
+	f.say(t, "內湖這週天氣怎麼樣") // 沒有一週資料的預報進快取
+	if req := seam.lastReq(t); len(req.Places) != 1 || req.Places[0].Forecast == nil || len(req.Places[0].Forecast.Week) != 0 {
+		t.Fatalf("places = %+v, want one forecast without weekly data", req.Places)
+	}
+	named.byDistrict["內湖區"][0].Week = []weatherstore.ForecastElement{{ElementName: "MaxT", Value: "20"}}
+	f.say(t, "內湖這週天氣怎麼樣")
+	if req := seam.lastReq(t); req.Places[0].Forecast == nil || len(req.Places[0].Forecast.Week) != 1 {
+		t.Errorf("forecast = %+v, want the weekly data now in the database", req.Places[0].Forecast)
+	}
+}

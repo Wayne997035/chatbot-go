@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -119,25 +118,16 @@ var (
 	weekContentDayLine   = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})（.*降雨機率:(\d+)`)
 )
 
-// weekContentAnswer rain_days = 降雨機率最高那天；best_day = 最低且不是那天（只有一天時空字串）.
+// weekContentAnswer 每個「地點 pN」一份合格建議；提示裡沒有地點、或地點沒有逐日資料就讓測試失敗.
 func weekContentAnswer(t *testing.T, prompt string) string {
 	t.Helper()
-	type day struct {
-		date string
-		pop  int
-	}
 	var ids []string
-	days := map[string][]day{}
+	days := map[string]int{}
 	for _, line := range strings.Split(prompt, "\n") {
 		if m := weekContentPlaceLine.FindStringSubmatch(line); m != nil {
 			ids = append(ids, m[1])
-		} else if m := weekContentDayLine.FindStringSubmatch(line); m != nil && len(ids) > 0 {
-			pop, err := strconv.Atoi(m[2])
-			if err != nil {
-				t.Fatalf("bad PoP in %q: %v", line, err)
-			}
-			id := ids[len(ids)-1]
-			days[id] = append(days[id], day{m[1], pop})
+		} else if weekContentDayLine.MatchString(line) && len(ids) > 0 {
+			days[ids[len(ids)-1]]++
 		}
 	}
 	if len(ids) == 0 {
@@ -145,24 +135,12 @@ func weekContentAnswer(t *testing.T, prompt string) string {
 	}
 	var wa weather.WeekAnalysis
 	for _, id := range ids {
-		if len(days[id]) == 0 {
+		if days[id] == 0 {
 			t.Fatalf("no day line for %s in the prompt:\n%s", id, prompt)
 		}
-		rain := days[id][0]
-		for _, d := range days[id] {
-			if d.pop > rain.pop {
-				rain = d
-			}
-		}
-		best := day{}
-		for _, d := range days[id] {
-			if d.date != rain.date && (best.date == "" || d.pop < best.pop) {
-				best = d
-			}
-		}
 		wa.Places = append(wa.Places, weather.PlaceAnalysis{
-			ID: id, RainDays: []string{rain.date}, RainText: "出門記得帶傘", BestDay: best.date,
-			BestText: "挑雨勢較小的時段出門", ClothingText: "早晚偏涼，建議多帶一件外套", OutdoorText: "風勢不大，適合散步",
+			ID: id, RainText: "出門記得帶傘", BestText: "挑雨勢較小的時段出門",
+			ClothingText: "早晚偏涼，建議多帶一件外套", OutdoorText: "風勢不大，適合散步",
 		})
 	}
 	raw, err := json.Marshal(wa)
