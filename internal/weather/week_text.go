@@ -76,9 +76,11 @@ func namesDay(text string) bool {
 			return true
 		}
 	}
-	if reNthDay.MatchString(text) {
-		return true
-	}
+	return reNthDay.MatchString(text) || namesWeekday(text) || namesDayAfterTomorrow(text)
+}
+
+// namesWeekday 點名星期幾；「這週天氣」「本週日夜溫差」的「天」「日」屬於後面的詞，不算.
+func namesWeekday(text string) bool {
 	for _, loc := range reWeekday.FindAllStringSubmatchIndex(text, -1) {
 		before, _ := utf8.DecodeLastRuneInString(text[:loc[0]])
 		whole := strings.ContainsRune("這本整一個", before)
@@ -89,6 +91,11 @@ func namesDay(text string) bool {
 		}
 		return true
 	}
+	return false
+}
+
+// namesDayAfterTomorrow 點名「後天」「後日」；「雨後天晴」「入夜後天氣」不算.
+func namesDayAfterTomorrow(text string) bool {
 	rs := []rune(text)
 	for i := 0; i+1 < len(rs); i++ {
 		if rs[i] != '後' || rs[i+1] != '天' && rs[i+1] != '日' {

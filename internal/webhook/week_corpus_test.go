@@ -41,7 +41,7 @@ func weekCorpusRows(t *testing.T) []weekCorpusRow {
 }
 
 // weekCorpusDecision 解析 want_write 的 range=（none、from~to、from~>=to，後者 to 取下限值）與 place=（none 不放鍵）.
-func weekCorpusDecision(t *testing.T, r weekCorpusRow) (res intent.Decision, hasRange bool) {
+func weekCorpusDecision(t *testing.T, r *weekCorpusRow) (res intent.Decision, hasRange bool) {
 	t.Helper()
 	args := map[string]string{}
 	seen := map[string]bool{}
@@ -86,7 +86,7 @@ func TestWeekCorpusRoutesThroughAnalysis(t *testing.T) {
 	afterWeather := []string{"WK7", "WK8", "WK12"}
 	for _, row := range rows {
 		t.Run(row.ID, func(t *testing.T) {
-			res, hasRange := weekCorpusDecision(t, row)
+			res, hasRange := weekCorpusDecision(t, &row)
 			f, c := newWeekContentFixture(t, weekContentNow(21), weekContentWeek(), &res)
 			ai := &weekContentAI{t: t}
 			f.h.WithWeekAnalysis(ai)
