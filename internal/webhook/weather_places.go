@@ -65,47 +65,47 @@ func (h *WebhookHandler) placeTokens(ctx context.Context, text string, scope pla
 	return tokens
 }
 
-// replyManyPlaces [F1215-61] 兩個以上地名：依出現順序查每個鄉鎮的天氣，合成一則回覆；只查到一筆回那裡的天氣卡.
-func (h *WebhookHandler) replyManyPlaces(ctx context.Context, userID, replyToken string, tokens []weather.PlaceMatch) bool {
-	return h.replyManyPlacesWith(ctx, userID, replyToken, tokens, h.replyForecast)
-}
-
-// replyManyPlacesWith [F1215-61][F1215-77] 同 replyManyPlaces，只查到一筆時改用 replyOne 回（換地點問明天傳 replyTomorrowCard，
-// 同名多處只剩一筆有預報也回明天卡，NEVER 退回今天卡）. 兩筆以上照舊合成一則今天 + 明天、不附建議.
-func (h *WebhookHandler) replyManyPlacesWith(
-	ctx context.Context, userID, replyToken string, tokens []weather.PlaceMatch,
-	replyOne func(ctx context.Context, userID, replyToken string, f *weatherstore.WeatherForecast),
-) bool {
-	var forecasts []weatherstore.WeatherForecast
+// distinctEntries [F1215-61][F1221-06] 同縣市收斂後依 City/District 去重、依出現順序的鄉鎮；卡片路徑與一週路徑共用.
+func distinctEntries(tokens []weather.PlaceMatch) []weather.DistrictEntry {
+	var out []weather.DistrictEntry
 	seen := make(map[string]bool)
-	truncated := false
 	for _, t := range weather.NarrowToCommonCity(tokens) {
 		for _, e := range t.Entries {
 			key := e.City + "\x00" + e.District
-			if seen[key] {
-				continue
+			if !seen[key] {
+				seen[key] = true
+				out = append(out, e)
 			}
-			seen[key] = true
-			if len(forecasts) == maxPlaceForecasts {
-				truncated = true
-				break
-			}
-			f, err := h.weatherLookup.ByCityAndDistrict(ctx, e.City, e.District)
-			if err != nil {
-				slog.ErrorContext(ctx, "weather lookup by city and district (places)", "error", err)
-				_ = h.line.ReplyText(ctx, replyToken, "查詢天氣資料時發生錯誤，請稍後再試")
-				return true
-			}
-			if f != nil {
-				forecasts = append(forecasts, *f)
-			}
+		}
+	}
+	return out
+}
+
+// replyManyPlaces [F1215-61] 兩個以上地名：依出現順序查每個鄉鎮的天氣，合成一則回覆；只查到一筆回那裡的天氣卡.
+// 只計有預報的，湊滿 maxPlaceForecasts 筆就停並標 truncated.
+func (h *WebhookHandler) replyManyPlaces(ctx context.Context, userID, replyToken string, tokens []weather.PlaceMatch) bool {
+	var forecasts []weatherstore.WeatherForecast
+	truncated := false
+	for _, e := range distinctEntries(tokens) {
+		if len(forecasts) == maxPlaceForecasts {
+			truncated = true
+			break
+		}
+		f, err := h.weatherLookup.ByCityAndDistrict(ctx, e.City, e.District)
+		if err != nil {
+			slog.ErrorContext(ctx, "weather lookup by city and district (places)", "error", err)
+			_ = h.line.ReplyText(ctx, replyToken, "查詢天氣資料時發生錯誤，請稍後再試")
+			return true
+		}
+		if f != nil {
+			forecasts = append(forecasts, *f)
 		}
 	}
 	switch len(forecasts) {
 	case 0:
 		return false
 	case 1:
-		replyOne(ctx, userID, replyToken, &forecasts[0])
+		h.replyForecast(ctx, userID, replyToken, &forecasts[0])
 		return true
 	}
 	reply := weather.FormatForecasts(forecasts)
@@ -119,57 +119,10 @@ func (h *WebhookHandler) replyManyPlacesWith(
 	return true
 }
 
-// tomorrowPendingNote [F1215-75] 問明天、但這個地點還沒有明天的預報（部署後第一次同步前、或資料沒有明天的時段）時附的一行.
-const tomorrowPendingNote = "明天的預報還在更新，晚點再問我一次"
-
-// replyLastPlace [F1215-75] 上一輪剛回天氣、這一句只換時間（「那明天呢」，呼叫端已用 weather.TomorrowFollowUp 判過）→
-// 回上次查詢地點明天的天氣卡（只有明天那段，建議也依明天算；決策 fa58663a）. 沒有地點記憶、查不到預報回 false
-// （交給後面的步驟）；這筆還沒有明天的時段 → 回今天的天氣卡並附 tomorrowPendingNote，不假裝那是明天.
-func (h *WebhookHandler) replyLastPlace(ctx context.Context, m *textMessage) bool {
-	city, district, ok := h.locations.LastPlace(ctx, m.userID)
-	if !ok || h.weatherLookup == nil {
-		return false
-	}
-	f, err := h.weatherLookup.ByCityAndDistrict(ctx, city, district)
-	if err != nil {
-		slog.ErrorContext(ctx, "weather lookup by city and district (last place)", "error", err)
-		return false
-	}
-	if f == nil {
-		return false
-	}
-	h.replyTomorrowCard(ctx, m.userID, m.replyToken, f)
-	return true
-}
-
-// replyTomorrowCard [F1215-75][F1215-77] 問明天的天氣卡：只有明天那段，建議也依明天算（決策 fa58663a）；
-// 這筆還沒有明天的時段 → 回今天的天氣卡並附 tomorrowPendingNote，不假裝那是明天.
-// 「那明天呢」（上次查詢的地點）與「那內湖明天呢」（換地點問明天）共用 —— 同一個問題 NEVER 因問法不同拿到相反的建議.
-func (h *WebhookHandler) replyTomorrowCard(ctx context.Context, userID, replyToken string, f *weatherstore.WeatherForecast) {
-	card := forecastCard{body: weather.FormatTodayForecast(f), tipFrom: f, note: tomorrowPendingNote}
-	if tomorrow := weather.TomorrowForecast(f); tomorrow != nil {
-		card = forecastCard{body: weather.FormatTomorrowForecast(tomorrow), tipFrom: tomorrow}
-	}
-	h.replyForecastCard(ctx, userID, replyToken, f, card)
-}
-
-// replyPlacesFollowUp [F1215-66][F1215-77] 上一輪剛回天氣、整句只有地名與追問字（呼叫端已確認 afterWeather）：
-// 沒提明天 → 換個地點再查（「那士林呢」）；明天類字恰好一次（「那內湖明天呢」）→ 那個地點明天的天氣卡（replyTomorrowCard，
-// 經 replyForecastCard 記住地點、寫後再查刪除標記）. 明天類字兩次以上不是單純問明天，交給後面的步驟（[F1215-78]）.
-// 好幾個地點（同名多處、多地名）合成一則今天 + 明天、不附建議；只查到一筆照樣回明天卡（replyManyPlacesWith）.
+// replyPlacesFollowUp [F1215-66] 上一輪剛回天氣、整句只有地名與追問字（呼叫端已確認 afterWeather）→ 換個地點再查（「那士林呢」）.
+// 句中有明天類字不在追問字表內，整句不成立，交給意圖分類（[F1221-13] 明天一律走分析）.
 func (h *WebhookHandler) replyPlacesFollowUp(ctx context.Context, m *textMessage) bool {
-	n := weather.TomorrowMentions(m.text)
-	if n == 0 {
-		return h.replyPlacesInText(ctx, m.userID, m.text, m.replyToken, placesFollowUp)
-	}
-	if n > 1 {
-		return false
-	}
-	tokens := h.placeTokens(ctx, m.text, placesFollowUp)
-	if len(tokens) == 0 {
-		return false
-	}
-	return h.replyManyPlacesWith(ctx, m.userID, m.replyToken, tokens, h.replyTomorrowCard)
+	return h.replyPlacesInText(ctx, m.userID, m.text, m.replyToken, placesFollowUp)
 }
 
 // scanPlaces 測試用：同 weather.FindPlaces.

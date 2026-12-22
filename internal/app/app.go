@@ -140,6 +140,7 @@ func build(cfg *config.Config, db *mongo.Database, redisClient *redis.Client) (*
 		WithFitness(repos.Workout, repos.Profile).
 		WithStrength(newStrengthParser(aiRouter).WithTimeout(cfg.Limits.Settings().StrengthAITimeout)). // [F1203-24] nil 安全
 		WithLimits(limitsOf(&cfg.Limits)).
+		WithWeekAnalysis(newWeekCompleter(aiRouter)). // [F1221-06] nil 安全
 		WithAssistant(helper, locations).WithIntent(classify).
 		WithRecordEdit(pendingedit.Select(redisClient, repos.PendingEdit)) // [F33-25] 啟動時依 Redis 有沒有連上選暫存後端
 	if cfg.LIFF.Enabled() {
@@ -289,6 +290,15 @@ func newStrengthParser(r *ai.Router) *fitness.StrengthParser {
 		return nil
 	}
 	return fitness.NewStrengthParser(r)
+}
+
+// newWeekCompleter [F1221-06] 一週分析的 AI 轉接器；AI 停用（r 為 nil）時回未具型別的 nil：
+// 介面裝著 nil *ai.Router 會被當成可用，呼叫時 panic.
+func newWeekCompleter(r *ai.Router) weather.WeekCompleter {
+	if r == nil {
+		return nil
+	}
+	return webhook.NewRouterWeekCompleter(r)
 }
 
 // limitsOf [F1203-24] 把設定檔的 limits 區段映射成 webhook.DailyLimits（六欄一一對應）；0 值交給 webhook 補預設.

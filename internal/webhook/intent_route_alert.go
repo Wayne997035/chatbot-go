@@ -35,6 +35,10 @@ func (h *WebhookHandler) routeWeatherQuery(ctx context.Context, m *textMessage, 
 	if !alertRouteConfident(d) {
 		return routeDeclined
 	}
+	// [F1221-06] 帶日期範圍 → 一週分析；沒帶照舊走天氣卡.
+	if from, to, ok := weekDateRange(d.Args); ok {
+		return alertRouteOutcome(h.intentWeekQuery(ctx, m, d.Args, from, to))
+	}
 	return alertRouteOutcome(h.intentWeatherQuery(ctx, m, d.Args["place"]))
 }
 

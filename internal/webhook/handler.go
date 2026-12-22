@@ -88,6 +88,9 @@ type WebhookHandler struct {
 	editPlanner   recordedit.Planner   // [F33-26] 修改規劃器（WithAssistant 內設定）；nil = 停用
 	subsOnce      sync.Once
 	fallbacks     intentFallbackCounts // [F1204-28] AI 先判斷的退路原因計數（零值可用；只在記憶體）
+
+	// weekAI [F1221-06] 一週分析的 AI；nil = 只回程式摘要.
+	weekAI weather.WeekCompleter
 }
 
 // 背景處理的上限：同時處理的批次與「處理中 + 排隊中」的批次（每批最大 1 MB）.

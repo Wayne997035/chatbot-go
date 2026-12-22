@@ -573,3 +573,29 @@ func TestClassifyCache(t *testing.T) {
 		}
 	})
 }
+
+// [F1221-15] 前綴升 v3：舊版沒有日期範圍，舊快取的「內湖明天天氣」會回沒有日期的 weather_query.
+func TestIntentCachePrefixIsV3(t *testing.T) {
+	if intentCachePrefix != "intentcls:v3:" {
+		t.Errorf("intentCachePrefix = %q, want intentcls:v3:", intentCachePrefix)
+	}
+}
+
+// [F1221-15] 帶日期範圍（args 有數字）的分類結果不入快取：同一句第二次仍問分類 AI.
+func TestIntentCacheSkipsDateRange(t *testing.T) {
+	res := &intent.Decision{
+		Intent: intent.WeatherQuery, Confidence: intent.ConfidenceHigh,
+		Args: map[string]string{"place": "內湖", "from": "2026-12-22", "to": "2026-12-22"},
+	}
+	f, c, mr := aiT2CacheFixture(t, res)
+	f.send(t, "內湖今天天氣")
+	f.send(t, "內湖今天天氣")
+	if c.count() != 2 {
+		t.Errorf("classifier calls = %d, want 2 (a decision with a date range must not be cached)", c.count())
+	}
+	for _, k := range mr.Keys() {
+		if strings.HasPrefix(k, intentCachePrefix) {
+			t.Errorf("a date-range decision was cached under %s", k)
+		}
+	}
+}

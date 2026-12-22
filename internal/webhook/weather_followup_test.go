@@ -132,6 +132,12 @@ func TestFollowUpAfterWeatherRepliesDirectly(t *testing.T) {
 	}
 	mustContain(t, f.say(t, "內湖的呢"), "內湖區", "降雨機率") // 接著再換一次地點
 
+	// [F1221-13] 含明天的追問不再直接回天氣卡：「那士林明天呢」送意圖分類（明天一律走分析），不回士林的卡.
+	before = len(rec.prompts)
+	if reply = f.say(t, "那士林明天呢"); len(rec.prompts) != before+1 || strings.Contains(reply, "降雨機率") {
+		t.Errorf("「那士林明天呢」 must go to the intent AI and not reply a weather card: prompts +%d, %s", len(rec.prompts)-before, reply)
+	}
+
 	// 空白訊息也會取走標記（提前回覆的路徑）.
 	f.say(t, "大安區")
 	f.h.handleTextMessage(context.Background(), "U1", "   ", "tok")
@@ -173,6 +179,37 @@ func TestFollowUpWithoutWeatherTurnGoesToAI(t *testing.T) {
 	f.say(t, "那大安呢")
 	if last := rec.prompts[len(rec.prompts)-1]; strings.Contains(last, "上一輪使用者剛查過天氣") {
 		t.Errorf("the turn after a chat answer must not carry the flag: %s", last)
+	}
+	t.Run("date range without place", followUpDateRangeWithoutLastPlace)
+}
+
+// [F1221-06][J9] 沒有查過天氣（上一輪不是天氣）時，分類回 from/to 無 place 也不取上次地點，交問答；
+// 剛查完天氣但沒有單一上次地點（一次回了好幾個地點）也不補地點.
+func followUpDateRangeWithoutLastPlace(t *testing.T) {
+	t.Run("previous turn was not weather", followUpIgnoresLastPlaceAfterChat)
+	t.Run("no single last place", func(t *testing.T) {
+		seam := installWeekSeam(t, "不該出現")
+		f, _ := weekFixture(t, weekDecision(""))
+		f.say(t, "中正區")
+		reply := f.say(t, "那明天呢")
+		if seam.builds() != 0 || !strings.Contains(reply, assistantAnswer) {
+			t.Errorf("builds=%d reply=%s, want no analysis and the assistant answer", seam.builds(), reply)
+		}
+	})
+}
+
+func followUpIgnoresLastPlaceAfterChat(t *testing.T) {
+	seam := installWeekSeam(t, "不該出現")
+	f, c := weekFixture(t, intent.Decision{Intent: intent.Chitchat, Confidence: intent.ConfidenceHigh, Args: map[string]string{}})
+	f.say(t, "內湖")
+	f.say(t, "士林夜市好吃嗎") // 取走「上一輪是天氣」標記；上次地點仍在
+	c.setRes(weekDecision(""))
+	reply := f.say(t, "那明天呢")
+	if seam.builds() != 0 || !strings.Contains(reply, assistantAnswer) {
+		t.Errorf("builds=%d reply=%s, want no analysis and the assistant answer", seam.builds(), reply)
+	}
+	if last := c.hints[len(c.hints)-1]; last.AfterWeather {
+		t.Errorf("the turn after a chat turn must not carry AfterWeather: %+v", last)
 	}
 }
 
@@ -258,113 +295,90 @@ func sendsToAI(t *testing.T, f *intentFixture, rec *promptRecorder, text string)
 	return len(rec.prompts) != before, reply
 }
 
-// [F1215-75] 決策 e27e61fb ③、fa58663a：剛查完天氣說「那明天呢」= 同一個地點問明天 → 不經 AI 回上次查詢地點明天的天氣
-// （只有明天那段：明天 70%、依明天算的建議「帶傘」，不重複今天的 30%）；
-// 「那士林明天呢」換地點. 聊了別的、沒查過天氣、「明天吃什麼」照舊送 AI；一次回了好幾個地點（中正區：台北、基隆）沒有單一地點 → 送 AI，
-// NEVER 猜成更早查過的內湖.
+// [F1221-19] 決策 8b12f88a：剛查完天氣說「那明天呢」不再回明天卡 → 一律送意圖分類；分類帶日期範圍（沒有地點）時，
+// 剛查完天氣才用上次查詢地點走一週分析（回覆文字內容由 B 與第三棒守；這裡驗送進去的請求與回覆 = 假 build 的訊息）.
+// 「那士林明天呢」換地點也送分類、不回今天卡. 聊了別的、沒查過天氣沒有上次地點可用；一次回好幾個地點沒有單一地點，NEVER 猜成更早查過的內湖.
 func TestTomorrowFollowUpAfterWeather(t *testing.T) {
-	rec := &promptRecorder{answer: answerJSON("none", "", "low")}
-	f := newFollowUpFixtureWith(t, rec, true)
-	if toAI, _ := sendsToAI(t, f, rec, "那明天呢"); !toAI {
-		t.Error("no weather turn yet: 「那明天呢」 must go to the intent AI")
+	seam := installWeekSeam(t, "一週分析回覆")
+	f, c := weekFixture(t, weekDecision(""))
+	first := c.count()
+	if reply := f.say(t, "那明天呢"); c.count() != first+1 || seam.builds() != 0 || strings.Contains(reply, "一週分析回覆") {
+		t.Errorf("no weather turn: must go to the classifier and not use any last place: classifier=%d builds=%d %s", c.count()-first, seam.builds(), reply)
 	}
-	mustContain(t, f.say(t, "內湖"), "內湖區", "明天天氣預報", "70%")
-	for _, text := range []string{"那明天呢", "那明天會下雨嗎", "明天要帶傘嗎"} {
-		toAI, reply := sendsToAI(t, f, rec, text)
-		mustContain(t, reply, "內湖區", "明天天氣預報", "70%", "帶傘")
-		if strings.Contains(reply, "30%") {
-			t.Errorf("%q asks about tomorrow only; today's numbers must not be repeated: %s", text, reply)
+	mustContain(t, f.say(t, "內湖"), "內湖區", "降雨機率")
+	for i, text := range []string{"那明天呢", "那明天會下雨嗎", "明天要帶傘嗎"} {
+		before := c.count()
+		reply := replyTextOf(t, f.say(t, text))
+		if c.count() != before+1 {
+			t.Errorf("%q right after a weather reply must go to the classifier", text)
 		}
-		if toAI {
-			t.Errorf("%q right after a weather reply must not go to the intent AI", text)
+		req := seam.lastReq(t)
+		if seam.builds() != i+1 || len(req.Places) != 1 || req.Places[0].Label != "台北市 內湖區" || req.UserText != text {
+			t.Errorf("%q: builds=%d request=%+v, want the last place 台北市 內湖區 and the original text", text, seam.builds(), req)
+		}
+		if reply != "一週分析回覆" || strings.Contains(reply, "降雨機率") {
+			t.Errorf("%q: the reply must be the analysis, not a card: %s", text, reply)
 		}
 	}
-	mustContain(t, f.say(t, "那士林明天呢"), "士林區", "明天天氣預報")
-	if toAI, reply := sendsToAI(t, f, rec, "明天後天會下雨嗎"); !toAI || strings.Contains(reply, "明天天氣預報") {
-		t.Errorf("tomorrow and the day after is not a tomorrow-only follow-up; must go to the intent AI: %s", reply)
+	c.setRes(weekDecision("士林"))
+	before := c.count()
+	reply := replyTextOf(t, f.say(t, "那士林明天呢"))
+	if req := seam.lastReq(t); c.count() != before+1 || len(req.Places) != 1 || req.Places[0].Label != "台北市 士林區" || strings.Contains(reply, "降雨機率") {
+		t.Errorf("「那士林明天呢」 must go to the classifier and analyse 士林: request=%+v reply=%s", req, reply)
 	}
+	c.setRes(intent.Decision{Intent: intent.Chitchat, Confidence: intent.ConfidenceHigh, Args: map[string]string{}})
 	f.say(t, "士林夜市好吃嗎")
-	if toAI, reply := sendsToAI(t, f, rec, "那明天呢"); !toAI || strings.Contains(reply, "天氣預報") {
-		t.Errorf("after a chat turn 「那明天呢」 must go to the intent AI: %s", reply)
+	c.setRes(weekDecision(""))
+	builds := seam.builds()
+	if f.say(t, "那明天呢"); seam.builds() != builds {
+		t.Error("after a chat turn the last place must not be used")
 	}
 	f.say(t, "內湖")
-	if toAI, reply := sendsToAI(t, f, rec, "明天吃什麼"); !toAI || strings.Contains(reply, "天氣預報") {
-		t.Errorf("「明天吃什麼」 is not a weather follow-up: %s", reply)
-	}
-	f.say(t, "內湖")
-	mustContain(t, f.say(t, "中正區"), "台北市", "基隆市")
-	if toAI, reply := sendsToAI(t, f, rec, "那明天呢"); !toAI || strings.Contains(reply, "內湖區") {
+	f.say(t, "中正區") // 台北、基隆兩筆：沒有單一上次地點
+	builds = seam.builds()
+	if reply := f.say(t, "那明天呢"); seam.builds() != builds || strings.Contains(reply, "內湖區") {
 		t.Errorf("after a reply with several places there is no single last place; must not guess 內湖: %s", reply)
 	}
 }
 
-// [F1215-77] 建議跟著它依據的那一天（s1215c security-engineer R2-01）：今天 80%、明天 10% 時，單打「內湖」的
-// 「建議：…帶傘」依今天算，排在「明天天氣預報」之前；剛查完天氣問「那內湖明天呢」與「那明天呢」一樣回明天卡
-// （10%、不建議帶傘）—— 同一個問明天的問題 NEVER 因問法不同拿到相反的建議. 反過來今天 10%、明天 80%，換地點問明天要建議帶傘.
+// [F1221-14] 今天卡建議依今天的數字算（今天 80%、明天 10%）：卡裡只有今天，沒有明天段與明天的 10%；
+// 問明天一律走分析（「那內湖明天呢」換地點也是）.
 func TestTipFollowsTheDayItIsBasedOn(t *testing.T) {
+	seam := installWeekSeam(t, "分析")
 	rec := &promptRecorder{answer: answerJSON("none", "", "low")}
 	f := newFollowUpFixturePoP(t, rec, "80", "10")
 	card := replyTextOf(t, f.say(t, "內湖"))
-	tip, tomorrow := strings.Index(card, "建議：降雨機率偏高"), strings.Index(card, "明天天氣預報:\n12小時降雨機率 : 10%")
-	if tip < 0 || tomorrow < 0 || tip > tomorrow {
-		t.Errorf("the tip comes from today's 80%%; it must sit above the tomorrow section:\n%s", card)
+	mustContain(t, card, "建議：降雨機率偏高", "80%")
+	if strings.Contains(card, "明天天氣預報") || strings.Contains(card, "10%") {
+		t.Errorf("the card is about today only:\n%s", card)
 	}
-	for _, text := range []string{"那內湖明天呢", "那明天呢"} {
-		toAI, raw := sendsToAI(t, f, rec, text)
-		reply := replyTextOf(t, raw)
-		mustContain(t, reply, "內湖區\n明天天氣預報:\n12小時降雨機率 : 10%")
-		if strings.Contains(reply, "帶傘") || strings.Contains(reply, "80%") {
-			t.Errorf("%q asks about tomorrow (10%%); today's 80%% and its umbrella tip must not appear:\n%s", text, reply)
-		}
-		if toAI {
-			t.Errorf("%q right after a weather reply must not go to the intent AI", text)
-		}
+	f.h = f.h.WithIntent(&aiT2Classifier{res: weekDecision("內湖")})
+	reply := replyTextOf(t, f.say(t, "那內湖明天呢"))
+	if seam.builds() != 1 || reply != "分析" {
+		t.Errorf("tomorrow goes to the week analysis: builds=%d reply=%s", seam.builds(), reply)
 	}
-
-	rec2 := &promptRecorder{answer: answerJSON("none", "", "low")}
-	g := newFollowUpFixturePoP(t, rec2, "10", "80")
-	g.say(t, "士林")
-	mustContain(t, replyTextOf(t, g.say(t, "那內湖明天呢")), "內湖區\n明天天氣預報:\n12小時降雨機率 : 80%", "建議：降雨機率偏高")
-	// 換兩個地點問明天：合成一則今天 + 明天的預報，沒有建議（不會給錯日子的建議）.
-	reply := g.say(t, "那士林跟內湖明天呢")
-	mustContain(t, reply, "士林區", "內湖區", "明天天氣預報")
-	if strings.Contains(reply, "建議") {
-		t.Errorf("several places get no tip:\n%s", reply)
-	}
-	// [F1215-78] 明天類字兩次以上不是單純問明天：交意圖 AI，不回明天卡.
-	g.say(t, "士林")
-	if toAI, reply := sendsToAI(t, g, rec2, "那內湖明天明日呢"); !toAI || strings.Contains(reply, "明天天氣預報") {
-		t.Errorf("two tomorrow words is not a plain tomorrow question; must go to the intent AI, toAI=%v:\n%s", toAI, reply)
-	}
-
-	// 還沒有明天的時段：換地點問明天照回今天的卡並附說明，不假裝那是明天.
-	h := newFollowUpFixturePoP(t, &promptRecorder{answer: answerJSON("none", "", "low")}, "30", "")
-	h.say(t, "士林")
-	mustContain(t, h.say(t, "那內湖明天呢"), "內湖區", tomorrowPendingNote)
 }
 
-// [F1215-77] 換地點問明天也是查天氣：記住新地點（接著「那明天呢」= 內湖，不是更早的士林）並記「上一輪是查天氣」
-// （s1215c r2fix 前審 M1）.
+// [F1221-19] 換地點問明天也是查天氣：記住新地點（接著「那明天呢」= 內湖，不是更早的士林）並記「上一輪是查天氣」.
 func TestTomorrowPlaceFollowUpRemembersPlace(t *testing.T) {
-	rec := &promptRecorder{answer: answerJSON("none", "", "low")}
-	f := newFollowUpFixturePoP(t, rec, "10", "80")
+	seam := installWeekSeam(t, "分析")
+	f, c := weekFixture(t, weekDecision("內湖"))
 	mustContain(t, f.say(t, "士林"), "士林區")
-	if toAI, _ := sendsToAI(t, f, rec, "那內湖明天呢"); toAI {
-		t.Fatal("「那內湖明天呢」 right after a weather reply must not go to the intent AI")
+	f.say(t, "那內湖明天呢")
+	if req := seam.lastReq(t); len(req.Places) != 1 || req.Places[0].Label != "台北市 內湖區" {
+		t.Fatalf("request = %+v, want 內湖", req)
 	}
-	toAI, raw := sendsToAI(t, f, rec, "那明天呢")
-	reply := replyTextOf(t, raw)
-	mustContain(t, reply, "內湖區\n明天天氣預報:\n12小時降雨機率 : 80%")
-	if toAI || strings.Contains(reply, "士林區") {
-		t.Errorf("after 「那內湖明天呢」 the last place is 內湖, toAI=%v:\n%s", toAI, reply)
+	c.setRes(weekDecision(""))
+	f.say(t, "那明天呢")
+	if req := seam.lastReq(t); seam.builds() != 2 || len(req.Places) != 1 || req.Places[0].Label != "台北市 內湖區" {
+		t.Errorf("after 「那內湖明天呢」 the last place is 內湖: builds=%d request=%+v", seam.builds(), req)
 	}
 }
 
-// [F1215-77] 換地點問明天時刪除資料剛好落在寫入當下：明天卡照回，地點與「上一輪是查天氣」標記補刪不留
-// （與 replyForecast 的 TestForecastDoesNotRememberLocationAfterErasureRace 同一個保證）.
+// [F1221-19] 換地點問明天時刪除資料剛好落在寫入當下：回覆照送，地點與「上一輪是查天氣」標記補刪不留.
 func TestTomorrowPlaceFollowUpDropsPlaceAfterErasureRace(t *testing.T) {
-	rec := &promptRecorder{answer: answerJSON("none", "", "low")}
-	f := newFollowUpFixtureWith(t, rec, true)
+	installWeekSeam(t, "分析")
+	f, _ := weekFixture(t, weekDecision("內湖"))
 	fake := newHookRedis()
 	f.h.locations = weather.NewUserLocations(fake.client(t), weather.NewLookup(&namedWeatherRepo{districts: allTownshipEntries()}, nil, 60))
 	mustContain(t, f.say(t, "士林"), "士林區")
@@ -374,26 +388,29 @@ func TestTomorrowPlaceFollowUpDropsPlaceAfterErasureRace(t *testing.T) {
 		}
 	}
 	f.h.handleTextMessage(sentMinuteAgo(), "U1", "那內湖明天呢", "tok")
-	mustContain(t, replyTextOf(t, f.api.lastReply(t)), "內湖區\n明天天氣預報")
+	if reply := replyTextOf(t, f.api.lastReply(t)); reply != "分析" {
+		t.Errorf("reply = %s", reply)
+	}
 	if fake.has("loc2:U1") || fake.has("wturn:U1") {
 		t.Error("the place and the weather-turn mark written while the user erased their data must be deleted again")
 	}
 }
 
-// [F1215-77] 同名多處（中正區：台北、基隆）只有一筆有預報：照樣回那一筆的明天卡，NEVER 退回今天卡（前審 L1）.
+// [F1221-19] 同名多處（中正區：台北、基隆）只有一筆有預報：兩筆都送進分析，沒預報那筆 Forecast 為 nil（B 出「還在更新」）.
 func TestTomorrowPlaceFollowUpOneOfManyHasForecast(t *testing.T) {
-	rec := &promptRecorder{answer: answerJSON("none", "", "low")}
-	f := newFollowUpFixturePoP(t, rec, "80", "10")
+	seam := installWeekSeam(t, "分析")
+	f, _ := weekFixture(t, weekDecision("中正"))
 	mustContain(t, f.say(t, "內湖"), "內湖區")
 	named, ok := f.h.weatherRepo.(*namedWeatherRepo)
 	if !ok {
 		t.Fatalf("fixture repo is %T", f.h.weatherRepo)
 	}
 	f.h.weatherLookup = weather.NewLookup(&oneCityRepo{WeatherRepository: named, city: "台北市"}, nil, 60)
-	reply := replyTextOf(t, f.say(t, "那中正明天呢"))
-	mustContain(t, reply, "台北市 中正區\n明天天氣預報:\n12小時降雨機率 : 10%")
-	if strings.Contains(reply, "帶傘") || strings.Contains(reply, "基隆市") {
-		t.Errorf("only 台北市中正區 has a forecast; the tomorrow card (10%%, no umbrella tip) for it alone:\n%s", reply)
+	f.say(t, "那中正明天呢")
+	req := seam.lastReq(t)
+	if len(req.Places) != 2 || req.Places[0].Label != "台北市 中正區" || req.Places[0].Forecast == nil ||
+		req.Places[1].Label != "基隆市 中正區" || req.Places[1].Forecast != nil {
+		t.Errorf("places = %+v, want 台北市 中正區 with a forecast and 基隆市 中正區 without", req.Places)
 	}
 }
 
@@ -410,59 +427,61 @@ func (r *oneCityRepo) FindByDistrictAndCity(ctx context.Context, district, city 
 	return r.WeatherRepository.FindByDistrictAndCity(ctx, district, city)
 }
 
-// [F1215-77] 換地點問明天、查那個地點的預報失敗：回查詢錯誤句，不出天氣卡；查無資料 → 交意圖 AI.
+// [F1221-19] 換地點問明天、查那個地點的預報失敗：回查詢錯誤句，不呼叫分析；查無資料 → 照樣送進分析（Forecast nil）.
 func TestTomorrowPlaceFollowUpLookupFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		err  error
 	}{{"lookup error", errors.New("mongo down")}, {"no forecast", nil}} {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := &promptRecorder{answer: answerJSON("none", "", "low")}
-			f := newFollowUpFixtureWith(t, rec, true)
+			seam := installWeekSeam(t, "分析")
+			f, _ := weekFixture(t, weekDecision("士林"))
 			mustContain(t, f.say(t, "內湖"), "內湖區")
 			f.h.weatherLookup = weather.NewLookup(&failingCityRepo{err: tc.err}, nil, 60)
-			toAI, reply := sendsToAI(t, f, rec, "那士林明天呢")
-			if strings.Contains(reply, "降雨機率") {
-				t.Errorf("a failed lookup must not show a forecast: %s", reply)
+			reply := replyTextOf(t, f.say(t, "那士林明天呢"))
+			if tc.err != nil && (seam.builds() != 0 || !strings.Contains(reply, "查詢天氣資料時發生錯誤")) {
+				t.Errorf("lookup error: want the error reply without the analysis, builds=%d: %s", seam.builds(), reply)
 			}
-			if tc.err != nil && (toAI || !strings.Contains(reply, "查詢天氣資料時發生錯誤")) {
-				t.Errorf("lookup error: want the error reply without the intent AI, toAI=%v: %s", toAI, reply)
-			}
-			if tc.err == nil && !toAI {
-				t.Errorf("no forecast for the place: must go to the intent AI: %s", reply)
+			if tc.err == nil && (seam.builds() != 1 || seam.lastReq(t).Places[0].Forecast != nil) {
+				t.Errorf("no forecast: the place goes to the analysis with a nil forecast, builds=%d: %s", seam.builds(), reply)
 			}
 		})
 	}
 }
 
-// [F1215-75] 還沒有明天的預報（部署後第一次同步前）：「那明天呢」照回上次地點的天氣，最後附一行說明，不假裝那是明天.
+// [F1221-19] 預報有今天的 Elements、沒有一週資料（Week 空）：照樣把請求交給分析（由 B 出「還在更新」），NEVER 退回今天卡.
 func TestTomorrowFollowUpWithoutTomorrowData(t *testing.T) {
-	rec := &promptRecorder{answer: answerJSON("none", "", "low")}
-	f := newFollowUpFixtureWith(t, rec, false)
+	seam := installWeekSeam(t, "分析（資料還在更新）")
+	f := newFollowUpFixtureWith(t, &promptRecorder{answer: answerJSON("none", "", "low")}, false)
+	c := &aiT2Classifier{res: intent.Decision{
+		Intent: intent.WeatherQuery, Confidence: intent.ConfidenceHigh,
+		Args: map[string]string{"from": "2026-12-23", "to": "2026-12-23"},
+	}}
+	f.h = f.h.WithIntent(c)
 	f.say(t, "內湖")
-	reply := f.say(t, "那明天呢")
-	mustContain(t, reply, "內湖區", tomorrowPendingNote)
-	if strings.Contains(reply, "明天天氣預報") {
-		t.Errorf("no tomorrow data, no tomorrow section: %s", reply)
+	reply := replyTextOf(t, f.say(t, "那明天呢"))
+	req := seam.lastReq(t)
+	if seam.builds() != 1 || req.From != "2026-12-23" || req.To != "2026-12-23" || len(req.Places) != 1 || req.Places[0].Forecast == nil || len(req.Places[0].Forecast.Elements) == 0 {
+		t.Errorf("builds=%d request=%+v, want one build for 內湖 with today's elements and no week data", seam.builds(), req)
 	}
-	f.say(t, "內湖")
-	if reply := f.say(t, "那士林呢"); strings.Contains(reply, tomorrowPendingNote) {
-		t.Errorf("the note is only for questions about tomorrow: %s", reply)
+	if reply != "分析（資料還在更新）" || strings.Contains(reply, "降雨機率 :") {
+		t.Errorf("the reply is the analysis, not the today card: %s", reply)
 	}
 }
 
 // [F1215-75] 一次回好幾個地點時，上次查詢的地點在 Redis 刪不掉 → 不記「上一輪是查天氣」：
-// 接著的「那明天呢」交意圖 AI，NEVER 回成更早查過的內湖（標記記了，LastPlace 會從 Redis 讀回內湖）.
+// 接著的「那明天呢」不用上次地點，NEVER 回成更早查過的內湖（標記記了，LastPlace 會從 Redis 讀回內湖）.
 func TestManyPlacesForgetFailureLeavesNoFollowUp(t *testing.T) {
-	rec := &promptRecorder{answer: answerJSON("none", "", "low")}
-	f := newFollowUpFixtureWith(t, rec, true)
+	seam := installWeekSeam(t, "分析")
+	f, c := weekFixture(t, weekDecision(""))
 	fake := newHookRedis()
 	f.h.locations = weather.NewUserLocations(fake.client(t), weather.NewLookup(&namedWeatherRepo{districts: allTownshipEntries()}, nil, 60))
 	mustContain(t, f.say(t, "內湖"), "內湖區")
 	fake.failDelPrefix = "loc2:"
 	mustContain(t, f.say(t, "中正區"), "台北市", "基隆市")
-	if toAI, reply := sendsToAI(t, f, rec, "那明天呢"); !toAI || strings.Contains(reply, "內湖區") {
-		t.Errorf("the last place could not be forgotten: 「那明天呢」 must go to the intent AI, not 內湖: %s", reply)
+	before := c.count()
+	if reply := f.say(t, "那明天呢"); c.count() != before+1 || seam.builds() != 0 || strings.Contains(reply, "內湖區") {
+		t.Errorf("the last place could not be forgotten: must not analyse 內湖, classifier=%d builds=%d: %s", c.count()-before, seam.builds(), reply)
 	}
 }
 
