@@ -174,7 +174,7 @@ var corpusWeekWant = []struct{ id, text, intent, write string }{
 	{"WK10", "內湖天氣", "weather_query", "0 寫入;range=none;place=內湖"},
 	{"WK11", "今天內湖會下雨嗎", "weather_query", "0 寫入;range=none;place=內湖"},
 	{"WK12", "明天吃什麼", "ask_question", "0 寫入;range=none;place=none"},
-	{"WK13", "週三晚上跑步 30 分鐘", "chitchat", "0 寫入;range=none;place=none"},
+	{"WK13", "週三晚上跑步 30 分鐘", "log_workout", "0 寫入;range=none;place=none"},
 	{"WK14", "天氣好冷", "chitchat", "0 寫入;range=none;place=none"},
 }
 
@@ -198,7 +198,8 @@ func corpusWeekRange(wantWrite string) (from, to string, lowerBound, none, ok bo
 	return "", "", false, false, false
 }
 
-// [F1221-18] TestCorpusWeekRows WK 列逐欄等於固定內容，want_write 的 range / place 寫法可解析、日期合法且 from ≤ to；WK12–WK14 是讀類的非天氣意圖.
+// [F1221-18] TestCorpusWeekRows WK 列逐欄等於固定內容，want_write 的 range / place 寫法可解析、日期合法且 from ≤ to；WK12、WK14 是讀類的非天氣意圖；
+// WK13 是記運動：沒說清楚哪一天，由 webhook 出日期卡、0 寫入（TestWorkoutVagueAsksDay）.
 func TestCorpusWeekRows(t *testing.T) {
 	byID := map[string]map[string]string{}
 	for _, row := range loadCorpusRows(t) {
@@ -237,8 +238,8 @@ func TestCorpusWeekRows(t *testing.T) {
 				if !isWeather {
 					t.Errorf("%s must be weather_query", w.id)
 				}
-			} else if isWeather || spec.Class != ClassRead {
-				t.Errorf("%s must be a non-weather read intent, got %q", w.id, row["want_intent"])
+			} else if wantRead := w.id != "WK13"; isWeather || (spec.Class == ClassRead) != wantRead {
+				t.Errorf("%s must be a non-weather intent (read=%v), got %q", w.id, wantRead, row["want_intent"])
 			}
 		})
 	}

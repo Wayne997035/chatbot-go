@@ -99,7 +99,7 @@ func vagueCardState(t *testing.T, h *WebhookHandler) *conversation.State {
 
 func TestWorkoutVagueAsksDay(t *testing.T) {
 	for _, path := range []workoutPath{pathRule, pathAI} {
-		for _, text := range []string{"上週跑步 30分鐘", "週三跑步 30分鐘"} {
+		for _, text := range []string{"上週跑步 30分鐘", "週三跑步 30分鐘", "週三晚上跑步 30 分鐘"} {
 			t.Run(string(path)+" "+text, func(t *testing.T) {
 				var (
 					items []workout.Workout

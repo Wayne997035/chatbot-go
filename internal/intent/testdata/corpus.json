@@ -1912,8 +1912,8 @@
   {
     "id": "WK13",
     "text": "週三晚上跑步 30 分鐘",
-    "source": "s1221 一週天氣分析 決策 8b12f88a / ec62104a / 7c771131",
-    "want_intent": "chitchat",
+    "source": "s1221 一週天氣分析 決策 8b12f88a / ec62104a / 7c771131；沒說清楚哪一天就反問 987d1248",
+    "want_intent": "log_workout",
     "want_alt": "",
     "want_also_ask": "false",
     "want_write": "0 寫入;range=none;place=none",

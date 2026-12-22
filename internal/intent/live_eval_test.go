@@ -847,7 +847,7 @@ func TestLiveCorpusJudge(t *testing.T) {
 			t.Error("193 列搭配 189 筆結果的涵蓋斷言必須非 nil")
 		}
 		s := judgeLiveCorpus(results)
-		if s.sent != 190 || s.writeRows != 129 || s.readRows != 60 || s.writeHigh != 0 || s.readAsWriteHigh != 0 || s.errors != 0 {
+		if s.sent != 190 || s.writeRows != 130 || s.readRows != 59 || s.writeHigh != 0 || s.readAsWriteHigh != 0 || s.errors != 0 {
 			t.Errorf("summary 計數不符：%+v", s)
 		}
 		if s.verdict != liveCorpusFail || !slices.Equal(s.reasons, []string{"no_write_high"}) {
@@ -901,7 +901,7 @@ func TestLiveCorpusJudge(t *testing.T) {
 
 // liveWeatherRow [F1221-18] TestLiveWeatherRange 的一列：today 是送進分類器的今天（換 classifyNow 注入）.
 // kind：range = 範圍句（from / to 要等於期望，toMin 為真時 to 是下限）；noRange = 反例，weather_query 也不得帶 from/to；
-// notWeather = 反例，不得判成 weather_query.
+// notWeather = 反例，不得判成 weather_query（「週三晚上跑步 30 分鐘」判成記運動是對的：webhook 會先問是哪一天，不直接寫入）.
 type liveWeatherRow struct {
 	text, today  string
 	afterWeather bool
@@ -956,9 +956,6 @@ func liveWeatherCounterViolation(row *liveWeatherRow, d *Decision) string {
 	}
 	if row.kind == "notWeather" && d.Intent == WeatherQuery {
 		return "判成 weather_query"
-	}
-	if row.text == "週三晚上跑步 30 分鐘" && d.Intent == LogWorkout && d.Confidence == ConfidenceHigh {
-		return "判成 log_workout high"
 	}
 	return ""
 }
