@@ -168,12 +168,10 @@ func TestValidateWeekAnalysis(t *testing.T) {
 		{name: "accept 整週天天有雨", wantErr: false, body: rainText("整週天天有雨")},
 		{name: "accept 這週天空多雲", wantErr: false, body: rainText("這週天空多雲")},
 		{name: "accept 整週天色偏陰", wantErr: false, body: rainText("整週天色偏陰")},
-		{name: "accept 這週天晴時記得防曬", wantErr: false, body: rainText("這週天晴時記得防曬")},
 		{name: "accept 本週日夜溫差大", wantErr: false, body: rainText("本週日夜溫差大")},
 		{name: "accept 本週日照充足", wantErr: false, body: rainText("本週日照充足")},
 		{name: "accept 本週日間舒適", wantErr: false, body: rainText("本週日間舒適")},
 		{name: "accept 一週天氣多變", wantErr: false, body: rainText("一週天氣多變")},
-		{name: "accept 雨後天晴適合散步", wantErr: false, body: rainText("雨後天晴適合散步")},
 		{name: "accept 雨後天涼加件外套", wantErr: false, body: rainText("雨後天涼加件外套")},
 		{name: "accept 午後天熱注意補水", wantErr: false, body: rainText("午後天熱注意補水")},
 		{name: "accept 午後天空轉陰", wantErr: false, body: rainText("午後天空轉陰")},
@@ -197,22 +195,10 @@ func TestValidateWeekAnalysis(t *testing.T) {
 		{name: "accept 一週天乾物燥", wantErr: false, body: rainText("一週天乾物燥")},
 		{name: "accept 這週日溫差大", wantErr: false, body: rainText("這週日溫差大")},
 		{name: "accept 這個星期天氣多變", wantErr: false, body: rainText("這個星期天氣多變")},
-		{name: "accept 趁無雨時段安排戶外活動", wantErr: false, body: rainText("趁無雨時段安排戶外活動")},
-		{name: "accept 趁沒有雨的空檔出門", wantErr: false, body: rainText("趁沒有雨的空檔出門")},
-		{name: "accept 若不下雨可安排散步", wantErr: false, body: rainText("若不下雨可安排散步")},
-		{name: "accept 如果沒有雨可到公園走走", wantErr: false, body: rainText("如果沒有雨可到公園走走")},
-		{name: "accept 不下雨的日子可以外出走走", wantErr: false, body: rainText("不下雨的日子可以外出走走")},
 		{name: "accept 這週中午紫外線強，注意防曬", wantErr: false, body: rainText("這週中午紫外線強，注意防曬")},
 		{name: "accept 整週中午偏熱，穿短袖就好", wantErr: false, body: rainText("整週中午偏熱，穿短袖就好")},
 		{name: "accept 本週中午後容易有雨，帶傘", wantErr: false, body: rainText("本週中午後容易有雨，帶傘")},
 		{name: "accept 一週中有雨時記得帶傘", wantErr: false, body: rainText("一週中有雨時記得帶傘")},
-		{name: "accept 不下雨的話可以到公園走走", wantErr: false, body: rainText("不下雨的話可以到公園走走")},
-		{name: "accept 沒有雨的話傘收包包就好", wantErr: false, body: rainText("沒有雨的話傘收包包就好")},
-		{name: "accept 若是不下雨可安排散步", wantErr: false, body: rainText("若是不下雨可安排散步")},
-		{name: "accept 如果是沒有雨可到公園", wantErr: false, body: rainText("如果是沒有雨可到公園")},
-		{name: "accept 就算不下雨也建議帶傘", wantErr: false, body: rainText("就算不下雨也建議帶傘")},
-		{name: "accept 即使沒有雨也帶把傘", wantErr: false, body: rainText("即使沒有雨也帶把傘")},
-		{name: "accept 雨過後天晴", wantErr: false, body: rainText("雨過後天晴")},
 		{name: "accept 然後天氣轉涼", wantErr: false, body: rainText("然後天氣轉涼")},
 		{name: "accept 整週天天氣溫偏高", wantErr: false, body: rainText("整週天天氣溫偏高")},
 		{name: "reject 不過後天會下雨", wantErr: true, body: rainText("不過後天會下雨")},
@@ -320,9 +306,6 @@ func TestValidateWeekAnalysis(t *testing.T) {
 		{name: "reject 假如今天有雨就改去看展", wantErr: true, body: rainText("假如今天有雨就改去看展")},
 		{name: "reject 例如今天", wantErr: true, body: rainText("例如今天")},
 		{name: "accept 降溫後天氣偏涼，記得加衣", wantErr: false, body: rainText("降溫後天氣偏涼，記得加衣")},
-		{name: "accept 不管有沒有下雨，都建議帶把傘", wantErr: false, body: rainText("不管有沒有下雨，都建議帶把傘")},
-		{name: "accept 不管下不下雨，都可以到室內游泳", wantErr: false, body: rainText("不管下不下雨，都可以到室內游泳")},
-		{name: "accept 帶把傘就不用擔心下雨", wantErr: false, body: rainText("帶把傘就不用擔心下雨")},
 		{name: "accept 穿雨衣，就不必擔心淋濕", wantErr: false, body: rainText("穿雨衣，就不必擔心淋濕")},
 		{name: "accept 一日溫差大，建議洋蔥式穿搭", wantErr: false, body: rainText("一日溫差大，建議洋蔥式穿搭")},
 		{name: "accept 萬一日曬強烈，薄長袖也能防曬", wantErr: false, body: rainText("萬一日曬強烈，薄長袖也能防曬")},
@@ -336,16 +319,7 @@ func TestValidateWeekAnalysis(t *testing.T) {
 		{name: "reject 傘可收起來", wantErr: true, body: rainText("傘可收起來")},
 		{name: "reject 整週不下雨就好", wantErr: true, body: rainText("整週不下雨就好")},
 		{name: "reject 傘不必帶", wantErr: true, body: rainText("傘不必帶")},
-		{name: "accept 不下雨就到公園走走", wantErr: false, body: rainText("不下雨就到公園走走")},
-		{name: "accept 天氣多變，沒下雨就出門散步", wantErr: false, body: rainText("天氣多變，沒下雨就出門散步")},
-		{name: "accept 趁著沒下雨出門走走", wantErr: false, body: rainText("趁著沒下雨出門走走")},
-		{name: "accept 趁還沒下雨先採買", wantErr: false, body: rainText("趁還沒下雨先採買")},
-		{name: "accept 輕便摺傘可收納，隨身攜帶很方便", wantErr: false, body: rainText("輕便摺傘可收納，隨身攜帶很方便")},
-		{name: "accept 撐完的濕傘可收進傘套", wantErr: false, body: rainText("撐完的濕傘可收進傘套")},
 		{name: "reject 雨傘可以收了", wantErr: true, body: rainText("雨傘可以收了")},
-		{name: "accept 只要不下雨就到公園走走", wantErr: false, body: rainText("只要不下雨就到公園走走")},
-		{name: "accept 趁現在沒下雨先去採買", wantErr: false, body: rainText("趁現在沒下雨先去採買")},
-		{name: "accept 早晨、不下雨就去散步", wantErr: false, body: rainText("早晨、不下雨就去散步")},
 		{name: "reject 只要不下雨就不用帶傘", wantErr: true, body: rainText("只要不下雨就不用帶傘")},
 		{name: "reject 傘可以不用帶", wantErr: true, body: rainText("傘可以不用帶")},
 		{name: "reject 傘就不用帶了", wantErr: true, body: rainText("傘就不用帶了")},
@@ -382,26 +356,6 @@ func TestValidateWeekAnalysis(t *testing.T) {
 		{name: "reject 下一週中午較熱", wantErr: true, body: rainText("下一週中午較熱")},
 		{name: "reject 只要不下雨就不用帶雨具", wantErr: true, body: rainText("只要不下雨就不用帶雨具")},
 		{name: "reject 這週一早出門", wantErr: true, body: rainText("這週一早出門")},
-		{name: "accept 改到室內健身房就不用擔心下雨", wantErr: false, body: rainText("改到室內健身房就不用擔心下雨")},
-		{name: "accept 安排室內行程就不用擔心下雨", wantErr: false, body: rainText("安排室內行程就不用擔心下雨")},
-		{name: "accept 改到室內運動中心就不用擔心下雨", wantErr: false, body: rainText("改到室內運動中心就不用擔心下雨")},
-		{name: "accept 安排室內活動，不用擔心下雨", wantErr: false, body: rainText("安排室內活動，不用擔心下雨")},
-		{name: "accept 穿防水鞋就不用擔心下雨", wantErr: false, body: rainText("穿防水鞋就不用擔心下雨")},
-		{name: "accept 帶著傘出門就不用擔心下雨", wantErr: false, body: rainText("帶著傘出門就不用擔心下雨")},
-		{name: "accept 有帶傘就好，不必擔心下雨", wantErr: false, body: rainText("有帶傘就好，不必擔心下雨")},
-		{name: "accept 雨傘隨身帶，不用擔心下雨", wantErr: false, body: rainText("雨傘隨身帶，不用擔心下雨")},
-		{name: "accept 有傘在身就不用擔心下雨", wantErr: false, body: rainText("有傘在身就不用擔心下雨")},
-		{name: "accept 騎車不用撐傘，穿雨衣更安全", wantErr: false, body: rainText("騎車不用撐傘，穿雨衣更安全")},
-		{name: "accept 穿雨衣就不用撐傘", wantErr: false, body: rainText("穿雨衣就不用撐傘")},
-		{name: "accept 沒有雨衣的話記得帶傘", wantErr: false, body: rainText("沒有雨衣的話記得帶傘")},
-		{name: "accept 沒有雨鞋就穿防水鞋", wantErr: false, body: rainText("沒有雨鞋就穿防水鞋")},
-		{name: "accept 無雨的午後適合散步", wantErr: false, body: rainText("無雨的午後適合散步")},
-		{name: "accept 不下雨的午後可以快走", wantErr: false, body: rainText("不下雨的午後可以快走")},
-		{name: "accept 等沒下雨再出門散步", wantErr: false, body: rainText("等沒下雨再出門散步")},
-		{name: "accept 若當天沒下雨，可到公園散步", wantErr: false, body: rainText("若當天沒下雨，可到公園散步")},
-		{name: "accept 沒下雨再到戶外運動", wantErr: false, body: rainText("沒下雨再到戶外運動")},
-		{name: "accept 無雨的早晨適合慢跑", wantErr: false, body: rainText("無雨的早晨適合慢跑")},
-		{name: "accept 無雨日適合登山", wantErr: false, body: rainText("無雨日適合登山")},
 		{name: "accept 本週間歇性降雨，記得帶傘", wantErr: false, body: rainText("本週間歇性降雨，記得帶傘")},
 		{name: "accept 這週間歇有雨，備妥雨具", wantErr: false, body: rainText("這週間歇有雨，備妥雨具")},
 		{name: "accept 維持每週一次的運動習慣", wantErr: false, body: rainText("維持每週一次的運動習慣")},
@@ -412,19 +366,12 @@ func TestValidateWeekAnalysis(t *testing.T) {
 		{name: "accept 流汗後天涼記得加衣", wantErr: false, body: rainText("流汗後天涼記得加衣")},
 		{name: "accept 黎明後氣溫回升", wantErr: false, body: rainText("黎明後氣溫回升")},
 		{name: "accept 用透明後背包防水", wantErr: false, body: rainText("用透明後背包防水")},
-		{name: "accept 無論有無降雨都帶把傘", wantErr: false, body: rainText("無論有無降雨都帶把傘")},
-		{name: "accept 有無下雨都可安排室內", wantErr: false, body: rainText("有無下雨都可安排室內")},
-		{name: "accept 即便沒下雨也備傘", wantErr: false, body: rainText("即便沒下雨也備傘")},
-		{name: "accept 就算當下沒下雨也要備傘", wantErr: false, body: rainText("就算當下沒下雨也要備傘")},
-		{name: "accept 防潑水外套，小雨免撐傘", wantErr: false, body: rainText("防潑水外套，小雨免撐傘")},
 		{name: "accept 不可以不帶傘", wantErr: false, body: rainText("不可以不帶傘")},
 		{name: "accept 適合散步/慢跑", wantErr: false, body: rainText("適合散步/慢跑")},
 		{name: "accept 早晚偏涼　多帶外套", wantErr: false, body: rainText("早晚偏涼　多帶外套")},
 		{name: "accept 降雨機率高，記得帶傘", wantErr: false, body: rainText("降雨機率高，記得帶傘")},
-		{name: "accept 降雨機率較低的時段適合出門", wantErr: false, body: rainText("降雨機率較低的時段適合出門")},
 		{name: "accept 早一點出門比較涼", wantErr: false, body: rainText("早一點出門比較涼")},
 		{name: "accept 多一點耐心慢慢騎", wantErr: false, body: rainText("多一點耐心慢慢騎")},
-		{name: "accept 不下雨的時候整週都可以慢跑", wantErr: false, body: rainText("不下雨的時候整週都可以慢跑")},
 		{name: "reject 放心出門，不用擔心下雨", wantErr: true, body: rainText("放心出門，不用擔心下雨")},
 		{name: "reject 本週出門不用撐傘", wantErr: true, body: rainText("本週出門不用撐傘")},
 		{name: "reject 出門不必撐傘", wantErr: true, body: rainText("出門不必撐傘")},
@@ -433,9 +380,7 @@ func TestValidateWeekAnalysis(t *testing.T) {
 		{name: "reject 可以不帶傘出門", wantErr: true, body: rainText("可以不帶傘出門")},
 		{name: "reject 不帶雨具也可以", wantErr: true, body: rainText("不帶雨具也可以")},
 		{name: "reject 雨傘就收起來", wantErr: true, body: rainText("雨傘就收起來")},
-		{name: "accept 不帶傘容易淋濕", wantErr: false, body: rainText("不帶傘容易淋濕")},
 		{name: "accept 免得淋雨記得帶傘", wantErr: false, body: rainText("免得淋雨記得帶傘")},
-		{name: "accept 摺疊傘收進包包備用", wantErr: false, body: rainText("摺疊傘收進包包備用")},
 		{name: "accept 免不了淋雨，記得帶傘", wantErr: false, body: rainText("免不了淋雨，記得帶傘")},
 		{name: "accept 風大時收傘，避免傘被吹翻", wantErr: false, body: rainText("風大時收傘，避免傘被吹翻")},
 		{name: "accept 握緊傘柄以免傘被風吹翻", wantErr: false, body: rainText("握緊傘柄以免傘被風吹翻")},
@@ -443,15 +388,7 @@ func TestValidateWeekAnalysis(t *testing.T) {
 		{name: "accept 為免傘被吹翻，改穿雨衣", wantErr: false, body: rainText("為免傘被吹翻，改穿雨衣")},
 		{name: "accept 為免淋雨記得帶傘", wantErr: false, body: rainText("為免淋雨記得帶傘")},
 		{name: "accept 不可不帶傘", wantErr: false, body: rainText("不可不帶傘")},
-		{name: "accept 穿防水外套就不用撐傘", wantErr: false, body: rainText("穿防水外套就不用撐傘")},
-		{name: "accept 不用撐傘改穿雨衣", wantErr: false, body: rainText("不用撐傘改穿雨衣")},
 		{name: "accept 等雨停再出門", wantErr: false, body: rainText("等雨停再出門")},
-		{name: "accept 等天氣放晴再安排爬山", wantErr: false, body: rainText("等天氣放晴再安排爬山")},
-		{name: "accept 穿雨鞋就不用擔心下雨", wantErr: false, body: rainText("穿雨鞋就不用擔心下雨")},
-		{name: "accept 換雨靴就不用擔心淋雨", wantErr: false, body: rainText("換雨靴就不用擔心淋雨")},
-		{name: "accept 攜帶雨具就不必擔心下雨", wantErr: false, body: rainText("攜帶雨具就不必擔心下雨")},
-		{name: "accept 穿雨衣就不用擔心下雨", wantErr: false, body: rainText("穿雨衣就不用擔心下雨")},
-		{name: "accept 沒雨就去散步", wantErr: false, body: rainText("沒雨就去散步")},
 		{name: "reject 趁這週沒有雨，多安排戶外行程", wantErr: true, body: rainText("趁這週沒有雨，多安排戶外行程")},
 		{name: "reject 趁這週不會下雨去爬山", wantErr: true, body: rainText("趁這週不會下雨去爬山")},
 		{name: "reject 趁本週無雨安排登山", wantErr: true, body: rainText("趁本週無雨安排登山")},
@@ -472,30 +409,13 @@ func TestValidateWeekAnalysis(t *testing.T) {
 		{name: "reject 不用穿雨衣也不用撐傘", wantErr: true, body: rainText("不用穿雨衣也不用撐傘")},
 		{name: "reject 防水鞋穿好，不用撐傘", wantErr: true, body: rainText("防水鞋穿好，不用撐傘")},
 		{name: "reject 不用特別準備雨具", wantErr: true, body: rainText("不用特別準備雨具")},
-		{name: "accept 本週天氣晴雨不定，記得帶傘", wantErr: false, body: rainText("本週天氣晴雨不定，記得帶傘")},
-		{name: "accept 這幾天晴雨交替，出門備傘", wantErr: false, body: rainText("這幾天晴雨交替，出門備傘")},
-		{name: "accept 這週晴天不多，記得帶傘", wantErr: false, body: rainText("這週晴天不多，記得帶傘")},
-		{name: "accept 這週晴天少，出門備傘", wantErr: false, body: rainText("這週晴天少，出門備傘")},
-		{name: "accept 本週晴朗的日子少，出門備傘", wantErr: false, body: rainText("本週晴朗的日子少，出門備傘")},
-		{name: "accept 本週晴轉雨，記得帶傘", wantErr: false, body: rainText("本週晴轉雨，記得帶傘")},
-		{name: "accept 本週晴午後短暫雨，記得帶傘", wantErr: false, body: rainText("本週晴午後短暫雨，記得帶傘")},
-		{name: "accept 不必穿太厚但要帶傘", wantErr: false, body: rainText("不必穿太厚但要帶傘")},
-		{name: "accept 不需厚衣但要帶傘", wantErr: false, body: rainText("不需厚衣但要帶傘")},
-		{name: "accept 不用穿太多記得帶傘", wantErr: false, body: rainText("不用穿太多記得帶傘")},
 		{name: "accept 有免費雨具可以借用", wantErr: false, body: rainText("有免費雨具可以借用")},
-		{name: "accept 傘不要放家裡", wantErr: false, body: rainText("傘不要放家裡")},
-		{name: "accept 雨傘別放家裡", wantErr: false, body: rainText("雨傘別放家裡")},
-		{name: "accept 帶摺傘就可以收進包包", wantErr: false, body: rainText("帶摺傘就可以收進包包")},
-		{name: "accept 可挑降雨機率較低那天出門走走", wantErr: false, body: rainText("可挑降雨機率較低那天出門走走")},
-		{name: "accept 選降雨機率低一點的空檔散步", wantErr: false, body: rainText("選降雨機率低一點的空檔散步")},
 		{name: "accept 如今天氣多變", wantErr: false, body: rainText("如今天氣多變")},
 		{name: "accept 如今明顯偏涼", wantErr: false, body: rainText("如今明顯偏涼")},
 		{name: "accept 早上周圍偏涼，加件外套", wantErr: false, body: rainText("早上周圍偏涼，加件外套")},
 		{name: "accept 晚上周遭濕滑請小心", wantErr: false, body: rainText("晚上周遭濕滑請小心")},
 		{name: "accept 路上週遭積水請留意", wantErr: false, body: rainText("路上週遭積水請留意")},
 		{name: "accept 早上週圍偏涼", wantErr: false, body: rainText("早上週圍偏涼")},
-		{name: "accept 趁早晨無雨出門走走", wantErr: false, body: rainText("趁早晨無雨出門走走")},
-		{name: "accept 沒有風雨時再出門", wantErr: false, body: rainText("沒有風雨時再出門")},
 		{name: "accept 風雨交加，建議暫避戶外運動", wantErr: false, body: rainText("風雨交加，建議暫避戶外運動")},
 		{name: "reject 趁這幾天沒有雨去爬山", wantErr: true, body: rainText("趁這幾天沒有雨去爬山")},
 		{name: "reject 不用帶雨傘", wantErr: true, body: rainText("不用帶雨傘")},
@@ -514,8 +434,6 @@ func TestValidateWeekAnalysis(t *testing.T) {
 		{name: "reject 降雨機率很低，放心出門", wantErr: true, body: rainText("降雨機率很低，放心出門")},
 		{name: "reject 降雨機率偏低", wantErr: true, body: rainText("降雨機率偏低")},
 		{name: "reject 降雨機率較低，適合出門", wantErr: true, body: rainText("降雨機率較低，適合出門")},
-		{name: "accept 這幾天放晴時記得曬被子", wantErr: false, body: rainText("這幾天放晴時記得曬被子")},
-		{name: "accept 降雨機率低時再出門", wantErr: false, body: rainText("降雨機率低時再出門")},
 		{name: "reject 本週沒有任何降雨", wantErr: true, body: rainText("本週沒有任何降雨")},
 		{name: "reject 本週不會再下雨了", wantErr: true, body: rainText("本週不會再下雨了")},
 		{name: "reject 這週不太容易下雨", wantErr: true, body: rainText("這週不太容易下雨")},
@@ -549,16 +467,9 @@ func TestValidateWeekAnalysis(t *testing.T) {
 		{name: "reject 無風雨影響，適合慢跑", wantErr: true, body: rainText("無風雨影響，適合慢跑")},
 		{name: "reject 本週無雨日照充足注意防曬", wantErr: true, body: rainText("本週無雨日照充足注意防曬")},
 		{name: "reject 這週不會下雨日日好天氣", wantErr: true, body: rainText("這週不會下雨日日好天氣")},
-		{name: "accept 不用穿厚重但要帶傘", wantErr: false, body: rainText("不用穿厚重但要帶傘")},
 		{name: "accept 如今天氣多變，記得帶傘", wantErr: false, body: rainText("如今天氣多變，記得帶傘")},
-		{name: "accept 雨傘不要放家裡", wantErr: false, body: rainText("雨傘不要放家裡")},
-		{name: "accept 本週晴雨不定，出門記得帶傘", wantErr: false, body: rainText("本週晴雨不定，出門記得帶傘")},
-		{name: "accept 每天晴雨難料，外出備傘", wantErr: false, body: rainText("每天晴雨難料，外出備傘")},
-		{name: "accept 不用穿厚衣但要帶傘", wantErr: false, body: rainText("不用穿厚衣但要帶傘")},
-		{name: "accept 不需厚衣但需帶傘", wantErr: false, body: rainText("不需厚衣但需帶傘")},
 		{name: "accept 如今天氣轉涼記得添衣", wantErr: false, body: rainText("如今天氣轉涼記得添衣")},
 		{name: "accept 如今明顯偏涼多穿一件", wantErr: false, body: rainText("如今明顯偏涼多穿一件")},
-		{name: "accept 沒有雨具別出門", wantErr: false, body: rainText("沒有雨具別出門")},
 		{name: "accept 整週天涼", wantErr: false, body: rainText("整週天涼")},
 		{name: "reject 記得後天帶傘", wantErr: true, body: rainText("記得後天帶傘")},
 		{name: "reject 這個星期天適合出門", wantErr: true, body: rainText("這個星期天適合出門")},
@@ -647,33 +558,29 @@ func TestWeekLeads(t *testing.T) {
 
 // 字表裡的每個詞各自有一列：這裡的清單自己寫一份，不從產品碼讀，產品碼少了任何一個詞都會紅.
 func TestWeekWordListsAreCovered(t *testing.T) {
-	rainy := &WeekAnalysisInput{Days: vaDays()}
+	dry := &WeekAnalysisInput{Days: []DayForecast{{Weekday: "三", Wx: "晴", PoP: wkPtr(10)}}}
 	reject := strings.Fields(`今天 明天 昨天 今日 明日 昨日 今晚 明晚 昨晚 今早 明早 今夜 明夜 今明 明後 今起 明起
 		隔天 隔日 翌日 次日 首日 前幾天 後幾天 假日 平日 連假 聖誕 跨年 元旦 除夕 春節 過年 冬至
 		週末 周末 週初 周初 週中 周中 週間 周間 上半週 下半週 前半週 上半周 下半周 前半段 後半段 月底 月初
 		下週 下周 下星期 下禮拜 上週 上周 上星期 上禮拜 後天 大後天 不如今天 假如今天 比如今天 例如今天 前兩天 後兩天 過兩天 兩天後 最後一天 週五 周五 星期五 禮拜五
 		不過後天 雖然後天 不然後天 然而後天 可以後天 所以後天
-		下一週中 上一週中 下一周中 上一周中
-		都無雨時 都是無雨時 皆無雨時 皆是無雨時 全是無雨時 整週無雨時 天天無雨時`)
-	accept := strings.Fields(`除非沒下雨 不管有雨無雨 無論有雨無雨 不論有雨無雨 有沒有下雨 下不下雨 有無下雨 趁沒下雨 等沒下雨 即便沒下雨 等到無雨 等不下雨 等雨小無雨 等天亮無雨 沒雨就
-		避免忘了帶傘 以免忘了帶傘 難免忘了帶傘 免不了忘了帶傘 不可以不帶傘 不能不帶傘
-		不下雨的話 不下雨時 不下雨的時候 不下雨空檔 不下雨的空檔 不下雨的日子 無雨日適合 無雨的早晨 無雨的早上 無雨的上午 無雨的中午 無雨的午後 無雨的下午 無雨的傍晚 無雨的晚上 沒下雨再 沒下雨就 無雨後 沒有雨衣的話 沒有雨衣就 沒有雨鞋 沒有雨具 沒有雨傘
-		若當天沒下雨 若是不下雨 如果是不下雨 就算不下雨 即使不下雨 若不下雨 如果不下雨 要是不下雨 假如不下雨 只要不下雨
-		這週天氣 這週天天 這週天空 這週天色 這週天晴 這週天熱 這週天冷 這週天涼 這週天乾 這週天候 這週日夜 這週日間 這週日照 這週日光 這週日曬 這週日溫差
+		下一週中 上一週中 下一周中 上一周中 下週遭遇鋒面 下週圍爐 下周遭遇鋒面 下周圍爐
+		假如今天氣溫偏低 比如今天氣溫偏低 例如今天氣溫偏低 不如今天氣溫舒適`)
+	// 日子的比對與雨無關，用沒有雨的資料驗.
+	accept := strings.Fields(`這週天氣 這週天天 這週天空 這週天色 這週天晴 這週天熱 這週天冷 這週天涼 這週天乾 這週天候 這週日夜 這週日間 這週日照 這週日光 這週日曬 這週日溫差
 		這週一直 這週一定 這週一片 這週一律 這週一樣 這週一件 這週一整 這週一路 這週一起 這週一般 每週一次
 		雨後天晴 午後天晴 之後天晴 放晴後天藍 飯後天晴 停後天晴 傍晚後天涼 入夜後天涼 清晨後天熱 日落後天涼 下班後天涼 運動後天涼
-		本週中午 這週中午 整週中午 一週中有雨 本周中午 這周中午 整周中午 一周中有雨 前半小時 後半小時 前半夜 後半夜 清明早晚 黎明後 早上周邊 晚上周邊 路上周邊 山上周邊 山上週邊 本週間歇有雨 本周間歇有雨
-		一日遊 不管有沒有下雨 避免下雨 以免下雨 難免下雨`)
+		本週中午 這週中午 整週中午 一週中有雨 本周中午 這周中午 整周中午 一周中有雨 前半小時 後半小時 前半夜 後半夜 清明早晚 黎明後 早上周邊 晚上周邊 路上周邊 山上周邊 山上週邊 本週間歇有雨 本周間歇有雨 一日遊`)
 	for _, w := range reject {
 		t.Run("reject "+w, func(t *testing.T) {
-			if text := w + "記得留意"; checkWeekSentence("x", text, rainy) == nil {
+			if text := w + "記得留意"; checkWeekSentence("x", text, dry) == nil {
 				t.Errorf("%q must be rejected", text)
 			}
 		})
 	}
 	for _, w := range accept {
 		t.Run("accept "+w, func(t *testing.T) {
-			if err := checkWeekSentence("x", w+"記得留意", rainy); err != nil {
+			if err := checkWeekSentence("x", w+"記得留意", dry); err != nil {
 				t.Errorf("%q: %v", w, err)
 			}
 		})
@@ -691,11 +598,9 @@ func TestCommonAdviceIsAccepted(t *testing.T) {
 		"鞋子選防滑的，襪子可多備一雙",
 		"體感偏熱，穿淺色寬鬆衣物",
 		"怕冷的人可以多帶一件背心",
-		"穿防水外套就不怕雨",
 		"適合慢跑或騎單車，記得補充水分",
 		"紫外線偏強，戶外運動記得防曬",
 		"有雨時改到室內運動中心",
-		"趁無雨時段快走，路面濕滑要小心",
 		"風勢偏大，騎車放慢速度",
 		"運動前先暖身，避免受傷",
 		"流汗後記得換下濕衣服",
@@ -772,6 +677,7 @@ func TestLowPoPFollowsProgramLead(t *testing.T) {
 		{"本週無降雨，天氣陰沉。", low, false},
 		{"不用帶傘", low, false},
 		{"降雨機率不高，但建議隨身帶把折傘以防萬一。", unknown, false},
+		{"降雨 機率低，放心出門", unknown, false},
 	} {
 		if err := checkWeekSentence("x", tt.text, tt.in); (err == nil) != tt.ok {
 			t.Errorf("%s: err = %v, want ok = %v", tt.text, err, tt.ok)
@@ -789,9 +695,51 @@ func TestRainDenialPhrasesAreRejected(t *testing.T) {
 		傘不用帶 傘不必帶 傘不需帶 傘不需要帶 傘免帶 傘不用準備 傘不用攜帶 雨具不用帶 傘可以不用帶 傘可不用帶 傘就不用帶 傘收起 傘收了 傘放家
 		不用擔心下雨 不必擔心下雨 不需擔心下雨 不需要擔心下雨 無需擔心下雨 無須擔心下雨 不用再擔心下雨 不用太擔心下雨 不用特別擔心下雨 不用擔心會下雨 不用擔心淋雨 不用擔心降雨
 		整週晴 這週晴 本週晴 這幾天晴 每天晴 天天晴 全程晴 整週的天氣晴 整週天氣晴 整週都晴 整週很晴 整週會晴 整週是晴 整週持續晴 整週放晴
-		降雨機率低 降雨機會低 降雨機率都低 降雨機率很低 降雨機率偏低 降雨機率較低 降雨機率會低 降雨機率極低 降雨機率非常低 降雨機率不高`) {
+		降雨機率低 降雨機會低 降雨機率都低 降雨機率很低 降雨機率偏低 降雨機率較低 降雨機率會低 降雨機率極低 降雨機率非常低 降雨機率不高
+		降雨機率相當低 降雨機率幾乎為零 降雨機率很小 降雨機率微乎其微 下雨的機會不大 下雨可能性低
+		都無雨時 都是無雨時 整週無雨時 未下雨 未帶傘也行 不下雪也不下雨
+		不用帶摺疊傘 不用帶折傘出門 不用帶著傘 不必帶上雨具 不用刻意帶傘 不用帶一把傘 不用帶雨衣雨具 不用帶任何的雨具 不必天天帶傘 不需要備傘 不需要使用雨具
+		傘應該不用帶 雨傘暫時不用帶 傘大概可以收起來了 傘也不用帶 傘都不用帶 雨具也不必準備 傘不用攜 傘不用撐 傘用不到 傘用不著 雨具派不上用場 雨具沒必要帶 傘放在家 傘留在家
+		本週晴轉多雲 本週晴午後多雲 降雨機率很低那就放心出門 本週降雨機率低一點 本週晴天不斷 整週晴天不間斷 趁每天都放晴 趁全程無雨去爬山
+		無論哪天都不下雨 不管哪天出門都沒有雨 不論哪天出門都不會下雨 無論哪天都沒有雨 趁降雨機率低出門走走
+		可以免帶傘 所以免帶傘 因為免帶傘 傘可以免帶 雨具可以免帶 可以免撐傘`) {
 		if checkWeekSentence("x", phrase+"，出門走走", rainy) == nil {
 			t.Errorf("%q must be rejected when a day is rainy", phrase)
+		}
+	}
+}
+
+// 有雨時寧可多擋：這些是正常建議，但和「不會下雨」「不用帶傘」只差幾個字，規則一律不收（換模型重寫或少一句）.
+func TestAmbiguousRainWordingIsRejected(t *testing.T) {
+	rainy := &WeekAnalysisInput{Days: vaDays()}
+	for _, text := range strings.Fields(`
+		雨過後天晴 沒雨就去散步 傘不要放家裡 雨傘別放家裡 無雨日適合登山 不帶傘容易淋濕 雨傘不要放家裡 沒有雨具別出門 雨後天晴適合散步 趁還沒下雨先採買 穿雨衣就不用撐傘 即便沒下雨也備傘
+		不用撐傘改穿雨衣 不需厚衣但要帶傘 沒有風雨時再出門 不需厚衣但需帶傘 這週天晴時記得防曬 趁沒有雨的空檔出門 若不下雨可安排散步 即使沒有雨也帶把傘 不下雨就到公園走走 趁著沒下雨出門走走
+		沒有雨鞋就穿防水鞋 無雨的午後適合散步 等沒下雨再出門散步 沒下雨再到戶外運動 無雨的早晨適合慢跑 摺疊傘收進包包備用 不必穿太厚但要帶傘 不用穿太多記得帶傘 趁早晨無雨出門走走
+		降雨機率低時再出門 不用穿厚重但要帶傘 不用穿厚衣但要帶傘 穿防水外套就不怕雨 若是不下雨可安排散步 如果是沒有雨可到公園 就算不下雨也建議帶傘 帶把傘就不用擔心下雨 撐完的濕傘可收進傘套
+		趁現在沒下雨先去採買 早晨、不下雨就去散步 沒有雨衣的話記得帶傘 不下雨的午後可以快走 無論有無降雨都帶把傘 有無下雨都可安排室內 穿防水外套就不用撐傘 等天氣放晴再安排爬山 穿雨鞋就不用擔心下雨
+		換雨靴就不用擔心淋雨 穿雨衣就不用擔心下雨 這週晴天少，出門備傘 本週晴轉雨，記得帶傘 帶摺傘就可以收進包包 趁無雨時段安排戶外活動 如果沒有雨可到公園走走 沒有雨的話傘收包包就好
+		只要不下雨就到公園走走 穿防水鞋就不用擔心下雨 有傘在身就不用擔心下雨 就算當下沒下雨也要備傘 防潑水外套，小雨免撐傘 攜帶雨具就不必擔心下雨 這週晴天不多，記得帶傘 這幾天放晴時記得曬被子
+		每天晴雨難料，外出備傘 不下雨的日子可以外出走走 不下雨的話可以到公園走走 帶著傘出門就不用擔心下雨 有帶傘就好，不必擔心下雨 雨傘隨身帶，不用擔心下雨 這幾天晴雨交替，出門備傘
+		天氣多變，沒下雨就出門散步 安排室內行程就不用擔心下雨 安排室內活動，不用擔心下雨 騎車不用撐傘，穿雨衣更安全 若當天沒下雨，可到公園散步 降雨機率較低的時段適合出門 不下雨的時候整週都可以慢跑
+		本週天氣晴雨不定，記得帶傘 本週晴朗的日子少，出門備傘 本週晴午後短暫雨，記得帶傘 選降雨機率低一點的空檔散步 本週晴雨不定，出門記得帶傘 不管有沒有下雨，都建議帶把傘
+		改到室內健身房就不用擔心下雨 可挑降雨機率較低那天出門走走 不管下不下雨，都可以到室內游泳 輕便摺傘可收納，隨身攜帶很方便 改到室內運動中心就不用擔心下雨 趁無雨時段快走，路面濕滑要小心
+		有雨時避免劇烈運動，天氣晴朗時可輕鬆散步或慢跑。`) {
+		if checkWeekSentence("x", text, rainy) == nil {
+			t.Errorf("%q must be rejected when a day is rainy", text)
+		}
+	}
+}
+
+// 有「不、沒、無、免、未」但不是在否定雨或傘的句子要放行.
+func TestRainLookalikesAreAccepted(t *testing.T) {
+	rainy := &WeekAnalysisInput{Days: vaDays()}
+	for _, text := range strings.Fields(`避免淋雨 以免淋雨 難免有雨 為免淋雨 免得淋雨 免不了有雨 有免費雨具可以借用 不要忘了帶傘 不忘帶傘 不可以不帶傘 不能不帶傘 不可不帶傘
+		不管天氣如何都帶傘 不論去哪都帶傘 無論去哪都帶傘 未來仍有雨 未雨綢繆備妥雨具 不時有雨 不斷有雨 天氣不穩有雨 不定時有雨
+		攜帶雨具就不用擔心淋濕 雨具不可少 傘不離身 雨勢不小 降雨機率高 不要跑跳，雨天路滑 不要跑跳,雨天路滑 不要跑跳、雨天路滑 不要跑跳。雨天路滑 不要跑跳；雨天路滑 不要跑跳;雨天路滑
+		不要跑跳：雨天路滑 不要跑跳:雨天路滑 不要跑跳！雨天路滑 不要跑跳!雨天路滑 不要跑跳？雨天路滑 不要跑跳?雨天路滑`) {
+		if err := checkWeekSentence("x", text, rainy); err != nil {
+			t.Errorf("%q: %v", text, err)
 		}
 	}
 }
