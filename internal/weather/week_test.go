@@ -146,6 +146,13 @@ func TestWeekDaysRange(t *testing.T) {
 			},
 		},
 		{
+			name: "days before from and after to are left out", now: wkNow,
+			week: append(append(wkDaySegs("2026-12-23", "晴", "15", "21", "10"), wkDaySegs("2026-12-24", "雨", "14", "18", "80")...),
+				wkDaySegs("2026-12-25", "多雲", "16", "22", "20")...),
+			from: "2026-12-24", to: "2026-12-24",
+			want: []DayForecast{{Date: "2026-12-24", Weekday: "四", Wx: "雨", MinTemp: wkPtr(14), MaxTemp: wkPtr(18), PoP: wkPtr(80)}},
+		},
+		{
 			name: "only an evening segment, Wx comes from that segment", now: wkNow,
 			week: []weatherstore.ForecastElement{wkSeg("Wx", a2, b2, "多雲"), wkSeg("MaxT", a2, b2, "19")},
 			from: "2026-12-22", to: "2026-12-22",
@@ -375,6 +382,11 @@ func TestAnalysisSwitchesModelOnInvalid(t *testing.T) {
 }
 
 func TestBuildWeekReplyFallbackSummary(t *testing.T) {
+	// 形狀合格、內容不合格（數字不在資料內），而且 completer 沒有先用 accept 擋下.
+	badNumber := strings.Replace(wkAnalysisJSON(t, 1, []string{"2026-12-22"}, ""), "有雨記得帶傘", "降雨機率99", 1)
+	if !strings.Contains(badNumber, "99") {
+		t.Fatal("fixture does not carry the bad number")
+	}
 	tests := []struct {
 		name string
 		ai   WeekCompleter
@@ -383,6 +395,7 @@ func TestBuildWeekReplyFallbackSummary(t *testing.T) {
 		{"ai not ok", &fakeWeekAI{ok: false}},
 		{"ai returns text that fails validation", &fakeWeekAI{reply: `{"places":[]}`, ok: true}},
 		{"ai returns non JSON", &fakeWeekAI{reply: "not json", ok: true}},
+		{"answer that fails validation still comes back as ok", &fakeWeekAI{reply: badNumber, ok: true}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

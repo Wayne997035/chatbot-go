@@ -338,7 +338,7 @@ func TestWeatherRepoLatestCreateTimes(t *testing.T) {
 	}
 }
 
-// [F1221-01] Upsert 用 $set：第二次帶 Week: nil 必須把舊的一週蓋掉（week 的 bson tag 不可 omitempty）.
+// [F1221-01][F1221-20] Upsert 用 $set：第二次帶 Week: nil 必須把舊的一週蓋掉（week 的 bson tag 不可 omitempty）.
 func TestWeatherRepoUpsertReplacesWeek(t *testing.T) {
 	db := getTestDB(t)
 	repo := weatherstore.NewWeatherRepository(db)
