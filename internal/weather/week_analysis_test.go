@@ -690,7 +690,7 @@ func TestLowPoPFollowsProgramLead(t *testing.T) {
 	}
 }
 
-// 有雨的資料下，每種「沒有雨、不用帶傘、整段放晴」的說法各一列；清單自己寫，不從產品碼讀.
+// [F1223-31] 有雨的資料下，每種「沒有雨、不用帶傘、整段放晴」的說法各一列；清單自己寫，不從產品碼讀.
 func TestRainDenialPhrasesAreRejected(t *testing.T) {
 	rainy := &WeekAnalysisInput{Days: vaDays()}
 	for _, phrase := range strings.Fields(`不會下雨 不可能下雨 不容易下雨 不太會下雨 不大會下雨 不易下雨 不下雨 沒雨 沒有雨 無雨 不會再下雨 沒什麼雨 無明顯雨 沒任何雨 不會遇到雨 不會有雨 無降雨 無風雨

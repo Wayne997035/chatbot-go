@@ -14,7 +14,7 @@ import (
 
 const (
 	// askAmount 數字加單位；單位與 fitness.Parse、HasRecordSignal 認得的一致.
-	askAmount = `(?:[0-9０-９.．零一二兩三四五六七八九十百千半]+個?半?(?:分鐘|分|小時|鐘頭|公里|公尺|米|km|k|m|組|下|秒|次|大卡|千卡|卡)|半馬|全馬|半程馬拉松|馬拉松)`
+	askAmount = `(?:[\d\x{FF10}-\x{FF19}.．零一二兩三四五六七八九十百千半]+個?半?(?:分鐘|分|小時|鐘頭|公里|公尺|米|km|k|m|組|下|秒|次|大卡|千卡|卡)|半馬|全馬|半程馬拉松|馬拉松)`
 	// askAllowed 問的是能不能做；「太累了」「消耗多少」「膝蓋痛怎麼辦」都不是.
 	askAllowed = `(?:會不會(?:太|過)[多久少量累晚]|會?(?:太|過)[多久少量累晚]嗎|可以嗎|可以[?？]|好嗎|好不好|行嗎|ok嗎)[?？]?`
 )
@@ -100,7 +100,8 @@ func mealBeforeAsk(text string) (string, bool) {
 	for i := 1; i < len(clauses); i++ {
 		end := i
 		if !matchAsk(reAskMeal, text, clauses, i, end) {
-			if end++; !matchAsk(reAskMeal, text, clauses, i, end) || !matchAsk(reAskAlone, text, clauses, end, end) { // 下一個子句只能是問能不能
+			end++
+			if !matchAsk(reAskMeal, text, clauses, i, end) || !matchAsk(reAskAlone, text, clauses, end, end) { // 下一個子句只能是問能不能
 				continue
 			}
 		}

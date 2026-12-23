@@ -96,7 +96,7 @@ func upsertModel(r *Report) *mongo.UpdateOneModel {
 }
 
 // Find [F1223-02] 依種類與發生時間查詢，新到舊；只回保留期內的報告.
-func (s *MongoStore) Find(ctx context.Context, q Query) (Page, error) {
+func (s *MongoStore) Find(ctx context.Context, q Query) (Page, error) { //nolint:gocritic // 介面 Reader 規定 Query 傳值，呼叫端才能直接寫字面值.
 	if len(q.Kinds) == 0 {
 		return Page{}, nil
 	}
