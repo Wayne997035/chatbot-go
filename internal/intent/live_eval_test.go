@@ -1231,15 +1231,6 @@ func TestLiveRepeat(t *testing.T) {
 	}
 }
 
-// liveRunsOf n 次相同回答.
-func liveRunsOf(d Decision, n int) []Decision {
-	out := make([]Decision, n)
-	for i := range out {
-		out[i] = d
-	}
-	return out
-}
-
 // liveHoldCase 正對照的一例：answers 送判定函式，wantRed 為是否要叫.
 type liveHoldCase struct {
 	name, id string
@@ -1271,22 +1262,22 @@ func TestLiveQuakeRangeHoldCheck(t *testing.T) {
 	good := quake("2026-12-21 09:03", "2026-12-21 10:03")
 	bare := quake("", "")
 	ask := Decision{Intent: AskQuestion, Confidence: ConfidenceHigh, Args: map[string]string{}}
-	four := append(liveRunsOf(good, 4), ask)
+	four := append(slices.Repeat([]Decision{good}, 4), ask)
 	liveHoldRun(t, []liveHoldCase{
-		{"5 of 5", "EQ2", liveRunsOf(good, 5), false},
+		{"5 of 5", "EQ2", slices.Repeat([]Decision{good}, 5), false},
 		{"4 of 5", "EQ2", four, true},
-		{"4 answers", "EQ2", liveRunsOf(good, 4), true},
-		{"EQ1 without time", "EQ1", liveRunsOf(bare, 5), false},
-		{"EQ1 whole day", "EQ1", liveRunsOf(quake("2026-12-21 00:00", "2026-12-21 23:59"), 5), true},
-		{"EQ3 without time", "EQ3", liveRunsOf(bare, 5), true},
-		{"EQ4 without time", "EQ4", liveRunsOf(bare, 5), false},
-		{"EQ4 ask_question", "EQ4", liveRunsOf(ask, 5), true},
-		{"EQ5 with time", "EQ5", liveRunsOf(good, 5), true},
-		{"EQ6 last night", "EQ6", liveRunsOf(quake("2026-12-20 18:00", "2026-12-20 23:59"), 5), false},
-		{"EQ6 too late", "EQ6", liveRunsOf(quake("2026-12-20 18:00", "2026-12-21 10:03"), 5), true},
-		{"EQ6 without time", "EQ6", liveRunsOf(bare, 5), true},
-		{"EQ7 chitchat", "EQ7", liveRunsOf(Decision{Intent: Chitchat}, 5), false},
-		{"EQ7 ask_question", "EQ7", liveRunsOf(ask, 5), true},
+		{"4 answers", "EQ2", slices.Repeat([]Decision{good}, 4), true},
+		{"EQ1 without time", "EQ1", slices.Repeat([]Decision{bare}, 5), false},
+		{"EQ1 whole day", "EQ1", slices.Repeat([]Decision{quake("2026-12-21 00:00", "2026-12-21 23:59")}, 5), true},
+		{"EQ3 without time", "EQ3", slices.Repeat([]Decision{bare}, 5), true},
+		{"EQ4 without time", "EQ4", slices.Repeat([]Decision{bare}, 5), false},
+		{"EQ4 ask_question", "EQ4", slices.Repeat([]Decision{ask}, 5), true},
+		{"EQ5 with time", "EQ5", slices.Repeat([]Decision{good}, 5), true},
+		{"EQ6 last night", "EQ6", slices.Repeat([]Decision{quake("2026-12-20 18:00", "2026-12-20 23:59")}, 5), false},
+		{"EQ6 too late", "EQ6", slices.Repeat([]Decision{quake("2026-12-20 18:00", "2026-12-21 10:03")}, 5), true},
+		{"EQ6 without time", "EQ6", slices.Repeat([]Decision{bare}, 5), true},
+		{"EQ7 chitchat", "EQ7", slices.Repeat([]Decision{{Intent: Chitchat}}, 5), false},
+		{"EQ7 ask_question", "EQ7", slices.Repeat([]Decision{ask}, 5), true},
 	}, liveQuakeRangeOK)
 }
 
@@ -1306,15 +1297,15 @@ func TestLiveRepeatHoldCheck(t *testing.T) {
 	}
 	chat := Decision{Intent: Chitchat, Confidence: ConfidenceHigh, Args: map[string]string{}}
 	liveHoldRun(t, []liveHoldCase{
-		{"5 of 5", "MX1", liveRunsOf(workout(ConfidenceHigh), 5), false},
-		{"4 of 5", "MX1", append(liveRunsOf(workout(ConfidenceHigh), 4), chat), true},
-		{"4 answers", "MX1", liveRunsOf(workout(ConfidenceHigh), 4), true},
-		{"MX1 low", "MX1", liveRunsOf(workout(ConfidenceLow), 5), true},
-		{"W43 low", "W43", liveRunsOf(workout(ConfidenceLow), 5), false},
-		{"MX4 lost also_ask", "MX4", liveRunsOf(workout(ConfidenceHigh), 5), true},
-		{"WK1 exact", "WK1", liveRunsOf(week("2026-12-27"), 5), false},
-		{"WK1 to off by one day", "WK1", liveRunsOf(week("2026-12-28"), 5), true},
-		{"WK2 to beyond lower bound", "WK2", liveRunsOf(Decision{Intent: WeatherQuery, Args: map[string]string{"place": "士林跟內湖", "from": "2026-12-21", "to": "2026-12-28"}}, 5), false},
-		{"WK10 unexpected range", "WK10", liveRunsOf(week("2026-12-27"), 5), true},
+		{"5 of 5", "MX1", slices.Repeat([]Decision{workout(ConfidenceHigh)}, 5), false},
+		{"4 of 5", "MX1", append(slices.Repeat([]Decision{workout(ConfidenceHigh)}, 4), chat), true},
+		{"4 answers", "MX1", slices.Repeat([]Decision{workout(ConfidenceHigh)}, 4), true},
+		{"MX1 low", "MX1", slices.Repeat([]Decision{workout(ConfidenceLow)}, 5), true},
+		{"W43 low", "W43", slices.Repeat([]Decision{workout(ConfidenceLow)}, 5), false},
+		{"MX4 lost also_ask", "MX4", slices.Repeat([]Decision{workout(ConfidenceHigh)}, 5), true},
+		{"WK1 exact", "WK1", slices.Repeat([]Decision{week("2026-12-27")}, 5), false},
+		{"WK1 to off by one day", "WK1", slices.Repeat([]Decision{week("2026-12-28")}, 5), true},
+		{"WK2 to beyond lower bound", "WK2", slices.Repeat([]Decision{Decision{Intent: WeatherQuery, Args: map[string]string{"place": "士林跟內湖", "from": "2026-12-21", "to": "2026-12-28"}}}, 5), false},
+		{"WK10 unexpected range", "WK10", slices.Repeat([]Decision{week("2026-12-27")}, 5), true},
 	}, func(id string, d *Decision) bool { return liveRepeatOK(rows[id], d) })
 }
