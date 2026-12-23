@@ -310,3 +310,73 @@ func TestRouterRateLimitReasonBeatsSizeFloor(t *testing.T) {
 		t.Errorf("errors = %v", res.Errors)
 	}
 }
+
+// reserveReq 帶 ReserveLater 的文字請求（名單內查紀錄）.
+func reserveReq() *Request {
+	req := textReq()
+	req.ReserveLater = true
+	return req
+}
+
+// [F1224-53] 全部限流中：第二輪照樣替後面每一家留 1 次，不會全花在第一家.
+func TestRouterSecondPassSharesAttempts(t *testing.T) {
+	groq := &fakeProvider{name: "groq", models: textModels("a1", "a2", "a3"), script: []fakeReply{limitedReply}}
+	gemini := &fakeProvider{name: "gemini", models: textModels("g1"), script: []fakeReply{limitedReply}}
+	nvidia := &fakeProvider{name: "nvidia", models: textModels("n1"), script: []fakeReply{{text: "ok"}}}
+	r, clock := newTestRouter(&Settings{TextOrder: []string{"groq", "gemini", "nvidia"}}, groq, gemini, nvidia)
+	for _, k := range []modelKey{{"groq", Text, "a1"}, {"groq", Text, "a2"}, {"groq", Text, "a3"}, {"gemini", Text, "g1"}, {"nvidia", Text, "n1"}} {
+		r.limited[k] = clock.t.Add(time.Minute)
+	}
+
+	res := r.Complete(context.Background(), reserveReq())
+
+	if res.Provider != "nvidia" || res.Attempts != 3 || joinCalls(groq) != "a1" || joinCalls(gemini) != "g1" {
+		t.Errorf("res = %+v groq = %v gemini = %v", res, groq.calls, gemini.calls)
+	}
+}
+
+// [F1224-53] 前面那家還有沒被限流的模型：第二輪先打它，不先打剛被限流的.
+func TestRouterSecondPassPrefersUnlimitedModels(t *testing.T) {
+	groq := &fakeProvider{name: "groq", models: textModels("a1", "a2", "a3"), script: []fakeReply{{err: &APIError{Status: 400}}, {text: "ok"}}}
+	gemini := &fakeProvider{name: "gemini", models: textModels("g1"), script: []fakeReply{limitedReply}}
+	nvidia := &fakeProvider{name: "nvidia", models: textModels("n1"), script: []fakeReply{limitedReply}}
+	r, clock := newTestRouter(&Settings{TextOrder: []string{"groq", "gemini", "nvidia"}}, groq, gemini, nvidia)
+	r.limited[modelKey{"gemini", Text, "g1"}] = clock.t.Add(time.Minute)
+	r.limited[modelKey{"nvidia", Text, "n1"}] = clock.t.Add(time.Minute)
+
+	res := r.Complete(context.Background(), reserveReq())
+
+	if res.Model != "a2" || res.Attempts != 2 || len(gemini.calls)+len(nvidia.calls) != 0 {
+		t.Errorf("res = %+v groq = %v gemini = %v nvidia = %v", res, groq.calls, gemini.calls, nvidia.calls)
+	}
+}
+
+// [F1224-53] 沒有任何模型被延後時不走第二輪：行為與只有一輪時相同.
+func TestRouterSecondPassOnlyAfterDeferral(t *testing.T) {
+	bad := []fakeReply{{err: &APIError{Status: 400}}}
+	groq := &fakeProvider{name: "groq", models: textModels("a1", "a2", "a3"), script: bad}
+	gemini := &fakeProvider{name: "gemini", models: map[Capability][]string{}, script: bad}
+	r, _ := newTestRouter(&Settings{TextOrder: []string{"groq", "gemini"}}, groq, gemini)
+
+	res := r.Complete(context.Background(), reserveReq())
+
+	if res.OK() || res.Attempts != 2 || joinCalls(groq) != "a1,a2" {
+		t.Errorf("res = %+v groq = %v", res, groq.calls)
+	}
+}
+
+// [F1224-54] 原地等待期間別的請求把同一模型寫成延後：等完仍重試它.
+func TestRouterWaitedRetryIgnoresOtherDeferral(t *testing.T) {
+	groq := &fakeProvider{name: "groq", models: textModels("m1"), script: []fakeReply{{err: groqTPM429}, {text: "ok"}}}
+	gemini := &fakeProvider{name: "gemini", models: textModels("g"), script: []fakeReply{{text: "backup"}}}
+	r, clock := newTestRouter(&Settings{TextOrder: []string{"groq", "gemini"}, RateLimitWait: 8 * time.Second}, groq, gemini)
+	r.sleep = func(_ context.Context, d time.Duration) error {
+		clock.t = clock.t.Add(d)
+		r.limited[modelKey{"groq", Text, "m1"}] = clock.t.Add(time.Minute)
+		return nil
+	}
+
+	if res := complete(r); res.Provider != "groq" || len(gemini.calls) != 0 {
+		t.Errorf("res = %+v gemini calls = %v", res, gemini.calls)
+	}
+}

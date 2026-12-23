@@ -73,6 +73,9 @@ var quakeAnswerWords = []string{
 	"地震", "發生", "有", "了", "的", "在", "和", "與", "及", "、", "，", "。", "！",
 }
 
+// quakePlaceBreaks [F1224-41] 兩個地名中間至少要有一個並列詞或斷句.
+var quakePlaceBreaks = []string{"和", "與", "及", "、", "，", "。", "！"}
+
 var quakeDigits = regexp.MustCompile(`\d+`)
 
 // quakeTsunamiQuestion 原句提到海嘯；只用來決定要不要印 AI 一句，不影響查什麼資料.
@@ -451,7 +454,8 @@ func quakePlaceWords(epicenter string) (words []string, sea bool) {
 			towns = append(towns, short)
 		}
 		for _, t := range towns { // [F1224-40] 同一筆的縣市接自己的鄉鎮（花蓮壽豐）是一個地名
-			words = append(words, t, county+t, dropLastRune(county)+t)
+			short := dropLastRune(county)
+			words = append(words, t, county+t, short+t, county+"的"+t, short+"的"+t)
 		}
 	}
 	return words, sea
@@ -474,23 +478,21 @@ func quakeAnswerListed(answer string, epicenters []string) bool {
 		}
 	}
 	var suffixes []string // 目前位置緊接在地名後面時可以接的詞
+	joined := false       // [F1224-41] 上一個地名之後還沒有遇到並列或斷句：再接地名就是兩筆拼出一個不存在的地點
 	for rest := same.Replace(answer); rest != ""; {
 		n := quakeKnownPrefix(rest, places)
 		switch {
-		case n > 0 && suffixes != nil: // 地名後面直接再接地名：兩筆拼出一個不存在的地點
+		case n > 0 && joined:
 			return false
-		case n > 0 && slices.Contains(seaPlaces, rest[:n]):
-			suffixes = slices.Concat(quakeLandSuffixes, quakeSeaSuffixes)
 		case n > 0:
-			suffixes = quakeLandSuffixes
+			joined, suffixes = true, quakeLandSuffixes
+			if slices.Contains(seaPlaces, rest[:n]) {
+				suffixes = slices.Concat(quakeLandSuffixes, quakeSeaSuffixes)
+			}
 		default:
 			if n = quakeKnownPrefix(rest, suffixes); n == 0 {
-				n = quakeKnownPrefix(rest, quakeAnswerWords)
-				if link := rest[:n]; suffixes != nil && (link == "的" || link == "在") {
-					suffixes = []string{} // [F1224-41] 「宜蘭的楠西」「宜蘭在楠西」：連接詞後面再接地名一樣是拼出來的地點
-				} else {
-					suffixes = nil
-				}
+				n, suffixes = quakeKnownPrefix(rest, quakeAnswerWords), nil
+				joined = joined && !slices.Contains(quakePlaceBreaks, rest[:n])
 			}
 		}
 		if n == 0 {

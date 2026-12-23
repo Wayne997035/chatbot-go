@@ -105,6 +105,12 @@ var nextPeriodHead = regexp.MustCompile(`^\s*(?:我們?)?` + nextPeriodHeadWords
 // plainDayWord [F1224-32] 直接說哪一天的日詞；N天前、M/D、上週X 不算.
 var plainDayWord = regexp.MustCompile(`^(?:今[天日]|昨[天日晚夜]|大?前[天日]|前晚)$`)
 
+// thisMorning [F1224-52] 今早、今晨不是日期片段（本來就記今天），但在句首「下週…」之後代表今天做完的；今晚多半還沒到，不算.
+var thisMorning = regexp.MustCompile(`今[早晨]`)
+
+// nextPeriodOnly [F1224-51] 日詞前面只有「下週（的）」.
+var nextPeriodOnly = regexp.MustCompile(`^\s*(?:我們?)?` + nextPeriodHeadWords + nextPeriodRest + `\s*的?\s*$`)
+
 // nextPeriodTail 整句以「下週…」收尾（第 1 組是下週片段）；只在句子沒有任何日期時才算未來（「今天跑步，比賽在下週三。」記今天）.
 // [F1215-33] 句尾「下個月10號」同算（與 reFutureNote 同一段字形）.
 var nextPeriodTail = regexp.MustCompile(`(` + nextPeriodHeadWords + nextPeriodRest + `)[\s\p{P}]*$`)
@@ -348,14 +354,20 @@ func maskDayCompounds(rs []rune) []rune {
 				out[i], out[i+1] = fillMask, fillMask
 				i++
 			}
-		case "前天": // [F1215-31] 「出門前天氣很冷」的「前天」是「前」+「天氣」
-			if i+2 < len(out) && (out[i+2] == '氣' || out[i+2] == '气') {
+		case "前天": // [F1215-31] 「出門前天氣很冷」的「前天」是「前」+「天氣」；[F1224-50] 「下週前天天跑步」是「前」+「天天」
+			if splitDayBefore(out[i+2:]) {
 				out[i], out[i+1] = fillMask, fillMask
 				i++
 			}
 		}
 	}
 	return out
+}
+
+// splitDayBefore [F1224-50] 「前天」後面接的字（rest）說明它其實不是前天：天氣、天候，或「天天」（「前天天氣很好」仍是前天）.
+func splitDayBefore(rest []rune) bool {
+	weather := func(i int) bool { return i < len(rest) && strings.ContainsRune("氣气候", rest[i]) }
+	return weather(0) || len(rest) > 0 && rest[0] == '天' && !weather(1)
 }
 
 // itemThenDayBefore [F1224-31] 「項目前天深蹲」是「項目」+「前天」，不是「目前」：前一字能和「目」組成詞、後面接完整的「前天」才算；
@@ -1256,12 +1268,17 @@ func (s *dayScan) planHead(text string) bool {
 	if !nextPeriodHead.MatchString(text) {
 		return false
 	}
+	start := len(s.orig)
+	if loc := thisMorning.FindStringIndex(text); loc != nil {
+		start = utf8.RuneCountInString(text[:loc[0]])
+	}
 	for _, f := range s.frags {
-		if f.kind == fragStd && plainDayWord.MatchString(string(s.orig[f.start:f.end])) {
-			return !HasRecordSignal(string(s.orig[f.start:]))
+		if f.kind == fragStd && f.start < start && plainDayWord.MatchString(string(s.orig[f.start:f.end])) {
+			start = f.start
 		}
 	}
-	return true
+	// [F1224-51] 「下週的今天」說的是下週，不是今天.
+	return nextPeriodOnly.MatchString(string(s.orig[:start])) || !HasRecordSignal(string(s.orig[start:]))
 }
 
 // ParseDayAt [F1214-15] 以 now 當今天決定一句話的日期（台北日界）.

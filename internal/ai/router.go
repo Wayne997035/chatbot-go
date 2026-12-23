@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -109,7 +110,7 @@ func (r *Router) Complete(ctx context.Context, req *Request) Result {
 		order = req.Order
 	}
 	ordered := r.coolestLast(order, req.Capability())
-	var deferred []*providerRun // [F1224-02] 第一輪有跳過限流模型的供應商，依嘗試順序.
+	var capped, deferred []*providerRun // [F1224-02] 第一輪被次數上限擋住的、有跳過限流模型的供應商，各依嘗試順序.
 	for i, name := range ordered {
 		p, ok := r.providers[name]
 		if !ok {
@@ -125,15 +126,19 @@ func (r *Router) Complete(ctx context.Context, req *Request) Result {
 		}
 		later := ordered[i+1:]
 		run := &providerRun{provider: p, tried: make(map[string]bool)}
-		if text, model := r.walk(ctx, run, req, &res, r.attemptCeiling(req, later, res.Attempts), r.configuredCount(later)); text != "" {
+		waiting := r.configuredCount(later)
+		if text, model := r.walk(ctx, run, req, &res, r.attemptCeiling(req, waiting, res.Attempts), waiting); text != "" {
 			res.Text, res.Provider, res.Model = text, name, model
 			return res
+		}
+		if run.capped {
+			capped = append(capped, run)
 		}
 		if run.skipped {
 			deferred = append(deferred, run)
 		}
 	}
-	r.retryDeferred(ctx, deferred, req, &res)
+	r.retryDeferred(ctx, capped, deferred, req, &res)
 	if len(r.providers) == 0 {
 		res.Errors = append(res.Errors, "沒有可用的 AI 供應商（未設定 API key）")
 	}
@@ -149,20 +154,24 @@ type providerRun struct {
 	allowLimited bool
 	// skipped 有模型因限流被跳過.
 	skipped bool
+	// capped 第一輪因為要替後面的供應商留次數而停下，可能還有沒打過的模型. [F1224-53]
+	capped bool
 }
 
-// retryDeferred [F1224-02] 第二輪：第一輪沒拿到回答、還有次數時，只回頭走有跳過的供應商，避免全部限流就零嘗試.
-// 額度不重扣；後面不替誰保留次數與時間.
-func (r *Router) retryDeferred(ctx context.Context, deferred []*providerRun, req *Request, res *Result) {
-	if res.Attempts >= r.settings.MaxTotalAttempts || ctx.Err() != nil {
+// retryDeferred [F1224-02] 第二輪：第一輪沒拿到回答、還有次數、而且有供應商跳過限流模型時才走，避免全部限流就零嘗試.
+// [F1224-53] 先走被次數上限擋住的（只打沒被限流的模型），再走有跳過的；看圖與 ReserveLater 照樣替後面每一家留 1 次. 額度不重扣.
+func (r *Router) retryDeferred(ctx context.Context, capped, deferred []*providerRun, req *Request, res *Result) {
+	if len(deferred) == 0 {
 		return
 	}
-	for _, run := range deferred {
+	runs := slices.Concat(capped, deferred)
+	for i, run := range runs {
 		if ctx.Err() != nil || res.Attempts >= r.settings.MaxTotalAttempts {
 			return
 		}
-		run.allowLimited = true
-		if text, model := r.walk(ctx, run, req, res, r.settings.MaxTotalAttempts, 0); text != "" {
+		run.allowLimited = i >= len(capped)
+		waiting := len(runs) - i - 1
+		if text, model := r.walk(ctx, run, req, res, r.attemptCeiling(req, waiting, res.Attempts), waiting); text != "" {
 			res.Text, res.Provider, res.Model = text, run.provider.Name(), model
 			return
 		}
@@ -202,11 +211,11 @@ const visionAttemptTimeout = 15 * time.Second
 // 正式環境 groq 429 後 nvidia 兩個看圖模型逾時，3 次用完、40 秒只用了 12.6 秒、第三家一次都沒試.
 // 名單內查紀錄（Request.ReserveLater）：同一算式；真模型重播（c805b74 第 1 次）groq、gemini 連續 429 把 3 次用完，nvidia 一次都沒試. [F1209-25]
 // 其餘文字：維持同一家連試多個模型（groq 429 換同家第二個模型是常見的成功路徑），上限照舊.
-func (r *Router) attemptCeiling(req *Request, later []string, used int) int {
+func (r *Router) attemptCeiling(req *Request, later, used int) int {
 	if req.Capability() != Vision && !req.ReserveLater { // [F40-91][F1209-25] 只有看圖與帶 ReserveLater 的請求替後面的供應商留次數
 		return r.settings.MaxTotalAttempts
 	}
-	return max(r.settings.MaxTotalAttempts-r.configuredCount(later), used+1)
+	return max(r.settings.MaxTotalAttempts-later, used+1)
 }
 
 // configuredCount 名單裡已設定的供應商數；attemptCeiling 與 walk 的時間保留共用 [F1209-27].
@@ -290,6 +299,7 @@ func (r *Router) walk(ctx context.Context, run *providerRun, req *Request, res *
 			delete(tried, model) // 已等過限流，再試同一個模型.
 		}
 	}
+	run.capped = res.Attempts >= limit && len(tried) < r.settings.MaxAttempts
 	return "", ""
 }
 
@@ -370,7 +380,9 @@ func (r *Router) handleFailure(
 		return false
 	}
 	if r.waitForSameModel(ctx, provider, model, err, deadline, waited, mayRetry) {
-		return true // [F1224-04] 等完就要重試的這次不算限流延後.
+		// [F1224-04] 等完就要重試的這次不算限流延後；[F1224-54] 等待期間別的請求可能寫了延後，也清掉，否則重試會被跳過.
+		r.clearRateLimit(modelKey{provider, c, model})
+		return true
 	}
 	r.deferRateLimited(modelKey{provider, c, model}, err)
 	return false

@@ -482,12 +482,16 @@ func TestQuakeAnswerRules(t *testing.T) {
 		{"county used only as a reference point", "有，嘉義有地震。", []string{"嘉義縣政府東南方 38 公里 (位於臺南市楠西區)"}, false},
 		{"all of them in one listed place", "有，地震都在花蓮。", []string{quakeTestHualien, "宜蘭縣政府東方 45 公里 (位於臺灣東部海域)"}, false},
 		{"place spliced from two reports", "有，宜蘭楠西有地震。", yilanTainan, false},
-		{"places joined by of", "有，宜蘭的楠西有地震。", yilanTainan, false},          // [F1224-41]
-		{"places joined by at", "有，宜蘭在楠西有地震。", yilanTainan, false},          // [F1224-41]
-		{"of before the earthquake", "有，宜蘭的地震和楠西的地震。", yilanTainan, true},   // [F1224-41]
-		{"county joined to its township", "有，花蓮壽豐有地震。", shoufeng, true},     // [F1224-40]
-		{"full county with short township", "有，花蓮縣壽豐發生地震。", shoufeng, true}, // [F1224-40]
-		{"short county with full township", "有，花蓮壽豐鄉有地震。", shoufeng, true},  // [F1224-40]
+		{"places joined by of", "有，宜蘭的楠西有地震。", yilanTainan, false},                // [F1224-41]
+		{"places joined by at", "有，宜蘭在楠西有地震。", yilanTainan, false},                // [F1224-41]
+		{"of before the earthquake", "有，宜蘭的地震和楠西的地震。", yilanTainan, true},         // [F1224-41]
+		{"county joined to its township", "有，花蓮壽豐有地震。", shoufeng, true},           // [F1224-40]
+		{"full county with short township", "有，花蓮縣壽豐發生地震。", shoufeng, true},       // [F1224-40]
+		{"short county with full township", "有，花蓮壽豐鄉有地震。", shoufeng, true},        // [F1224-40]
+		{"county of its township", "有，花蓮縣的壽豐鄉有地震。", shoufeng, true},               // [F1224-40]
+		{"short county of its township", "有，花蓮的壽豐有地震。", shoufeng, true},           // [F1224-40]
+		{"earthquake of one place at another", "有，宜蘭的地震在楠西。", yilanTainan, false}, // [F1224-41]
+		{"places split by a comma", "有，宜蘭有地震，楠西有地震。", yilanTainan, true},          // [F1224-41]
 		{"two listed places", "有，宜蘭外海、楠西有地震。", yilanTainan, true},
 		{"banned word inside a listed township", "有，大同鄉有地震。", []string{"宜蘭縣政府南方 40 公里 (位於宜蘭縣大同鄉)"}, false},
 		{"negation", "花蓮沒有災情", hualien, false},
