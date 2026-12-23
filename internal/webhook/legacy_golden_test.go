@@ -43,8 +43,8 @@ const (
 	// W53–W58 六列是依決策 eb301597 只追加（前 171 列不動），沒有在 b083edf 重錄 [F1208-27][F1208-30].
 	// [F1215-67] AW1、AW2 兩列照同一先例只追加（前 177 列不動），observed 取目前 AI 停用管線的實測回覆.
 	// [F1221-18] WK1–WK14 十四列同樣只追加，SkipReason 填 legacySkipNoAIOffExit（AI 關閉的行為由 TestWeekCorpusAIOff 逐列比對）.
-	// MX1–MX3 三列同樣只追加，AI 關閉的行為由 workout_day_test.go 逐字比對同一句.
-	legacyGoldenRowCount = 196
+	// MX1–MX3 三列同樣只追加，AI 關閉的行為由 workout_day_test.go 逐字比對同一句；MX4 的 observed 取目前 AI 停用管線的實測回覆.
+	legacyGoldenRowCount = 197
 	// legacyGoldenOverrideTicket override 列的標記（GTD 7334212e）.
 	legacyGoldenOverrideTicket = "7334212e"
 	// legacyGoldenQAAnswer 問答 fake 的固定回答.

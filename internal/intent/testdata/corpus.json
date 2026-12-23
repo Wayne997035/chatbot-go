@@ -1958,5 +1958,15 @@
     "want_also_ask": "false",
     "want_write": "0 寫入",
     "ai_off_want": "固定回覆「這次沒有記錄」,0 寫入"
+  },
+  {
+    "id": "MX4",
+    "text": "今天臥推 3組10下 明天可以練腿嗎",
+    "source": "decision 2a70fb42 + also_ask",
+    "want_intent": "log_workout",
+    "want_alt": "",
+    "want_also_ask": "true",
+    "want_write": "log_workout high;記今天那段,再回答問題",
+    "ai_off_want": "見 legacy_golden.json 的 MX4"
   }
 ]

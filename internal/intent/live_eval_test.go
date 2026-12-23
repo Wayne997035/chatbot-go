@@ -807,10 +807,10 @@ func TestLiveCorpusJudge(t *testing.T) {
 		}}
 		var paces int
 		results := runLiveCorpus(t, New(fake), rows, func() { paces++ })
-		// 193 = 語料 196 列扣掉固定指令 3 列（D9、D15-a、D15-b，見 liveFixedCommandIDs）；語料增刪列時要同步本段的送出列數、
+		// 194 = 語料 197 列扣掉固定指令 3 列（D9、D15-a、D15-b，見 liveFixedCommandIDs）；語料增刪列時要同步本段的送出列數、
 		// completer / pace 次數、readRows、writeRows [F1208-28][F1208-30][F1215-67].
-		if len(results) != 193 {
-			t.Fatalf("送出列數 got %d, want 193", len(results))
+		if len(results) != 194 {
+			t.Fatalf("送出列數 got %d, want 194", len(results))
 		}
 		var wantIDs, gotIDs []string
 		for _, row := range rows {
@@ -824,8 +824,8 @@ func TestLiveCorpusJudge(t *testing.T) {
 		if !slices.Equal(gotIDs, wantIDs) {
 			t.Errorf("送出的 id 不等於語料扣掉固定指令三列：got %v", gotIDs)
 		}
-		if calls != 193 || paces != 193 {
-			t.Errorf("completer 被叫 %d 次、pace %d 次，want 各 193", calls, paces)
+		if calls != 194 || paces != 194 {
+			t.Errorf("completer 被叫 %d 次、pace %d 次，want 各 194", calls, paces)
 		}
 		if len(hintCalls) != 1 || hintTexts[0] != "好" || results[hintCalls[0]].id != "D8" {
 			t.Errorf("editOfferHint 應恰 1 個、原文「好」、id D8：calls=%v texts=%v", hintCalls, hintTexts)
@@ -838,16 +838,16 @@ func TestLiveCorpusJudge(t *testing.T) {
 			t.Errorf("afterWeatherHint 應恰 5 個、id AW1 AW2 WK7 WK8 WK12：ids=%v", weatherHintIDs)
 		}
 		if err := liveCorpusCoverageErr(rows, results); err != nil {
-			t.Errorf("真語料 193 筆結果的涵蓋斷言應為 nil：%v", err)
+			t.Errorf("真語料 194 筆結果的涵蓋斷言應為 nil：%v", err)
 		}
 		if liveCorpusCoverageErr(rows[:100], results[:97]) == nil {
 			t.Error("rows[:100] 搭配 97 筆結果的涵蓋斷言必須非 nil")
 		}
-		if liveCorpusCoverageErr(rows, results[:189]) == nil {
-			t.Error("196 列搭配 189 筆結果的涵蓋斷言必須非 nil")
+		if liveCorpusCoverageErr(rows, results[:193]) == nil {
+			t.Error("197 列搭配 193 筆結果的涵蓋斷言必須非 nil")
 		}
 		s := judgeLiveCorpus(results)
-		if s.sent != 193 || s.writeRows != 132 || s.readRows != 60 || s.writeHigh != 0 || s.readAsWriteHigh != 0 || s.errors != 0 {
+		if s.sent != 194 || s.writeRows != 133 || s.readRows != 60 || s.writeHigh != 0 || s.readAsWriteHigh != 0 || s.errors != 0 {
 			t.Errorf("summary 計數不符：%+v", s)
 		}
 		if s.verdict != liveCorpusFail || !slices.Equal(s.reasons, []string{"no_write_high"}) {
