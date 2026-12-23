@@ -1,9 +1,6 @@
 package webhook
 
 import (
-	"chatbot-go/internal/intent"
-	"chatbot-go/internal/nutrition"
-	"chatbot-go/internal/storage/database/quakereport"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +9,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"chatbot-go/internal/intent"
+	"chatbot-go/internal/nutrition"
+	"chatbot-go/internal/storage/database/quakereport"
 )
 
 // 地震回覆的測試；本檔的 helper 也供 quake_route_test.go 使用.
@@ -428,6 +429,7 @@ func TestQuakeRangeStartRoundsUp(t *testing.T) {
 // [F1223-24] AI 一句的白話檢查.
 func TestQuakeAnswerRules(t *testing.T) {
 	hualien := []string{quakeTestHualien}
+	yilanTainan := []string{"宜蘭縣政府東方 45 公里 (位於臺灣東部海域)", "嘉義縣政府東南方 38 公里 (位於臺南市楠西區)"}
 	eastSea := []string{"花蓮縣政府東南方 30 公里 (位於臺灣東部海域)"}
 	shoufeng := []string{"花蓮縣政府南南西方 27.3 公里 (位於花蓮縣壽豐鄉)"}
 	taitung := []string{"臺東縣政府東南方 30 公里"}
@@ -480,10 +482,16 @@ func TestQuakeAnswerRules(t *testing.T) {
 		{"mountain township named after the sea", "有，台東外海有地震。", []string{"臺東縣政府西北方 50 公里 (位於臺東縣海端鄉)"}, false},
 		{"county used only as a reference point", "有，嘉義有地震。", []string{"嘉義縣政府東南方 38 公里 (位於臺南市楠西區)"}, false},
 		{"all of them in one listed place", "有，地震都在花蓮。", []string{quakeTestHualien, "宜蘭縣政府東方 45 公里 (位於臺灣東部海域)"}, false},
-		{"place spliced from two reports", "有，宜蘭楠西有地震。",
-			[]string{"宜蘭縣政府東方 45 公里 (位於臺灣東部海域)", "嘉義縣政府東南方 38 公里 (位於臺南市楠西區)"}, false},
-		{"two listed places", "有，宜蘭外海、楠西有地震。",
-			[]string{"宜蘭縣政府東方 45 公里 (位於臺灣東部海域)", "嘉義縣政府東南方 38 公里 (位於臺南市楠西區)"}, true},
+		{
+			"place spliced from two reports", "有，宜蘭楠西有地震。",
+			yilanTainan,
+			false,
+		},
+		{
+			"two listed places", "有，宜蘭外海、楠西有地震。",
+			yilanTainan,
+			true,
+		},
 		{"banned word inside a listed township", "有，大同鄉有地震。", []string{"宜蘭縣政府南方 40 公里 (位於宜蘭縣大同鄉)"}, false},
 		{"negation", "花蓮沒有災情", hualien, false},
 		{"time word", "剛剛花蓮有地震", hualien, false},
