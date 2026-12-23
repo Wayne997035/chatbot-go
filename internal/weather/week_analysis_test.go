@@ -675,6 +675,10 @@ func TestLowPoPFollowsProgramLead(t *testing.T) {
 	}{
 		{"降雨機率不高，但建議隨身帶把折傘以防萬一。", low, true},
 		{"降雨機率低，但地面可能結冰，注意防滑", low, true},
+		{"降雨機率不算特別高", low, true},
+		{"降雨機率不是特別高", low, true},
+		{"降雨機率沒很高", low, true},
+		{"降雨機率不至於太高", low, true},
 		{"本週無降雨，天氣陰沉。", low, false},
 		{"不用帶傘", low, false},
 		{"降雨機率不高，但建議隨身帶把折傘以防萬一。", unknown, false},
