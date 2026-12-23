@@ -541,28 +541,21 @@ func TestRuntimeImageUpgradesBasePackages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := strings.Split(string(raw), "\n")
-	last := -1
-	for i, l := range lines {
-		if strings.HasPrefix(l, "FROM ") {
-			last = i
+	// 先接回續行（行尾的反斜線），指令不分大小寫；升級與安裝拆成兩個 RUN 也算對，只看先後.
+	stage := ""
+	for _, l := range strings.Split(strings.ReplaceAll(string(raw), "\\\n", " "), "\n") {
+		switch word, rest, _ := strings.Cut(strings.TrimSpace(l), " "); strings.ToUpper(word) {
+		case "FROM":
+			stage = ""
+		case "RUN":
+			stage += strings.Join(strings.Fields(rest), " ") + "\n"
 		}
 	}
-	if last < 0 {
-		t.Fatal("Dockerfile has no FROM line")
+	upgrade, add := strings.Index(stage, "apk upgrade --no-cache"), strings.Index(stage, "apk add")
+	if add < 0 {
+		t.Fatalf("runtime stage has no apk add: %q", stage)
 	}
-	var addLines []string
-	for _, l := range lines[last+1:] {
-		if strings.HasPrefix(strings.TrimSpace(l), "RUN") && strings.Contains(l, "apk add") {
-			addLines = append(addLines, l)
-		}
-	}
-	if len(addLines) != 1 {
-		t.Fatalf("runtime stage has %d RUN lines with apk add, want exactly 1: %q", len(addLines), addLines)
-	}
-	run := addLines[0]
-	upgrade, add := strings.Index(run, "apk upgrade --no-cache"), strings.Index(run, "apk add")
 	if upgrade < 0 || upgrade > add {
-		t.Errorf("執行階段要先 apk upgrade 再 apk add(F1203-28): %q", run)
+		t.Errorf("執行階段要先 apk upgrade 再 apk add(F1203-28): %q", stage)
 	}
 }

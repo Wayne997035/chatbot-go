@@ -21,7 +21,7 @@ tasks:
       - 'echo "  task run             # Run locally"'
       - 'echo "  task richmenu        # Create the LINE rich menu (needs LINE_CHANNEL_TOKEN)"'
       - 'echo "  task secrets:keyset-new      # Generate a 5-key keyset into the clipboard"'
-      - 'echo "  task secrets:encrypt         # Encrypt all 11 secret fields (task secrets:encrypt -- <ENV_NAME> for one)"'
+      - 'echo "  task secrets:encrypt         # Encrypt every secret field (task secrets:encrypt -- <ENV_NAME> for one)"'
       - 'echo "  task secrets:decrypt -- <ENV_NAME>  # Print one decrypted value (real terminal only)"'
       - 'echo "  task secrets:keyset-rotate   # Add a new primary key to the keyset in the clipboard"'
       - 'echo "  task secrets:reencrypt       # Re-encrypt ENC lines from stdin under the primary key"'
@@ -86,7 +86,7 @@ tasks:
       - "cd .. && go run ./cmd/secrets keyset new --keys 5"
 
   secrets:encrypt:
-    desc: Encrypt all 11 secret fields (task secrets:encrypt -- <ENV_NAME> for a single field)
+    desc: Encrypt every secret field (task secrets:encrypt -- <ENV_NAME> for a single field)
     interactive: true
     cmds:
       - 'cd .. && go run ./cmd/secrets encrypt {{if .CLI_ARGS}}{{.CLI_ARGS}}{{else}}--all{{end}}'
@@ -116,7 +116,7 @@ tasks:
       - "cd .. && go run ./cmd/secrets keyset status"
 
   secrets:keyset-prune:
-    desc: Remove old keys after proving nothing depends on them (11 lines from stdin; optional -- --key <id>)
+    desc: Remove old keys after proving nothing depends on them (one line per secret field from stdin; optional -- --key <id>)
     interactive: true
     cmds:
       - "cd .. && go run ./cmd/secrets keyset prune {{.CLI_ARGS}}"

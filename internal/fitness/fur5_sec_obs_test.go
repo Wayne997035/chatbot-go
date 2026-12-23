@@ -204,7 +204,12 @@ func TestHasNumeralNeverNarrower(t *testing.T) {
 	if lost > 0 {
 		t.Fatalf("lost %d numeral code points", lost)
 	}
+	// 長輸入、空白後面的片段也要認得：只對短字串做 NFKC、或只看第一個空白前面，都會漏掉.
+	long := strings.Repeat("陽", 48) + " "
 	for _, r := range numerals {
+		if s := long + string(r); !HasNumeral(s) {
+			t.Fatalf("HasNumeral(48 runes, space, U+%04X) = false, want true", r)
+		}
 		for _, pre := range []string{"\x85", "\x80\x80", "\xbf\xbf\xbf"} {
 			for _, suf := range []string{"\xe2", "\xf0", "\xe2\x85", "\xf0\x9f\x98", "\xc3"} {
 				if s := pre + string(r) + suf; !HasNumeral(s) {
