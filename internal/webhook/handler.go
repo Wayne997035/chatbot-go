@@ -17,6 +17,7 @@ import (
 	"chatbot-go/internal/redact"
 	"chatbot-go/internal/reqid"
 	"chatbot-go/internal/storage/database/meal"
+	"chatbot-go/internal/storage/database/quakereport"
 	userstore "chatbot-go/internal/storage/database/user"
 	"chatbot-go/internal/subscription"
 	"chatbot-go/internal/weather"
@@ -91,6 +92,8 @@ type WebhookHandler struct {
 
 	// weekAI [F1221-06] 一週分析的 AI；nil = 只回程式摘要.
 	weekAI weather.WeekCompleter
+	// quakes [F1223-20] 地震與海嘯報告；nil = 地震問句走問答.
+	quakes quakereport.Reader
 }
 
 // 背景處理的上限：同時處理的批次與「處理中 + 排隊中」的批次（每批最大 1 MB）.

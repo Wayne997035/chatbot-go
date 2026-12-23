@@ -574,10 +574,44 @@ func TestClassifyCache(t *testing.T) {
 	})
 }
 
-// [F1221-15] 前綴升 v3：舊版沒有日期範圍，舊快取的「內湖明天天氣」會回沒有日期的 weather_query.
-func TestIntentCachePrefixIsV3(t *testing.T) {
-	if intentCachePrefix != "intentcls:v3:" {
-		t.Errorf("intentCachePrefix = %q, want intentcls:v3:", intentCachePrefix)
+// [F1223-25] 前綴升 v4：舊快取的 ask_question 不得蓋掉新意圖 quake_query.
+func TestIntentCachePrefixIsV4(t *testing.T) {
+	if intentCachePrefix != "intentcls:v4:" {
+		t.Errorf("intentCachePrefix = %q, want intentcls:v4:", intentCachePrefix)
+	}
+}
+
+// [F1223-25] 預先放 v3 鍵的合法決策：同句仍要叫分類 AI.
+func TestIntentCacheIgnoresV3(t *testing.T) {
+	const text = "剛剛是不是地震"
+	f, c, mr := aiT2CacheFixture(t, aiT2Decision(intent.AskQuestion, intent.ConfidenceHigh))
+	oldKey := "intentcls:v3:" + strings.TrimPrefix(intentCacheKey(text), intentCachePrefix)
+	if err := mr.Set(oldKey, `{"intent":"ask_question","confidence":"high","alt":"","also_ask":false,"args":{}}`); err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, text)
+	if c.count() != 1 {
+		t.Errorf("classifier calls = %d, want 1 (a v3 key must not be read)", c.count())
+	}
+}
+
+// [F1223-25] 帶時間範圍的 quake_query 不入快取（「剛剛」不得回到舊窗口）；沒有 args 的可以快取.
+func TestQuakeRangeNotCached(t *testing.T) {
+	tests := []struct {
+		name string
+		args map[string]string
+		want bool
+	}{
+		{"with range", map[string]string{"from": "2026-12-23 09:03", "to": "2026-12-23 10:03"}, false},
+		{"no args", map[string]string{}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := intent.Decision{Intent: intent.QuakeQuery, Confidence: intent.ConfidenceHigh, Args: tt.args}
+			if got := cachableIntent(&res); got != tt.want {
+				t.Errorf("cachableIntent = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
