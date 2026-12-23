@@ -61,7 +61,7 @@ func TestAnswerListsPastMealsNewestFirst(t *testing.T) {
 			t.Errorf("past meals line must not contain %q: %s", banned, line)
 		}
 	}
-	if !strings.Contains(prompt, "今天：攝取 820 大卡（1 餐：雞腿便當") {
+	if !strings.Contains(prompt, "今天：攝取 820 大卡（1 餐），") || !strings.Contains(prompt, "第 1 餐 晚餐 19:00：雞腿便當") {
 		t.Errorf("today line changed:\n%s", prompt)
 	}
 }

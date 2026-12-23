@@ -215,15 +215,17 @@ func (t *analysisTopic) topicBlock(rec *analysisRecords) string {
 		others := make([]string, 0, len(rec.workouts))
 		for i := range rec.workouts {
 			if w := &rec.workouts[i]; w != t.Workout && !w.DoneAt.Before(rec.todayStart) {
-				others = append(others, fitness.DescribeForAnalysis(w))
+				c := cleanWorkout(w) // [F1224-23] 先清洗.
+				others = append(others, fitness.DescribeForAnalysis(&c))
 			}
 		}
 		other := "沒有"
 		if len(others) > 0 {
 			other = strings.Join(first(others, 6), "、")
 		}
+		latest := cleanWorkout(t.Workout)
 		return fmt.Sprintf("\n【分析主題】運動。剛記錄的是：%s（%d 分鐘前）。今天其他運動：%s\n",
-			fitness.DescribeForAnalysis(t.Workout), minutesAgo(rec.now, t.At), other)
+			fitness.DescribeForAnalysis(&latest), minutesAgo(rec.now, t.At), other)
 	case topicMeal:
 		others := make([]string, 0, len(rec.meals))
 		for i := range rec.meals {
@@ -242,19 +244,9 @@ func (t *analysisTopic) topicBlock(rec *analysisRecords) string {
 }
 
 // describeMeal 一餐的品項與已記錄熱量，例「牛肉麵 650 大卡（共 650 大卡）」；沒有品項熱量的舊資料只給品名.
+// [F1224-23] 品名經 itemDescs 清洗.
 func describeMeal(m *meal.Meal) string {
-	names := make([]string, 0, len(m.Items))
-	for i := range m.Items {
-		if m.Items[i].Calories > 0 {
-			names = append(names, fmt.Sprintf("%s %.0f 大卡", m.Items[i].Name, m.Items[i].Calories))
-			continue
-		}
-		names = append(names, m.Items[i].Name)
-	}
-	desc := strings.Join(first(names, 12), "＋")
-	if desc == "" {
-		desc = "（沒有品名）"
-	}
+	desc := strings.Join(first(itemDescs(m), 12), "＋")
 	if m.Total.Calories > 0 {
 		desc += fmt.Sprintf("（共 %.0f 大卡）", m.Total.Calories)
 	}
