@@ -56,10 +56,11 @@ const (
 	legacySkipM19       = "m19_split_unreachable_via_processEvents"
 	// legacySkipNoAIOffExit [F1221-18] WK1–WK14 的略過原因.
 	legacySkipNoAIOffExit = "AI 關閉的行為由 TestWeekCorpusAIOff 比對"
-	// legacySkipDayTests MX1–MX3 的略過原因.
-	legacySkipDayTests = "AI 關閉的行為由 TestMidSentenceFutureNoteStillRecords、TestOnlyDonePartRecorded 比對"
-	legacyAskSetsText  = "我今天深蹲60公斤"
+	legacyAskSetsText     = "我今天深蹲60公斤"
 )
+
+// legacySkipDayTests MX1–MX3 的略過原因.
+const legacySkipDayTests = "AI 關閉的行為由 TestMidSentenceFutureNoteStillRecords、TestOnlyDonePartRecorded 比對"
 
 // legacyGoldenSkips 在 AI 停用下不成立、不比對的列（M02、M16、M20 前提是 AI 成功或意圖 fake；M19 見 legacySkipM19）.
 var legacyGoldenSkips = map[string]string{
