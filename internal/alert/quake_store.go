@@ -19,6 +19,9 @@ func (c *Checker) WithReportStore(w quakereport.Writer) *Checker {
 	return c
 }
 
+// ReportStore 目前接上的存檔端（給接線測試看）.
+func (c *Checker) ReportStore() quakereport.Writer { return c.reports }
+
 // storeReports [F1223-07] 存一批報告，成功（含 0 筆）才更新新鮮度；回傳新增的 Key.
 // 更新新鮮度失敗時仍回傳新增集合，呼叫端照樣用它判斷海嘯順查.
 func (c *Checker) storeReports(ctx context.Context, kind quakereport.Kind, reports []quakereport.Report) (map[string]bool, error) {

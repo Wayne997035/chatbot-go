@@ -12,6 +12,9 @@ func (h *WebhookHandler) WithQuakeReports(r quakereport.Reader) *WebhookHandler 
 	return h
 }
 
+// QuakeReports 目前接上的報告來源（給接線測試看）.
+func (h *WebhookHandler) QuakeReports() quakereport.Reader { return h.quakes }
+
 // routeQuakeQuery [F1223-20] 地震查詢：讀存好的報告回覆；非 high 或沒有資料來源時交給問答.
 func (h *WebhookHandler) routeQuakeQuery(ctx context.Context, m *textMessage, d *intent.Decision) routeOutcome {
 	if d.Confidence != intent.ConfidenceHigh || !h.replyQuakeIfWired(ctx, m, d.Args) {
