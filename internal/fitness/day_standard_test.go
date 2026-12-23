@@ -1088,3 +1088,15 @@ func TestParseDayWeekdayRunBoundary(t *testing.T) {
 		t.Errorf("ParseDayAt(上週三 + 9 個四 + 十分鐘) = (%d, %d), want DayVague", off, st)
 	}
 }
+
+// [F1224-30] 「三日以前」這類寫法照樣反問，但不是日期格式打錯，不附「日期請寫成 12/10」的提示.
+func TestParseDayClueAgoNoFormatHint(t *testing.T) {
+	for _, text := range []string{"三日以前跑步", "十四日之前跑步", "三日多前跑步"} {
+		if off, st := ParseDayAt(text, dayAtMon); off != 0 || st != DayVague {
+			t.Errorf("ParseDayAt(%q) = (%d, %v), want (0, DayVague)", text, off, st)
+		}
+		if BadDateFormat(text, dayAtMon) {
+			t.Errorf("BadDateFormat(%q) = true, want false", text)
+		}
+	}
+}

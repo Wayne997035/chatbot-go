@@ -335,6 +335,9 @@ func maskDayCompounds(rs []rune) []rune {
 	for i := 0; i+1 < len(out); i++ {
 		switch string(out[i : i+2]) {
 		case "目前", "提前", "之前":
+			if itemThenDayBefore(out, i) {
+				continue
+			}
 			out[i], out[i+1] = fillMask, fillMask
 			i++
 		case "以前": // 「以前三天」「以前上週」是線索，其餘（以前常跑步）不是
@@ -350,6 +353,18 @@ func maskDayCompounds(rs []rune) []rune {
 		}
 	}
 	return out
+}
+
+// itemThenDayBefore [F1224-31] 「項目前天深蹲」是「項目」+「前天」，不是「目前」：前一字能和「目」組成詞、後面接完整的「前天」才算；
+// 「目前天天」「目前天氣」「目前天數」照舊當「目前」.
+func itemThenDayBefore(rs []rune, i int) bool {
+	if rs[i] != '目' || i == 0 || !strings.ContainsRune("項项節节科題题曲", rs[i-1]) {
+		return false
+	}
+	if i+2 >= len(rs) || rs[i+2] != '天' {
+		return false
+	}
+	return i+3 >= len(rs) || !strings.ContainsRune("天氣气數数", rs[i+3])
 }
 
 // scanExclusions 閒聊排除（決策 59231199 ②；只有 5 條，每條都含非日期單位字）：排除片段內的數字不當日期、也不當線索.

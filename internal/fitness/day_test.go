@@ -33,7 +33,12 @@ func TestParseDay(t *testing.T) {
 		{"SE48-03 control 前日 still day before", "前日跑步 30 分鐘", -2, DayOK},
 		{"SE48-05 masking must not glue a new day word 昨目前天", "昨目前天跑步 30 分鐘", 0, DayNone},
 		{"SE48-05 day word after a masked compound is kept", "提前日前天深蹲 3組", -2, DayOK},
-		{"SE48-05 known limitation: 目前 and 前天 share the 前 char", "項目前天深蹲 3組", 0, DayNone},
+		{"SE48-05 項目 followed by 前天", "項目前天深蹲 3組", -2, DayOK},
+		{"節目 followed by 前天", "節目前天跑步30分鐘", -2, DayOK},                               // [F1224-31]
+		{"項目 followed by 前天 at the end", "深蹲 3組 項目前天", -2, DayOK},                    // [F1224-31]
+		{"事項 目前天天 is not 前天", "事項目前天天跑步", 0, DayNone},                                // [F1224-31]
+		{"項目 前天數 is not 前天", "項目前天數 跑步30分鐘", 0, DayNone},                             // [F1224-31]
+		{"目前天天 without an item word is not 前天", "我目前天天跑步 30分鐘", 0, DayNone},          // [F1224-31]
 		{"next week is future", "下週三跑步 30分鐘", 0, DayFuture},                          // [F1211-10]
 		{"next week variant 下周", " 我下周三跑步 30分鐘", 0, DayFuture},                       // [F1211-10]
 		{"week after next", "下下週三跑步 30分鐘", 0, DayFuture},                             // [F1211-10]

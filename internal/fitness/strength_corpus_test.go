@@ -373,7 +373,7 @@ func compareMinutes(tc *corpusCase, res *StrengthResult) []string {
 	if math.Abs(est.DurationMin-tc.calcMin) > 0.05 {
 		diffs = append(diffs, fmt.Sprintf("分鐘（production 計算錯）：預期 %.1f，EstimateFromExercises 得 %.1f", tc.calcMin, est.DurationMin))
 	}
-	if fm := FinalMinutes(*res, est); math.Abs(fm-tc.finalMin) > 0.05 {
+	if fm := FinalMinutes(res, est); math.Abs(fm-tc.finalMin) > 0.05 {
 		diffs = append(diffs, fmt.Sprintf("最終分鐘不符：預期 %.1f，FinalMinutes 得 %.1f", tc.finalMin, fm))
 	}
 	return diffs
@@ -476,7 +476,7 @@ func offlineProblems(tc *corpusCase, exs []expEx, calc float64) []string {
 	if tc.userTotal == 0 {
 		wantFinal = calc
 	}
-	if fm := FinalMinutes(res, est); math.Abs(fm-wantFinal) > 0.05 {
+	if fm := FinalMinutes(&res, est); math.Abs(fm-wantFinal) > 0.05 {
 		probs = append(probs, fmt.Sprintf("production FinalMinutes 得 %.1f，預期 %.1f", fm, wantFinal))
 	}
 	return probs
