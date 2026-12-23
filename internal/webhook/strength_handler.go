@@ -8,6 +8,8 @@ import (
 	"chatbot-go/internal/storage/database/workout"
 	"context"
 	"log/slog"
+	"regexp"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -56,9 +58,66 @@ func workoutDayAt(text string, now time.Time) (int, fitness.DayStatus) {
 func workoutDone(text string, now time.Time) (string, bool) {
 	done, cut := fitness.DonePart(text, now)
 	if before, ok := fitness.SplitAtWeekNote(done, now); ok && fitness.HasRecordSignal(before) {
-		return before, true // [F1215-52] 「今天跑步30分鐘 下週三跑5公里 明天休息」：明天切完，前段裡的下週附註照樣切
+		done, cut = before, true // [F1215-52] 「今天跑步30分鐘 下週三跑5公里 明天休息」：明天切完，前段裡的下週附註照樣切
+	}
+	if before, ok := workoutBeforeAsk(done); ok {
+		return before, true
 	}
 	return done, cut
+}
+
+var (
+	// reAskClause 以空白與標點切開的子句；句尾問號跟著子句，才判得出是不是問句.
+	reAskClause = regexp.MustCompile(`[^\s，,。；;、！!？?]+[？?]*`)
+	// reAskAmount 子句裡第一個「數字加單位」的位置.
+	reAskAmount = regexp.MustCompile(`(?i)[0-9０-９.．零一二兩三四五六七八九十百半]+\s*個?半?\s*(?:分|小時|鐘頭|公里|km|k|組|下|秒|次|大?卡)`)
+)
+
+// lastAsk 最後一個符合 match 的問句子句的位置；沒有回 -1.
+func lastAsk(text string, clauses [][]int, match func(string) bool) int {
+	for i := len(clauses) - 1; i > 0; i-- {
+		if c := text[clauses[i][0]:clauses[i][1]]; nutrition.LooksLikeQuestion(c) && match(c) {
+			return i
+		}
+	}
+	return -1
+}
+
+// workoutBeforeAsk [F1223-30] 「今天跑步30分鐘 再跑10公里會不會太多」只記 30 分鐘：問句裡的量還沒做.
+// 照舊看整句：問句前面沒有量（「跑步了 30分鐘可以燃脂嗎」）、量緊接在前一個量後面（「30分鐘 5公里夠嗎」）、量前面有「了」（「又跑了10公里」）.
+func workoutBeforeAsk(text string) (string, bool) {
+	clauses := reAskClause.FindAllStringIndex(text, -1)
+	ask := lastAsk(text, clauses, fitness.HasRecordSignal)
+	if ask < 0 || fitness.HasRecordSignal(text[clauses[ask][1]:]) {
+		return text, false
+	}
+	amount := reAskAmount.FindStringIndex(text[clauses[ask][0]:clauses[ask][1]])
+	if amount == nil {
+		return text, false
+	}
+	lead := text[clauses[ask][0] : clauses[ask][0]+amount[0]] // 量前面的字；「再跑 10公里」的動作在前一個子句
+	for i := ask - 1; i >= 0; i-- {
+		c := text[clauses[i][0]:clauses[i][1]]
+		if fitness.HasRecordSignal(c) {
+			return text[:clauses[i][1]], lead != "" && !strings.Contains(lead, "了")
+		}
+		if lead == "" {
+			lead = c
+		}
+	}
+	return text, false
+}
+
+// mealBeforeAsk [F1223-30] 「今天吃了一個漢堡 再吃一個會不會太多」只估第一個：「再」開頭的問句還沒吃；
+// 「再加一顆蛋 熱量多少」的蛋是吃了才問，照舊看整句.
+func mealBeforeAsk(text string) (string, bool) {
+	clauses := reAskClause.FindAllStringIndex(text, -1)
+	ask := lastAsk(text, clauses, func(c string) bool { return strings.HasPrefix(c, "再") && !strings.Contains(c, "了") })
+	if ask < 0 || nutrition.SaysEaten(text[clauses[ask][1]:]) {
+		return text, false
+	}
+	before := text[:clauses[ask-1][1]]
+	return before, nutrition.HasMealContent(before)
 }
 
 // mealDonePart [F1215-46] 記餐只記吃過的那段：句中「明天」前面有今天 / 過去的日期，或那段明說吃過（「午餐吃了牛肉麵 明天再吃」，
@@ -73,6 +132,9 @@ func mealDonePart(text string, now time.Time) (string, bool) {
 	// 句中「下週X」附註（[F1215-52] 含明天切完的前段裡那個）：前面那段自己像一餐才切（「午餐吃了牛肉麵 下週再吃」）
 	if wb, ok := fitness.SplitAtWeekNote(done, now); ok && nutrition.HasMealContent(wb) {
 		done, cut = wb, true
+	}
+	if before, ok := mealBeforeAsk(done); ok {
+		done = before
 	}
 	return done, nutrition.LooksLikePlan(done) || (cut && !nutrition.HasMealContent(done))
 }

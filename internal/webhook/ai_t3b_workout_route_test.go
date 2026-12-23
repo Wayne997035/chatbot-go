@@ -495,6 +495,13 @@ func TestAlsoAskWorkout(t *testing.T) {
 			t.Errorf("quick replies first=%v last=%v, want only the last to carry %v", msgs[0].QuickReplies, msgs[1].QuickReplies, refMsgs[len(refMsgs)-1].QuickReplies)
 		}
 	})
+	t.Run("asked_distance_not_recorded", func(t *testing.T) { // [F1223-30]
+		f, turn, _ := aiT3bPair(t, "今天跑步30分鐘 再跑10公里會不會太多", "今天跑步 30分鐘", "")
+		if len(f.workouts.Items) != 1 || f.workouts.Items[0].DurationMin != 30 || f.workouts.Items[0].DistanceKM != 0 || f.qa.count() != 1 {
+			t.Fatalf("workouts=%+v qa=%d, want 30 min without distance and 1 answer", f.workouts.Items, f.qa.count())
+		}
+		mustContainAll(t, aiT3bOneReplyOf(t, turn, 2)[1].Text, legacyGoldenQAAnswer)
+	})
 	t.Run("strength_also_ask", func(t *testing.T) {
 		f := aiT3bFixture(t, intent.LogWorkout, true, wpStrengthSquatAnswer)
 		turn := aiT3bSend(t, f, aiT3bCorpusText(t, "W47"))
