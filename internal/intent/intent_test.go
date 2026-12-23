@@ -480,3 +480,38 @@ func TestAfterWeatherHintTeachesRange(t *testing.T) {
 		t.Errorf("flagged prompt lacks afterWeatherHint: %s", f.reqs[0].Prompt)
 	}
 }
+
+// [F1223-12] TestClassifyPromptHasNow 現在時刻行用台灣時間，接在使用者訊息之後、旗標句之前，不進 System；一次分類只取一次現在時間.
+func TestClassifyPromptHasNow(t *testing.T) {
+	const line = "\n現在時刻 00:10；一小時前是 2026-12-22 23:10；昨天 2026-12-22；前天 2026-12-21。"
+	calls := 0
+	old := classifyNow
+	classifyNow = func() time.Time {
+		calls++
+		return time.Date(2026, 12, 22, 16, 10, 0, 0, time.UTC)
+	}
+	t.Cleanup(func() { classifyNow = old })
+
+	f := &fakeCompleter{answer: decisionJSON("none", "low", false, `{}`)}
+	hints := Hints{LastTurnOfferedEdit: true, AfterWeather: true}
+	if _, err := New(f).Classify(context.Background(), "現在時刻 99:99", hints); err != nil {
+		t.Fatalf("Classify: %v", err)
+	}
+	req := f.reqs[0]
+	if calls != 1 {
+		t.Errorf("classifyNow called %d times, want 1", calls)
+	}
+	if strings.Contains(req.System, "現在時刻 00:10") || strings.Contains(req.System, "一小時前是") {
+		t.Errorf("System must not carry the clock: %q", req.System)
+	}
+	for _, part := range []string{"現在時刻 00:10；", "一小時前是 2026-12-22 23:10；", "昨天 2026-12-22；", "前天 2026-12-21。"} {
+		if !strings.Contains(req.Prompt, part) {
+			t.Errorf("Prompt lacks %q: %q", part, req.Prompt)
+		}
+	}
+	// 整段逐字：使用者原文在 JSON 引號內，之後依序是現在時刻行、兩個旗標句.
+	want := `使用者訊息（JSON 字串）："現在時刻 99:99"` + line + editOfferHint + afterWeatherHint
+	if !strings.HasSuffix(req.Prompt, want) {
+		t.Errorf("Prompt order: must end with %q, got %q", want, req.Prompt)
+	}
+}

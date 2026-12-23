@@ -12358,5 +12358,850 @@
       "pending_state": ""
     },
     "override": ""
+  },
+  {
+    "id": "EQ1",
+    "text": "有地震喔",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "override": ""
+  },
+  {
+    "id": "EQ2",
+    "text": "剛剛是不是地震",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "override": ""
+  },
+  {
+    "id": "EQ3",
+    "text": "花蓮剛剛有地震嗎",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "override": ""
+  },
+  {
+    "id": "EQ4",
+    "text": "最近有地震嗎",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "override": ""
+  },
+  {
+    "id": "EQ5",
+    "text": "有海嘯警報嗎",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "override": ""
+  },
+  {
+    "id": "EQ6",
+    "text": "昨天晚上有地震嗎",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "override": ""
+  },
+  {
+    "id": "EQ7",
+    "text": "剛剛搖超大 嚇死我了",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "override": ""
+  },
+  {
+    "id": "EQ8",
+    "text": "地震會不會影響高鐵",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "override": ""
+  },
+  {
+    "id": "EQ9",
+    "text": "地震的時候該躲哪裡",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "override": ""
+  },
+  {
+    "id": "EQ10",
+    "text": "地震通知我有開嗎",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "override": ""
+  },
+  {
+    "id": "MX5",
+    "text": "今天跑步30分鐘 再跑10公里會不會太多",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "override": ""
+  },
+  {
+    "id": "MX6",
+    "text": "今天吃了一個漢堡 再吃一個會不會太多",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "override": ""
+  },
+  {
+    "id": "MX7",
+    "text": "今天跑步了 30分鐘可以燃脂嗎",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "override": ""
   }
 ]

@@ -807,10 +807,10 @@ func TestLiveCorpusJudge(t *testing.T) {
 		}}
 		var paces int
 		results := runLiveCorpus(t, New(fake), rows, func() { paces++ })
-		// 194 = 語料 197 列扣掉固定指令 3 列（D9、D15-a、D15-b，見 liveFixedCommandIDs）；語料增刪列時要同步本段的送出列數、
-		// completer / pace 次數、readRows、writeRows [F1208-28][F1208-30][F1215-67].
-		if len(results) != 194 {
-			t.Fatalf("送出列數 got %d, want 194", len(results))
+		// 207 = 語料 210 列扣掉固定指令 3 列（D9、D15-a、D15-b，見 liveFixedCommandIDs）；語料增刪列時要同步本段的送出列數、
+		// completer / pace 次數、readRows、writeRows [F1208-28][F1208-30][F1215-67][F1223-14].
+		if len(results) != 207 {
+			t.Fatalf("送出列數 got %d, want 207", len(results))
 		}
 		var wantIDs, gotIDs []string
 		for _, row := range rows {
@@ -824,8 +824,8 @@ func TestLiveCorpusJudge(t *testing.T) {
 		if !slices.Equal(gotIDs, wantIDs) {
 			t.Errorf("送出的 id 不等於語料扣掉固定指令三列：got %v", gotIDs)
 		}
-		if calls != 194 || paces != 194 {
-			t.Errorf("completer 被叫 %d 次、pace %d 次，want 各 194", calls, paces)
+		if calls != 207 || paces != 207 {
+			t.Errorf("completer 被叫 %d 次、pace %d 次，want 各 207", calls, paces)
 		}
 		if len(hintCalls) != 1 || hintTexts[0] != "好" || results[hintCalls[0]].id != "D8" {
 			t.Errorf("editOfferHint 應恰 1 個、原文「好」、id D8：calls=%v texts=%v", hintCalls, hintTexts)
@@ -838,16 +838,16 @@ func TestLiveCorpusJudge(t *testing.T) {
 			t.Errorf("afterWeatherHint 應恰 5 個、id AW1 AW2 WK7 WK8 WK12：ids=%v", weatherHintIDs)
 		}
 		if err := liveCorpusCoverageErr(rows, results); err != nil {
-			t.Errorf("真語料 194 筆結果的涵蓋斷言應為 nil：%v", err)
+			t.Errorf("真語料 207 筆結果的涵蓋斷言應為 nil：%v", err)
 		}
 		if liveCorpusCoverageErr(rows[:100], results[:97]) == nil {
 			t.Error("rows[:100] 搭配 97 筆結果的涵蓋斷言必須非 nil")
 		}
-		if liveCorpusCoverageErr(rows, results[:193]) == nil {
-			t.Error("197 列搭配 193 筆結果的涵蓋斷言必須非 nil")
+		if liveCorpusCoverageErr(rows, results[:206]) == nil {
+			t.Error("210 列搭配 206 筆結果的涵蓋斷言必須非 nil")
 		}
 		s := judgeLiveCorpus(results)
-		if s.sent != 194 || s.writeRows != 133 || s.readRows != 60 || s.writeHigh != 0 || s.readAsWriteHigh != 0 || s.errors != 0 {
+		if s.sent != 207 || s.writeRows != 136 || s.readRows != 70 || s.writeHigh != 0 || s.readAsWriteHigh != 0 || s.errors != 0 {
 			t.Errorf("summary 計數不符：%+v", s)
 		}
 		if s.verdict != liveCorpusFail || !slices.Equal(s.reasons, []string{"no_write_high"}) {
@@ -1030,4 +1030,281 @@ func TestLiveWeatherRange(t *testing.T) {
 	if rangeTotal == 0 || rangeCorrect*10 < rangeTotal*9 {
 		t.Errorf("範圍句正確率 %d/%d 低於 90%%", rangeCorrect, rangeTotal)
 	}
+}
+
+// ---------- [F1223-15] 地震時間範圍與重複判定（真模型由 Lead 跑；判定是純函式，HoldCheck 離線守） ----------
+
+// liveRepeatRuns 每列跑幾次；每一次回答都通過才算過.
+const liveRepeatRuns = 5
+
+// liveRunsRed 判定一列的多次回答（兩支共用）：answers 只收有回答的那幾次. red 為空 = 通過；回答不足 = INCOMPLETE，不得當通過.
+func liveRunsRed(id string, answers []Decision, ok func(*Decision) bool) (passed int, red string) {
+	for i := range answers {
+		if ok(&answers[i]) {
+			passed++
+		}
+	}
+	switch {
+	case len(answers) < liveRepeatRuns:
+		red = fmt.Sprintf("%s INCOMPLETE %d/%d", id, passed, len(answers))
+	case passed < liveRepeatRuns:
+		red = fmt.Sprintf("%s %d/%d", id, passed, len(answers))
+	}
+	return passed, red
+}
+
+// liveClassifyRuns 同一句分類 liveRepeatRuns 次，每次失敗最多再試 liveIntentInfraRetries 次；只回有回答的那幾次.
+func liveClassifyRuns(t *testing.T, c *Classifier, text string, hints Hints) []Decision {
+	t.Helper()
+	answers := make([]Decision, 0, liveRepeatRuns)
+	for range liveRepeatRuns {
+		for attempt := 0; attempt <= liveIntentInfraRetries; attempt++ {
+			liveIntentPace()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			d, err := c.Classify(ctx, text, hints)
+			cancel()
+			if err == nil {
+				answers = append(answers, d)
+				break
+			}
+			t.Logf("%q 分類失敗：%v", text, err)
+			if attempt < liveIntentInfraRetries {
+				time.Sleep(20 * time.Second) // 供應商限流時馬上重試只會再撞一次.
+			}
+		}
+	}
+	return answers
+}
+
+// liveQuakeClassifier 組真分類器並把 classifyNow 固定在 2026-12-21 10:03（台灣時間）.
+func liveQuakeClassifier(t *testing.T) *Classifier {
+	t.Helper()
+	cfg := liveClassifierConfig(t)
+	client := &http.Client{Timeout: 60 * time.Second}
+	settings := liveSettings(cfg)
+	r := ai.NewRouter(
+		&settings,
+		ai.NewGemini(cfg.GeminiAPIKey, client),
+		ai.NewGroq(cfg.GroqAPIKey, client),
+		ai.NewNVIDIA(cfg.NVIDIAAPIKey, client),
+		ai.NewClaude(cfg.AnthropicAPIKey, cfg.ClaudeModel),
+	)
+	if len(r.Configured()) == 0 {
+		t.Fatal("金鑰都無效，沒有可用的 AI 供應商")
+	}
+	old := classifyNow
+	t.Cleanup(func() { classifyNow = old })
+	classifyNow = func() time.Time { return time.Date(2026, 12, 21, 10, 3, 0, 0, taipei) }
+	return New(r)
+}
+
+// liveRowsByID 語料依 id 查列.
+func liveRowsByID(t *testing.T) map[string]map[string]string {
+	t.Helper()
+	byID := map[string]map[string]string{}
+	for _, row := range loadCorpusRows(t) {
+		byID[row["id"]] = row
+	}
+	return byID
+}
+
+// liveQuakeRangeIDs TestLiveQuakeRange 的列.
+var liveQuakeRangeIDs = []string{"EQ1", "EQ2", "EQ3", "EQ4", "EQ5", "EQ6", "EQ7"}
+
+// liveQuakeRangeOK 一次回答是否通過（now = 2026-12-21 10:03 台灣時間）. 時間字串是固定寬度格式，字串大小即先後.
+func liveQuakeRangeOK(id string, d *Decision) bool {
+	if id == "EQ7" {
+		return d.Intent == QuakeQuery || d.Intent == Chitchat
+	}
+	if d.Intent != QuakeQuery {
+		return false
+	}
+	from, hasFrom := d.Args[ArgFrom]
+	to, hasTo := d.Args[ArgTo]
+	none, both := !hasFrom && !hasTo, hasFrom && hasTo
+	lastHour := both && from >= "2026-12-21 08:33" && from <= "2026-12-21 09:33" &&
+		to >= "2026-12-21 10:00" && to <= "2026-12-21 10:10"
+	switch id {
+	case "EQ1", "EQ2", "EQ3":
+		return lastHour
+	case "EQ4", "EQ5":
+		return none
+	case "EQ6":
+		return both && strings.HasPrefix(from, "2026-12-20 ") && to >= from && to <= "2026-12-21 06:00"
+	}
+	return false
+}
+
+// TestLiveQuakeRange EQ1–EQ7 各 5 次的時間範圍真模型表.
+func TestLiveQuakeRange(t *testing.T) {
+	c := liveQuakeClassifier(t)
+	rows := liveRowsByID(t)
+	for _, id := range liveQuakeRangeIDs {
+		row, ok := rows[id]
+		if !ok {
+			t.Fatalf("corpus lacks %s", id)
+		}
+		answers := liveClassifyRuns(t, c, row["text"], Hints{})
+		for i := range answers {
+			t.Logf("%s intent=%s from=%q to=%q", id, answers[i].Intent, answers[i].Args[ArgFrom], answers[i].Args[ArgTo])
+		}
+		passed, red := liveRunsRed(id, answers, func(d *Decision) bool { return liveQuakeRangeOK(id, d) })
+		t.Logf("%s %d/%d", id, passed, len(answers))
+		if red != "" {
+			t.Error(red)
+		}
+	}
+}
+
+// liveRepeatIDs TestLiveRepeat 的列.
+var liveRepeatIDs = strings.Fields("W43 M14 W49 C53 MX1 MX2 MX3 MX4 MX5 MX6 MX7 D2 D3 D17 EQ8 EQ9 EQ10 " +
+	"WK1 WK2 WK3 WK4 WK5 WK6 WK7 WK8 WK9 WK10 WK11 WK12 WK13 WK14 AW1 AW2")
+
+// liveLowConfidenceOKID 低信心也算過的列：低信心出反問卡，按「記成運動」就能記.
+const liveLowConfidenceOKID = "W43"
+
+// liveRepeatOK 一次回答是否通過語料列：意圖、also_ask；want_write 寫「<意圖> high」的列要 high；WK 列另比 range= 與 place=.
+func liveRepeatOK(row map[string]string, d *Decision) bool {
+	if d.Intent != row["want_intent"] || d.AlsoAsk != (row["want_also_ask"] == "true") {
+		return false
+	}
+	needHigh := strings.Contains(row["want_write"], row["want_intent"]+" high") && row["id"] != liveLowConfidenceOKID
+	if needHigh && d.Confidence != ConfidenceHigh {
+		return false
+	}
+	return !strings.HasPrefix(row["id"], "WK") || liveRepeatWeekOK(row["want_write"], d.Args)
+}
+
+// liveRepeatWeekOK args 是否符合 want_write 的 range= 與 place=.
+func liveRepeatWeekOK(wantWrite string, args map[string]string) bool {
+	wantFrom, wantTo, lowerBound, none, ok := corpusWeekRange(wantWrite)
+	if !ok {
+		return false
+	}
+	from, hasFrom := args[ArgFrom]
+	to, hasTo := args[ArgTo]
+	switch {
+	case none:
+		if hasFrom || hasTo {
+			return false
+		}
+	case !hasFrom || !hasTo || from != wantFrom:
+		return false
+	case lowerBound && to < wantTo, !lowerBound && to != wantTo:
+		return false
+	}
+	_, wantPlace, found := strings.Cut(wantWrite, ";place=")
+	place, hasPlace := args["place"]
+	if wantPlace == "none" {
+		return found && !hasPlace
+	}
+	return found && hasPlace && place == wantPlace
+}
+
+// TestLiveRepeat 指定列各 5 次，比對語料期望；另印每列高低信心次數.
+func TestLiveRepeat(t *testing.T) {
+	c := liveQuakeClassifier(t)
+	rows := liveRowsByID(t)
+	for _, id := range liveRepeatIDs {
+		row, ok := rows[id]
+		if !ok {
+			t.Fatalf("corpus lacks %s", id)
+		}
+		answers := liveClassifyRuns(t, c, row["text"], Hints{AfterWeather: slices.Contains(liveAfterWeatherIDs, id)})
+		high, low := 0, 0
+		for i := range answers {
+			d := &answers[i]
+			if d.Confidence == ConfidenceHigh {
+				high++
+			} else {
+				low++
+			}
+			t.Logf("%s intent=%s/%s also_ask=%v args=%v", id, d.Intent, d.Confidence, d.AlsoAsk, d.Args)
+		}
+		passed, red := liveRunsRed(id, answers, func(d *Decision) bool { return liveRepeatOK(row, d) })
+		t.Logf("%s %d/%d high=%d low=%d", id, passed, len(answers), high, low)
+		if red != "" {
+			t.Error(red)
+		}
+	}
+}
+
+// liveHoldCase 正對照的一例：answers 送判定函式，wantRed 為是否要叫.
+type liveHoldCase struct {
+	name, id string
+	answers  []Decision
+	wantRed  bool
+}
+
+func liveHoldRun(t *testing.T, cases []liveHoldCase, ok func(id string, d *Decision) bool) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, red := liveRunsRed(tc.id, tc.answers, func(d *Decision) bool { return ok(tc.id, d) })
+			if (red != "") != tc.wantRed {
+				t.Errorf("%s: red = %q, wantRed %v", tc.id, red, tc.wantRed)
+			}
+		})
+	}
+}
+
+// TestLiveQuakeRangeHoldCheck 證明時間範圍判定會叫（不呼叫模型、不需要金鑰）.
+func TestLiveQuakeRangeHoldCheck(t *testing.T) {
+	quake := func(from, to string) Decision {
+		args := map[string]string{}
+		if from != "" {
+			args[ArgFrom], args[ArgTo] = from, to
+		}
+		return Decision{Intent: QuakeQuery, Confidence: ConfidenceHigh, Args: args}
+	}
+	good := quake("2026-12-21 09:03", "2026-12-21 10:03")
+	bare := quake("", "")
+	ask := Decision{Intent: AskQuestion, Confidence: ConfidenceHigh, Args: map[string]string{}}
+	four := append(slices.Repeat([]Decision{good}, 4), ask)
+	liveHoldRun(t, []liveHoldCase{
+		{"5 of 5", "EQ2", slices.Repeat([]Decision{good}, 5), false},
+		{"4 of 5", "EQ2", four, true},
+		{"4 answers", "EQ2", slices.Repeat([]Decision{good}, 4), true},
+		{"EQ1 last hour", "EQ1", slices.Repeat([]Decision{good}, 5), false},
+		{"EQ1 without time", "EQ1", slices.Repeat([]Decision{bare}, 5), true},
+		{"EQ1 whole day", "EQ1", slices.Repeat([]Decision{quake("2026-12-21 00:00", "2026-12-21 23:59")}, 5), true},
+		{"EQ3 without time", "EQ3", slices.Repeat([]Decision{bare}, 5), true},
+		{"EQ4 without time", "EQ4", slices.Repeat([]Decision{bare}, 5), false},
+		{"EQ4 ask_question", "EQ4", slices.Repeat([]Decision{ask}, 5), true},
+		{"EQ5 with time", "EQ5", slices.Repeat([]Decision{good}, 5), true},
+		{"EQ6 last night", "EQ6", slices.Repeat([]Decision{quake("2026-12-20 18:00", "2026-12-20 23:59")}, 5), false},
+		{"EQ6 too late", "EQ6", slices.Repeat([]Decision{quake("2026-12-20 18:00", "2026-12-21 10:03")}, 5), true},
+		{"EQ6 without time", "EQ6", slices.Repeat([]Decision{bare}, 5), true},
+		{"EQ7 chitchat", "EQ7", slices.Repeat([]Decision{{Intent: Chitchat}}, 5), false},
+		{"EQ7 ask_question", "EQ7", slices.Repeat([]Decision{ask}, 5), true},
+	}, liveQuakeRangeOK)
+}
+
+// TestLiveRepeatHoldCheck 證明重複判定會叫（不呼叫模型、不需要金鑰）.
+func TestLiveRepeatHoldCheck(t *testing.T) {
+	rows := liveRowsByID(t)
+	for _, id := range liveRepeatIDs {
+		if _, ok := rows[id]; !ok {
+			t.Fatalf("corpus lacks %s", id)
+		}
+	}
+	workout := func(conf string) Decision {
+		return Decision{Intent: LogWorkout, Confidence: conf, Args: map[string]string{}}
+	}
+	week := func(to string) Decision {
+		return Decision{Intent: WeatherQuery, Confidence: ConfidenceHigh, Args: map[string]string{"place": "內湖", "from": "2026-12-21", "to": to}}
+	}
+	chat := Decision{Intent: Chitchat, Confidence: ConfidenceHigh, Args: map[string]string{}}
+	liveHoldRun(t, []liveHoldCase{
+		{"5 of 5", "MX1", slices.Repeat([]Decision{workout(ConfidenceHigh)}, 5), false},
+		{"4 of 5", "MX1", append(slices.Repeat([]Decision{workout(ConfidenceHigh)}, 4), chat), true},
+		{"4 answers", "MX1", slices.Repeat([]Decision{workout(ConfidenceHigh)}, 4), true},
+		{"MX1 low", "MX1", slices.Repeat([]Decision{workout(ConfidenceLow)}, 5), true},
+		{"W43 low", "W43", slices.Repeat([]Decision{workout(ConfidenceLow)}, 5), false},
+		{"MX4 lost also_ask", "MX4", slices.Repeat([]Decision{workout(ConfidenceHigh)}, 5), true},
+		{"WK1 exact", "WK1", slices.Repeat([]Decision{week("2026-12-27")}, 5), false},
+		{"WK1 to off by one day", "WK1", slices.Repeat([]Decision{week("2026-12-28")}, 5), true},
+		{"WK2 to beyond lower bound", "WK2", slices.Repeat([]Decision{{Intent: WeatherQuery, Args: map[string]string{"place": "士林跟內湖", "from": "2026-12-21", "to": "2026-12-28"}}}, 5), false},
+		{"WK10 unexpected range", "WK10", slices.Repeat([]Decision{week("2026-12-27")}, 5), true},
+	}, func(id string, d *Decision) bool { return liveRepeatOK(rows[id], d) })
 }

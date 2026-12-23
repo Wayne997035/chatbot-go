@@ -8,6 +8,7 @@ import (
 	"chatbot-go/internal/redact"
 	"chatbot-go/internal/region"
 	"chatbot-go/internal/storage/database/alertsub"
+	"chatbot-go/internal/storage/database/quakereport"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -73,6 +74,9 @@ type Checker struct {
 	// [F30-42] trigger 新地震觸發海嘯的本地去重（Redis 為 nil 或出錯時的備援）.
 	trigger *localcache.Cache[struct{}]
 
+	reports      quakereport.Writer // [F1223-05] nil = 不存檔，行為與沒有這個功能時相同
+	storeTimeout time.Duration      // 一次存檔（寫入與更新新鮮度）的時間上限
+
 	coldMu   sync.Mutex
 	coldNext time.Time // 下次可以抓低溫明細的時間；抓失敗會清掉，下一輪重抓
 }
@@ -93,6 +97,7 @@ func NewChecker(
 		now:          time.Now,
 		rdb:          redisClient,
 		trigger:      localcache.NewNoEvict[struct{}]("alert-tsunami-trigger", maxAlertAge, tsunamiTriggerWarnAbove),
+		storeTimeout: defaultStoreTimeout,
 	}
 }
 
@@ -149,35 +154,26 @@ func (c *Checker) CheckWarnings(ctx context.Context) error {
 }
 
 // CheckEarthquakes [F30-42] 地震排程：每輪抓最新幾筆、由舊到新處理；抓到新地震順便查一次海嘯.
-// [F24-99] 沒有人開啟地震海嘯通知就不呼叫氣象署；查訂閱失敗也不呼叫.
+// [F24-99] 沒有設存檔端時，沒有人開啟地震海嘯通知就不呼叫氣象署；查訂閱失敗也不呼叫.
+// [F1223-05] 有設存檔端時一律抓、存；查訂閱失敗視為沒有人要推，錯誤併進回傳.
 func (c *Checker) CheckEarthquakes(ctx context.Context) error {
-	subs, err := c.quakeSubscribers(ctx)
-	if err != nil || len(subs) == 0 {
-		return err
+	subs, lookupErr := c.quakeSubscribers(ctx)
+	if c.reports == nil && (lookupErr != nil || len(subs) == 0) {
+		return lookupErr
 	}
-	triggerTsunami, err := c.checkEarthquakes(ctx, subs)
-	var errs []error
-	if err != nil {
-		errs = append(errs, fmt.Errorf("earthquakes: %w", err))
-	}
-	if triggerTsunami {
-		if err := c.checkTsunamiWarnings(ctx, subs); err != nil {
-			errs = append(errs, fmt.Errorf("tsunami warnings: %w", err))
-		}
-	}
-	return errors.Join(errs...)
+	return errors.Join(lookupErr, c.checkEarthquakes(ctx, subs))
 }
 
-// CheckTsunami [F30-41] 海嘯排程.
+// CheckTsunami [F30-41] 海嘯排程；[F1223-05] 抓不抓的條件與 CheckEarthquakes 相同.
 func (c *Checker) CheckTsunami(ctx context.Context) error {
-	subs, err := c.quakeSubscribers(ctx)
-	if err != nil || len(subs) == 0 {
-		return err
+	subs, lookupErr := c.quakeSubscribers(ctx)
+	if c.reports == nil && (lookupErr != nil || len(subs) == 0) {
+		return lookupErr
 	}
 	if err := c.checkTsunamiWarnings(ctx, subs); err != nil {
-		return fmt.Errorf("tsunami warnings: %w", err)
+		return errors.Join(lookupErr, fmt.Errorf("tsunami warnings: %w", err))
 	}
-	return nil
+	return lookupErr
 }
 
 func (c *Checker) quakeSubscribers(ctx context.Context) ([]alertsub.AlertSubscription, error) {
@@ -424,16 +420,42 @@ func (d *capDetails) get(ctx context.Context, dataset string) (map[string][]capN
 	return m, true
 }
 
-// checkEarthquakes [F30-42] 回傳「這輪有新地震該順便查海嘯」.
-func (c *Checker) checkEarthquakes(ctx context.Context, subs []alertsub.AlertSubscription) (bool, error) {
+// checkEarthquakes [F30-42] 抓地震 → 推播 → 存檔，並決定要不要順便查海嘯（一輪最多一次）.
+// [F1223-07] 推播在前、存檔在後：存檔失敗或很慢都不影響推播.
+func (c *Checker) checkEarthquakes(ctx context.Context, subs []alertsub.AlertSubscription) error {
 	limit := c.cfg.CWASettings().EarthquakeLimit
 	resp, err := FetchEarthquakes(ctx, c.client(), c.cfg.Alert.EarthquakeDataset, limit)
 	if err != nil {
-		return false, fmt.Errorf("fetch: %w", err)
+		return fmt.Errorf("earthquakes: fetch: %w", err)
 	}
 
-	triggerTsunami := false
-	for _, eq := range newestQuakes(resp.Records.Earthquake, limit) {
+	trigger, unpushed := c.pushEarthquakes(ctx, newestQuakes(resp.Records.Earthquake, limit), subs)
+	var errs []error
+	checkTsunami := func() {
+		if err := c.checkTsunamiWarnings(ctx, subs); err != nil {
+			errs = append(errs, fmt.Errorf("tsunami warnings: %w", err))
+		}
+	}
+	if trigger {
+		checkTsunami()
+	}
+	added, err := c.storeEarthquakes(ctx, resp.Records.Earthquake)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("earthquakes: %w", err))
+	}
+	// [F1223-08] 沒推給任何人的新地震也查一次海嘯；這條不佔觸發鍵，之後有人收到這則時仍會再查並推播.
+	if !trigger && slices.ContainsFunc(unpushed, func(key string) bool { return added[key] }) {
+		checkTsunami()
+	}
+	return errors.Join(errs...)
+}
+
+// pushEarthquakes 逐筆推播. trigger：有地震新佔到收件人、且是第一次為它查海嘯；
+// unpushed：沒過舊、但這輪沒有佔到任何收件人的地震鍵.
+func (c *Checker) pushEarthquakes(
+	ctx context.Context, quakes []models.CWAEarthquake, subs []alertsub.AlertSubscription,
+) (trigger bool, unpushed []string) {
+	for _, eq := range quakes {
 		if c.tooOld("earthquake", eq.EarthquakeInfo.OriginTime) {
 			continue
 		}
@@ -447,13 +469,14 @@ func (c *Checker) checkEarthquakes(ctx context.Context, subs []alertsub.AlertSub
 			eq.ReportContent,
 		)
 
-		// 這則地震這輪有新佔到收件人、且是第一次為它查海嘯，才觸發（一輪最多一次由呼叫端保證）.
-		if c.deliver(ctx, "earthquake", strconv.Itoa(eq.EarthquakeNo), msg, subs) > 0 && c.claimTsunamiTrigger(ctx, eq.EarthquakeNo) {
-			triggerTsunami = true
+		switch {
+		case c.deliver(ctx, "earthquake", strconv.Itoa(eq.EarthquakeNo), msg, subs) == 0:
+			unpushed = append(unpushed, earthquakeKey(eq.EarthquakeNo))
+		case c.claimTsunamiTrigger(ctx, eq.EarthquakeNo):
+			trigger = true
 		}
 	}
-
-	return triggerTsunami, nil
+	return trigger, unpushed
 }
 
 // claimTsunamiTrigger [F30-42] 每個地震編號最多觸發一次海嘯檢查：Redis SET NX（3 小時）；Redis 為 nil 或出錯退本地記憶體.
@@ -531,7 +554,9 @@ func (c *Checker) checkTsunamiWarnings(ctx context.Context, subs []alertsub.Aler
 		c.deliver(ctx, "tsunami", fmt.Sprintf("%d_%s", t.TsunamiNo, t.ReportNo), msg, subs)
 	}
 
-	return nil
+	// [F1223-07] 全部推完才存；回應裡的每一筆都存，含綠色（解除）.
+	_, err = c.storeTsunamis(ctx, resp.Records.Tsunami)
+	return err
 }
 
 // tsunamiFormat 海嘯推播樣板;避難指示、震央、規模排在內文後面.

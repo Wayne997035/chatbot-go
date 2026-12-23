@@ -56,7 +56,10 @@ func workoutDayAt(text string, now time.Time) (int, fitness.DayStatus) {
 func workoutDone(text string, now time.Time) (string, bool) {
 	done, cut := fitness.DonePart(text, now)
 	if before, ok := fitness.SplitAtWeekNote(done, now); ok && fitness.HasRecordSignal(before) {
-		return before, true // [F1215-52] 「今天跑步30分鐘 下週三跑5公里 明天休息」：明天切完，前段裡的下週附註照樣切
+		done, cut = before, true // [F1215-52] 「今天跑步30分鐘 下週三跑5公里 明天休息」：明天切完，前段裡的下週附註照樣切
+	}
+	if before, ok := workoutBeforeAsk(done); ok {
+		return before, true
 	}
 	return done, cut
 }
@@ -73,6 +76,9 @@ func mealDonePart(text string, now time.Time) (string, bool) {
 	// 句中「下週X」附註（[F1215-52] 含明天切完的前段裡那個）：前面那段自己像一餐才切（「午餐吃了牛肉麵 下週再吃」）
 	if wb, ok := fitness.SplitAtWeekNote(done, now); ok && nutrition.HasMealContent(wb) {
 		done, cut = wb, true
+	}
+	if before, ok := mealBeforeAsk(done); ok {
+		done = before
 	}
 	return done, nutrition.LooksLikePlan(done) || (cut && !nutrition.HasMealContent(done))
 }

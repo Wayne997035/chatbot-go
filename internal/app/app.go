@@ -73,6 +73,7 @@ type app struct {
 	weatherHandler   *weather.WeatherHandler
 	weatherScheduler *weather.Scheduler
 	alertScheduler   *alert.Scheduler
+	alertChecker     *alert.Checker
 	// cwaLedger 氣象署用量記帳與額度判斷（警報端與預報端共用同一份；F30-37）.
 	cwaLedger *cwa.Ledger
 	// taipei 氣象署排程用的 Asia/Taipei；載入失敗為 nil（所有氣象署排程都不註冊）.
@@ -141,6 +142,7 @@ func build(cfg *config.Config, db *mongo.Database, redisClient *redis.Client) (*
 		WithStrength(newStrengthParser(aiRouter).WithTimeout(cfg.Limits.Settings().StrengthAITimeout)). // [F1203-24] nil 安全
 		WithLimits(limitsOf(&cfg.Limits)).
 		WithWeekAnalysis(newWeekCompleter(aiRouter)). // [F1221-06] nil 安全
+		WithQuakeReports(repos.QuakeReport).          // [F1223-20] 問答讀排程存好的報告
 		WithAssistant(helper, locations).WithIntent(classify).
 		WithRecordEdit(pendingedit.Select(redisClient, repos.PendingEdit)) // [F33-25] 啟動時依 Redis 有沒有連上選暫存後端
 	if cfg.LIFF.Enabled() {
@@ -159,7 +161,8 @@ func build(cfg *config.Config, db *mongo.Database, redisClient *redis.Client) (*
 	alertChecker := alert.NewChecker(repos.AlertSub, lineClient, redisClient, cfg).
 		WithCWAClient(cwa.NewClient(cwa.ClientOptions{
 			BaseURL: cfg.Weather.CWABaseURL, AuthKey: cfg.Weather.CWAAuthKey, AttemptTimeout: cwa.AlertAttemptTimeout,
-		}, cwaLedger, &cwaSettings))
+		}, cwaLedger, &cwaSettings)).
+		WithReportStore(repos.QuakeReport) // [F1223-05] 不論有沒有訂閱者都抓並存
 	// [F241-11][F241-12] 刪除資料時清警報推播紀錄；推播前查刪除標記（標記由 webhook 擁有，這裡借用）.
 	webhookHandler.WithAlertHistory(alertChecker)
 	alertChecker.WithErasureCheck(webhookHandler)
@@ -213,6 +216,7 @@ func build(cfg *config.Config, db *mongo.Database, redisClient *redis.Client) (*
 		weatherHandler:   handlers.Weather,
 		weatherScheduler: weatherScheduler,
 		alertScheduler:   alertScheduler,
+		alertChecker:     alertChecker,
 		cwaLedger:        cwaLedger,
 		taipei:           taipei,
 	}, nil

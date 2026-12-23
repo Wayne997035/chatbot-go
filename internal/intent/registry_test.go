@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // aiT1Raw 組一筆「欄位全給」的模型輸出；args 是 JSON 物件字面量.
@@ -328,6 +329,62 @@ func TestValidDate(t *testing.T) {
 		t.Run(tt.val, func(t *testing.T) {
 			if got := validDate(tt.val, ""); got != tt.want {
 				t.Errorf("validDate(%q) = %v, want %v", tt.val, got, tt.want)
+			}
+		})
+	}
+}
+
+// describeOf 取註冊表內某意圖的說明.
+func describeOf(t *testing.T, name string) string {
+	t.Helper()
+	spec, ok := lookup(name)
+	if !ok {
+		t.Fatalf("intent %q is not registered", name)
+	}
+	return spec.Describe
+}
+
+// [F1223-13] TestQuakeDescribeTeachesRange quake_query 的說明教模型用 from、to 表示時間，並分得出知識問題與開關通知.
+func TestQuakeDescribeTeachesRange(t *testing.T) {
+	d := describeOf(t, QuakeQuery)
+	for _, want := range []string{"args.from", "args.to", "一小時前", "ask_question", "quake_on"} {
+		if !strings.Contains(d, want) {
+			t.Errorf("quake_query Describe lacks %q: %q", want, d)
+		}
+	}
+}
+
+// [F1223-13] TestNewDescribesHaveNoCorpusSentence 本次動到的兩個說明不得含語料原句（4 字以上），否則真模型量到的是背題.
+func TestNewDescribesHaveNoCorpusSentence(t *testing.T) {
+	rows := loadCorpusRows(t)
+	for _, name := range []string{QuakeQuery, LogWorkout} {
+		d := describeOf(t, name)
+		for _, r := range rows {
+			if utf8.RuneCountInString(r["text"]) >= 4 && strings.Contains(d, r["text"]) {
+				t.Errorf("%s Describe contains corpus row %s text %q", name, r["id"], r["text"])
+			}
+		}
+	}
+}
+
+// [F1223-13] TestDescribesPinned 兩個說明的整句字面副本：改一個字就要回來看真模型結果.
+func TestDescribesPinned(t *testing.T) {
+	tests := []struct{ name, want string }{
+		{
+			QuakeQuery,
+			"想知道地震或海嘯實際發生的情況（有沒有發生、最近有沒有、規模、震央）；" +
+				"只說一句有地震、地震了、剛剛在搖，沒有問號也算，是想確認剛剛有沒有發生，不是閒聊，也不是無法判斷；args.from、args.to 填想查的台灣時間（YYYY-MM-DD HH:MM，兩個一起給），照日期對照與現在時刻抄，不要自己推算：「剛剛」「剛才」，以及只說一句有地震、地震了這種沒寫時間的短句，都填一小時前到現在；指某一天就是那天 00:00 到 23:59；問「最近」或其他沒提時間的問句才不填；句中地名不用填。問地震知識、防災、地震對交通的影響是 ask_question；要開關通知是 quake_on 或 quake_off",
+		},
+		{
+			LogWorkout,
+			"使用者說自己已經做了運動（含重訓），或要記運動；問句、打算要做（還沒做）、日期還沒到的（明天、後天、下週的運動，就算寫了重量、次數或時間）都不是；同一句也說了已經做完的（例如「今天…，明天再…」），照記（同時在問就把 also_ask 填 true）；整句只是在問的不算" +
+				"；叫你記、或講出動作加重量或次數，而沒有問句、打算、未來時間的，也是要記運動",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := describeOf(t, tt.name); got != tt.want {
+				t.Errorf("%s Describe = %q, want %q", tt.name, got, tt.want)
 			}
 		})
 	}
