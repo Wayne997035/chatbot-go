@@ -41,7 +41,7 @@ func quakeQueryName(q *quakereport.Query) string {
 	return "all"
 }
 
-func (r *quakeFakeReader) Find(ctx context.Context, q quakereport.Query) (quakereport.Page, error) {
+func (r *quakeFakeReader) Find(ctx context.Context, q quakereport.Query) (quakereport.Page, error) { //nolint:gocritic // 介面 quakereport.Reader 規定 Query 傳值，改指標就不滿足介面.
 	r.calls++
 	r.queries = append(r.queries, q)
 	if r.block {
