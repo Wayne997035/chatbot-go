@@ -381,18 +381,27 @@ func TestFetchedAtMarkedOnlyAfterSave(t *testing.T) {
 	}))
 	t.Cleanup(failing.Close)
 
+	bad, good := quakeSpec{no: 115001, origin: "bad time"}, quakeSpec{no: 115002, origin: tenMinutesAgo}
 	for _, tc := range []struct {
 		name    string
 		baseURL string // 空字串用假氣象署
+		quakes  []quakeSpec
 		want    int
+		stored  int
 		wantErr bool
 	}{
 		{name: "empty response", want: 1},
 		{name: "weather bureau returns 500", baseURL: failing.URL, want: 0, wantErr: true},
+		{name: "only an unparsable time", quakes: []quakeSpec{bad}, want: 0},
+		{name: "one unparsable time among good ones", quakes: []quakeSpec{bad, good}, want: 0, stored: 1},
+		{name: "only a report past the retention", quakes: []quakeSpec{{no: 115001, origin: "2026-10-02 20:00:00"}}, want: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := newReportStore()
-			c := newFeedChecker(t, newRouteFeed(t), &fakeSubs{}, newNotifier(), func(cfg *config.Config) {
+			s, f := newReportStore(), newRouteFeed(t)
+			if tc.quakes != nil {
+				f.set(quakeDS, quakeBody(tc.quakes...))
+			}
+			c := newFeedChecker(t, f, &fakeSubs{}, newNotifier(), func(cfg *config.Config) {
 				if tc.baseURL != "" {
 					cfg.Weather.CWABaseURL = tc.baseURL
 				}
@@ -406,8 +415,20 @@ func TestFetchedAtMarkedOnlyAfterSave(t *testing.T) {
 			if got := s.marked(quakereport.KindEarthquake); got != tc.want {
 				t.Errorf("MarkFetched(earthquake) calls = %d, want %d", got, tc.want)
 			}
+			if s.count() != tc.stored {
+				t.Errorf("stored = %d, want %d", s.count(), tc.stored)
+			}
 		})
 	}
+
+	t.Run("tsunami with an unparsable time", func(t *testing.T) {
+		s, f := newReportStore(), newRouteFeed(t)
+		f.set(tsunamiDS, tsunamiBody(tsunamiSpec{no: 7, reportNo: "1", color: "黃色", origin: "bad time"}))
+		mustCheck(t, newStoreChecker(t, f, &fakeSubs{}, newNotifier(), s).CheckTsunami)
+		if got := s.marked(quakereport.KindTsunami); got != 0 {
+			t.Errorf("MarkFetched(tsunami) calls = %d, want 0", got)
+		}
+	})
 }
 
 // [F1223-08] 沒有訂閱者時，新存的地震也順查一次海嘯；過舊的不查.

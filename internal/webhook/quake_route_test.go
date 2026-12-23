@@ -66,8 +66,8 @@ func TestQuakeRoute(t *testing.T) {
 				t.Errorf("%s query = %+v, want from %v to %v limit 5", kind, q, from, to)
 			}
 		}
-		if q, ok := seen["tsunami"]; !ok || !q.From.IsZero() || !q.To.IsZero() || q.Limit != 10 {
-			t.Errorf("tsunami query = %+v (seen %v), want no time range and limit 10", q, ok)
+		if q, ok := seen["tsunami"]; !ok || !q.From.IsZero() || !q.To.IsZero() || q.Limit != 0 {
+			t.Errorf("tsunami query = %+v (seen %v), want no time range and no limit", q, ok)
 		}
 	})
 

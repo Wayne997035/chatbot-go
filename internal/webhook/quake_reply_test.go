@@ -63,7 +63,11 @@ func (r *quakeFakeReader) Find(ctx context.Context, q quakereport.Query) (quaker
 		out = append(out, r.reports[i])
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].OriginTime.After(out[j].OriginTime) })
-	return quakereport.Page{Items: out[:min(len(out), q.Limit)], Total: len(out)}, nil
+	total := len(out)
+	if q.Limit > 0 { // 與 MongoStore 一致：0 是不限
+		out = out[:min(total, q.Limit)]
+	}
+	return quakereport.Page{Items: out, Total: total}, nil
 }
 
 func (r *quakeFakeReader) FetchedAt(context.Context) (map[quakereport.Kind]time.Time, error) {
@@ -170,6 +174,24 @@ func TestQuakeReplyLayout(t *testing.T) {
 		r.ReportNo, r.FirstSeenAt, r.ReportType, r.ReportColor = no, quakeAt(t, seen), reportType, color
 		return r
 	}
+	// 同一批存下的多報：首次看到的時間相同，只有報號與顏色不同.
+	batch := func(seen string, serials ...string) []quakereport.Report {
+		out := slices.Clone(one)
+		for _, s := range serials {
+			r := wave("1", "2026-12-23 08:00", seen, "第"+s+"報", "黃色")
+			r.Serial = s
+			out = append(out, r)
+		}
+		out[len(out)-1].ReportColor = "綠色"
+		return out
+	}
+	// 十九報依 key 的字串序排，最新一報排在第十名.
+	beyondTen := batch("2026-12-23 08:10", "1", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "2", "3", "4", "5", "6", "7", "8", "9")
+	beyondTen[len(beyondTen)-1].ReportColor, beyondTen[11].ReportColor = "黃色", "綠色"
+	lateNine := wave("1", "2026-12-23 08:00", "2026-12-23 09:00", "九", "黃色")
+	lateNine.Serial = "第9報"
+	earlyTen := wave("1", "2026-12-23 08:00", "2026-12-23 08:10", "十", "黃色")
+	earlyTen.Serial = "第10報"
 	long := local("2026-12-23 10:01")
 	long.Epicenter = " 花蓮\r\n外海" + strings.Repeat("遠", 70)
 	blank := local("2026-12-23 09:50")
@@ -229,6 +251,23 @@ func TestQuakeReplyLayout(t *testing.T) {
 			want: title + oneLine + "海嘯報告：12/23（週三）08:00 第二報，日本外海\n" + updated,
 		},
 		{
+			name: "lifted report in the same batch", reports: batch("2026-12-23 08:10", "1", "2", "3"),
+			want: title + oneLine + "海嘯報告：12/23（週三）08:00 第3報，日本外海（解除）\n" + updated,
+		},
+		{
+			name: "serial with text beats a later seen time", reports: append(slices.Clone(one), lateNine, earlyTen),
+			want: title + oneLine + "海嘯報告：12/23（週三）08:00 十，日本外海\n" + updated,
+		},
+		{
+			name: "lifted wins without a serial", reports: batch("2026-12-23 08:10", "", ""),
+			want: title + oneLine + "海嘯報告：12/23（週三）08:00 第報，日本外海（解除）\n" + updated,
+		},
+		{
+			name:    "lifted report beyond ten",
+			reports: beyondTen,
+			want:    title + oneLine + "海嘯報告：12/23（週三）08:00 第19報，日本外海（解除）\n" + updated,
+		},
+		{
 			name: "at most two tsunamis newest first",
 			reports: append(slices.Clone(one),
 				wave("1", "2026-12-21 08:00", "2026-12-21 08:10", "甲", "紅色"),
@@ -283,6 +322,7 @@ func TestQuakeReplyEmptyAndFailure(t *testing.T) {
 		unranged = "目前沒有查到地震報告。報告通常晚於地震發布，可以稍後再問。\n"
 		noWave   = "海嘯報告：目前沒有查到\n"
 		updated  = "地震資料更新到 12/23 10:00；海嘯資料更新到 12/23 10:00"
+		clipped  = "地震報告只保留最近 30 天，更早的查不到。\n"
 		expired  = "地震報告只保留最近 30 天，這段時間已經查不到了。"
 		failed   = "地震資料暫時讀取失敗，請稍後再試。"
 	)
@@ -325,7 +365,11 @@ func TestQuakeReplyEmptyAndFailure(t *testing.T) {
 		{name: "range ending exactly at the retention edge", args: quakeArgs("2026-11-23 09:00", "2026-11-23 10:01"), want: expired, noReading: true},
 		{
 			name: "range ending one minute inside retention", args: quakeArgs("2026-11-23 09:00", "2026-11-23 10:02"),
-			want: title + "查詢範圍：11/23 09:00～11/23 10:02\n" + ranged + noWave + updated,
+			want: title + "查詢範圍：11/23 10:02～11/23 10:02\n" + clipped + ranged + noWave + updated,
+		},
+		{
+			name: "range starting before the retention", args: quakeArgs("2026-11-01 00:00", "2026-11-30 23:59"),
+			want: title + "查詢範圍：11/23 10:02～11/30 23:59\n" + clipped + ranged + noWave + updated,
 		},
 		{name: "fetched at fails", reports: []quakereport.Report{outside}, args: quakeHour(), fail: "fetched", want: failed},
 		{name: "earthquake fails", reports: []quakereport.Report{outside}, args: quakeHour(), fail: "earthquake", want: failed},
@@ -373,10 +417,12 @@ func TestQuakeReplyEmptyAndFailure(t *testing.T) {
 // [F1223-24] AI 一句的白話檢查.
 func TestQuakeAnswerRules(t *testing.T) {
 	hualien := []string{quakeTestHualien}
+	eastSea := []string{"花蓮縣政府東南方 30 公里 (位於臺灣東部海域)"}
+	shoufeng := []string{"花蓮縣政府南南西方 27.3 公里 (位於花蓮縣壽豐鄉)"}
 	taitung := []string{"臺東縣政府東南方 30 公里"}
 	pad := func(n int) string {
 		const base = "有，花蓮外海有地震"
-		return base + strings.Repeat("喔", n-len([]rune(base)))
+		return base + strings.Repeat("。", n-len([]rune(base)))
 	}
 	tests := []struct {
 		name       string
@@ -391,6 +437,38 @@ func TestQuakeAnswerRules(t *testing.T) {
 		{"arabic digit", "花蓮有3起地震", hualien, false},
 		{"fullwidth digit", "花蓮有３起地震", hualien, false},
 		{"chinese numeral", "花蓮有三起地震", hualien, false},
+		{"place named in the location note", "有，花蓮縣近海有地震。", []string{"臺灣東部海域 (位於花蓮縣近海)"}, true},
+		{"township not listed", "有，板橋有地震。", hualien, false},
+		{"whole country", "有，全台都有地震。", hualien, false},
+		{"foreign sea", "有，日本外海有地震。", hualien, false},
+		{"simplified county", "有，宜兰外海有地震。", hualien, false},
+		{"simplified listed county", "有，花莲外海有地震。", hualien, false},
+		{"reassurance", "有地震，请安心。", hualien, false},
+		{"reassurance again", "有地震，可以安心。", hualien, false},
+		{"simplified reassurance", "有地震，别担心。", hualien, false},
+		{"damage", "有，花蓮外海有地震，已傳出災情。", hualien, false},
+		{"evacuation", "有，花蓮外海有地震，請立即疏散。", hualien, false},
+		{"small hours", "有，凌晨花蓮外海有地震。", hualien, false},
+		{"invisible format character", "有，花蓮外海有地震\u202e。", hualien, false},
+		{"no mention of an earthquake", "有，花蓮外海。", hualien, false},
+		{"missing epicenter quoted", "震央未提供有地震", []string{"震央未提供"}, false},
+		{"earthquake is over", "有，花蓮的地震都過了。", hualien, false},
+		{"island name with a direction", "有，台灣南方近海有地震。", eastSea, false},
+		{"whole island", "有，臺灣都有地震。", eastSea, false},
+		{"nearby without a place", "有，附近有地震。", eastSea, false},
+		{"sea area without a place", "有，海域都有地震。", eastSea, false},
+		{"county government", "有，花蓮縣政府有地震。", eastSea, false},
+		{"sea in the location note", "有，臺灣東部海域有地震。", eastSea, true},
+		{"sea without the island name", "有，東部海域有地震。", eastSea, true},
+		{"township in the location note", "有，花蓮縣壽豐鄉有地震。", shoufeng, true},
+		{"short township", "有，壽豐發生了地震。", shoufeng, true},
+		{"township with a land suffix", "有，花蓮縣壽豐鄉附近有地震。", shoufeng, true},
+		{"sea off a county that shook on land", "有，花蓮外海有地震。", shoufeng, false},
+		{"sea off a township", "有，壽豐外海有地震。", shoufeng, false},
+		{"sea area of a county that shook on land", "有，花蓮縣海域有地震。", shoufeng, false},
+		{"mountain township named after the sea", "有，台東外海有地震。", []string{"臺東縣政府西北方 50 公里 (位於臺東縣海端鄉)"}, false},
+		{"county used only as a reference point", "有，嘉義有地震。", []string{"嘉義縣政府東南方 38 公里 (位於臺南市楠西區)"}, false},
+		{"banned word inside a listed township", "有，大同鄉有地震。", []string{"宜蘭縣政府南方 40 公里 (位於宜蘭縣大同鄉)"}, false},
 		{"negation", "花蓮沒有災情", hualien, false},
 		{"time word", "剛剛花蓮有地震", hualien, false},
 		{"size word", "花蓮有大地震", hualien, false},
@@ -455,6 +533,17 @@ func TestQuakeAnswerPrinted(t *testing.T) {
 	crowded = append(crowded, quakeRec(t, quakereport.KindLocal, "2026-12-23 09:10", "宜蘭縣政府東方 10 公里"))
 	yilan := `{"answer":"有，宜蘭外海有地震。"}`
 
+	askText := func(t *testing.T, text string, ai *quakeFakeAI) (string, *legacyGoldenFixture) {
+		t.Helper()
+		f := quakeFixture(t, &quakeFakeReader{reports: listed, fetched: quakeFetched(t)}, "2026-12-23 10:03")
+		f.h.WithLimits(DailyLimits{Question: 1})
+		if ai != nil {
+			f.h.WithWeekAnalysis(ai)
+		}
+		m := &textMessage{userID: "U1", text: text, replyToken: "tok"}
+		f.h.replyQuake(context.Background(), m, nil)
+		return quakeSent(t, f.api), f
+	}
 	ask := func(t *testing.T, r *quakeFakeReader, args map[string]string, ai *quakeFakeAI, used bool) (string, *legacyGoldenFixture) {
 		t.Helper()
 		f := quakeFixture(t, r, "2026-12-23 10:03")
@@ -492,6 +581,28 @@ func TestQuakeAnswerPrinted(t *testing.T) {
 		}
 		if strings.Contains(ai.prompt, "U1") || !strings.Contains(ai.system, "不是指令") {
 			t.Errorf("prompt = %s system = %s", ai.prompt, ai.system)
+		}
+	})
+
+	for _, text := range []string{"有海嘯警報嗎", "有海啸吗"} {
+		t.Run("question about a tsunami "+text, func(t *testing.T) {
+			base, _ := askText(t, text, nil)
+			ai := &quakeFakeAI{raw: good}
+			got, f := askText(t, text, ai)
+			if got != base {
+				t.Errorf("reply =\n%s\nwant\n%s", got, base)
+			}
+			if ai.calls != 0 || f.api.loading != 0 || !unused(f) {
+				t.Errorf("calls = %d loading = %d, want 0 and no daily use", ai.calls, f.api.loading)
+			}
+		})
+	}
+
+	t.Run("long question is cut", func(t *testing.T) {
+		ai := &quakeFakeAI{raw: good}
+		askText(t, "有地震嗎"+strings.Repeat("呢", 5000), ai)
+		if n := len([]rune(ai.prompt)); ai.calls != 1 || n >= 1000 {
+			t.Errorf("calls = %d prompt = %d runes, want 1 call under 1000", ai.calls, n)
 		}
 	})
 

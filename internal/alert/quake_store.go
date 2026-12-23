@@ -4,6 +4,7 @@ import (
 	"chatbot-go/internal/models"
 	"chatbot-go/internal/storage/database/quakereport"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -12,6 +13,12 @@ import (
 
 // defaultStoreTimeout 一次存檔的時間上限；寫入卡住只能吃掉這段時間.
 const defaultStoreTimeout = 10 * time.Second
+
+// 不存一筆報告的兩種原因.
+var (
+	errReportTime   = errors.New("unparsable report time")
+	errReportTooOld = errors.New("report older than the retention")
+)
 
 // WithReportStore [F1223-05] 設定地震與海嘯報告的存檔端；設了之後不論有沒有訂閱者都抓並存.
 func (c *Checker) WithReportStore(w quakereport.Writer) *Checker {
@@ -23,8 +30,11 @@ func (c *Checker) WithReportStore(w quakereport.Writer) *Checker {
 func (c *Checker) ReportStore() quakereport.Writer { return c.reports }
 
 // storeReports [F1223-07] 存一批報告，成功（含 0 筆）才更新新鮮度；回傳新增的 Key.
+// complete 為 false 代表這批有報告存不進去，新鮮度不更新，否則會把缺資料說成查無.
 // 更新新鮮度失敗時仍回傳新增集合，呼叫端照樣用它判斷海嘯順查.
-func (c *Checker) storeReports(ctx context.Context, kind quakereport.Kind, reports []quakereport.Report) (map[string]bool, error) {
+func (c *Checker) storeReports(
+	ctx context.Context, kind quakereport.Kind, reports []quakereport.Report, complete bool,
+) (map[string]bool, error) {
 	if c.reports == nil {
 		return nil, nil
 	}
@@ -38,6 +48,9 @@ func (c *Checker) storeReports(ctx context.Context, kind quakereport.Kind, repor
 	added := make(map[string]bool, len(keys))
 	for _, k := range keys {
 		added[k] = true
+	}
+	if !complete {
+		return added, nil
 	}
 	if err := c.reports.MarkFetched(ctx, kind, c.now()); err != nil {
 		return added, fmt.Errorf("store %s reports: mark fetched: %w", kind, err)
@@ -56,10 +69,12 @@ func (c *Checker) storeEarthquakes(ctx context.Context, list []models.CWAEarthqu
 		return nil, nil
 	}
 	reports := make([]quakereport.Report, 0, len(list))
+	complete := true
 	for i := range list {
 		eq := &list[i]
-		report, ok := c.newReport(quakereport.KindEarthquake, &eq.EarthquakeInfo)
-		if !ok {
+		report, err := c.newReport(quakereport.KindEarthquake, &eq.EarthquakeInfo)
+		if err != nil {
+			complete = complete && !errors.Is(err, errReportTime)
 			continue
 		}
 		report.Key = earthquakeKey(eq.EarthquakeNo)
@@ -68,7 +83,7 @@ func (c *Checker) storeEarthquakes(ctx context.Context, list []models.CWAEarthqu
 		report.Content = eq.ReportContent
 		reports = append(reports, report)
 	}
-	return c.storeReports(ctx, quakereport.KindEarthquake, reports)
+	return c.storeReports(ctx, quakereport.KindEarthquake, reports, complete)
 }
 
 // storeTsunamis [F1223-06] 同 storeEarthquakes；同一個 TsunamiNo 的每一報各存一筆.
@@ -77,10 +92,12 @@ func (c *Checker) storeTsunamis(ctx context.Context, list []models.CWATsunami) (
 		return nil, nil
 	}
 	reports := make([]quakereport.Report, 0, len(list))
+	complete := true
 	for i := range list {
 		t := &list[i]
-		report, ok := c.newReport(quakereport.KindTsunami, &t.EarthquakeInfo)
-		if !ok {
+		report, err := c.newReport(quakereport.KindTsunami, &t.EarthquakeInfo)
+		if err != nil {
+			complete = complete && !errors.Is(err, errReportTime)
 			continue
 		}
 		report.Key = "ts:" + strconv.Itoa(t.TsunamiNo) + ":" + t.ReportNo
@@ -91,20 +108,20 @@ func (c *Checker) storeTsunamis(ctx context.Context, list []models.CWATsunami) (
 		report.Content = t.ReportContent
 		reports = append(reports, report)
 	}
-	return c.storeReports(ctx, quakereport.KindTsunami, reports)
+	return c.storeReports(ctx, quakereport.KindTsunami, reports, complete)
 }
 
-// newReport [F1223-06] 填入兩種報告共用的欄位；發生時間解析不了或早於保留期的回 false（不存）.
-func (c *Checker) newReport(kind quakereport.Kind, info *models.CWAEarthquakeInfo) (quakereport.Report, bool) {
+// newReport [F1223-06] 填入兩種報告共用的欄位；發生時間解析不了回 errReportTime、早於保留期回 errReportTooOld（都不存）.
+func (c *Checker) newReport(kind quakereport.Kind, info *models.CWAEarthquakeInfo) (quakereport.Report, error) {
 	origin, ok := parseCWATime(info.OriginTime)
 	if !ok {
 		// [F1208-59] 氣象署原始字串寫進 log 前有長度上界.
 		slog.Warn("unparsable report time, not stored", "kind", kind, "value", boundedAlertID(info.OriginTime))
-		return quakereport.Report{}, false
+		return quakereport.Report{}, errReportTime
 	}
 	now := c.now()
 	if now.Sub(origin) > quakereport.Retention {
-		return quakereport.Report{}, false
+		return quakereport.Report{}, errReportTooOld
 	}
 	return quakereport.Report{
 		Kind:        kind,
@@ -114,5 +131,5 @@ func (c *Checker) newReport(kind quakereport.Kind, info *models.CWAEarthquakeInf
 		Epicenter:   info.EpiCenter.Location,
 		FirstSeenAt: now,
 		UpdatedAt:   now,
-	}, true
+	}, nil
 }
