@@ -70,10 +70,13 @@ var quakeBannedWords = []string{
 
 // quakeAnswerWords [F1223-24] AI 一句除了列出的地名以外，只准出現這些詞.
 var quakeAnswerWords = []string{
-	"地震", "發生", "有", "了", "的", "在", "和", "與", "及", "都", "、", "，", "。", "！",
+	"地震", "發生", "有", "了", "的", "在", "和", "與", "及", "、", "，", "。", "！",
 }
 
 var quakeDigits = regexp.MustCompile(`\d+`)
+
+// quakeTsunamiQuestion 原句提到海嘯；只用來決定要不要印 AI 一句，不影響查什麼資料.
+var quakeTsunamiQuestion = regexp.MustCompile(`(?i)海[嘯啸]|津波|tsunami`)
 
 var quakeURLPattern = regexp.MustCompile(`(?i)://|www\.|[a-z0-9-]+\.[a-z]{2,}`)
 
@@ -99,12 +102,13 @@ func (h *WebhookHandler) replyQuake(ctx context.Context, m *textMessage, args ma
 func (h *WebhookHandler) quakeReply(ctx context.Context, m *textMessage, args map[string]string) []string {
 	var d quakeData
 	d.from, d.to, d.ranged = intent.QuakeRange(args)
-	cutoff := h.dailyNow().Add(-quakereport.Retention)
+	// 查得到的最早時間，往上取到整分：印出的起點不能早於實際查的.
+	cutoff := h.dailyNow().Add(-quakereport.Retention + time.Minute - 1).Truncate(time.Minute)
 	if d.ranged && !d.to.After(cutoff) {
 		return []string{quakeExpiredMessage}
 	}
 	// 起點早於保留期：範圍從查得到的那一分鐘印起，並說明更早的查不到.
-	if cutoff = cutoff.Truncate(time.Minute); d.ranged && d.from.Before(cutoff) {
+	if d.ranged && d.from.Before(cutoff) {
 		d.from, d.clipped = cutoff, true
 	}
 	rctx, cancel := context.WithTimeout(ctx, quakeReadTimeout)
@@ -350,7 +354,7 @@ func isQuakeBreakRune(r rune) bool {
 // quakeAnswer [F1223-24] 只有列得出地震時叫一次 AI；回空字串 = 不印. 每日次數在 weekCompleter 內扣.
 func (h *WebhookHandler) quakeAnswer(ctx context.Context, m *textMessage, items []quakereport.Report) string {
 	// 問海嘯時第一行不能是「有…地震」，直接看資料行.
-	if strings.Contains(m.text, "海嘯") || strings.Contains(m.text, "海啸") {
+	if quakeTsunamiQuestion.MatchString(m.text) {
 		return ""
 	}
 	completer := h.weekCompleter(m.userID)
@@ -466,6 +470,8 @@ func quakeAnswerListed(answer string, epicenters []string) bool {
 	for rest := same.Replace(answer); rest != ""; {
 		n := quakeKnownPrefix(rest, places)
 		switch {
+		case n > 0 && suffixes != nil: // 地名後面直接再接地名：兩筆拼出一個不存在的地點
+			return false
 		case n > 0 && slices.Contains(seaPlaces, rest[:n]):
 			suffixes = slices.Concat(quakeLandSuffixes, quakeSeaSuffixes)
 		case n > 0:

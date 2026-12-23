@@ -281,6 +281,24 @@ func TestStoredReportFields(t *testing.T) {
 	}
 }
 
+// [F1223-06] 同一批的多報共用一個首次看到的時間，不會因為處理先後差幾毫秒.
+func TestOneBatchSharesFirstSeen(t *testing.T) {
+	f := newRouteFeed(t)
+	f.set(tsunamiDS, tsunamiBody(
+		tsunamiSpec{no: 7, reportNo: "2", color: "綠色", origin: tenMinutesAgo},
+		tsunamiSpec{no: 7, reportNo: "1", color: "黃色", origin: tenMinutesAgo}))
+	s := newReportStore()
+	c := newStoreChecker(t, f, &fakeSubs{}, newNotifier(), s)
+	now := checkNow
+	c.now = func() time.Time { now = now.Add(time.Millisecond); return now }
+
+	mustCheck(t, c.CheckTsunami)
+
+	if a, b := s.data["ts:7:1"].FirstSeenAt, s.data["ts:7:2"].FirstSeenAt; a.IsZero() || !a.Equal(b) {
+		t.Errorf("first seen = %v and %v, want the same time", a, b)
+	}
+}
+
 // [F1223-06] 回應裡的地震全部存，不受推播筆數限制.
 func TestAllFetchedQuakesStored(t *testing.T) {
 	f := newRouteFeed(t)

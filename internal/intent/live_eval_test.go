@@ -1125,9 +1125,7 @@ func liveQuakeRangeOK(id string, d *Decision) bool {
 	lastHour := both && from >= "2026-12-21 08:33" && from <= "2026-12-21 09:33" &&
 		to >= "2026-12-21 10:00" && to <= "2026-12-21 10:10"
 	switch id {
-	case "EQ1":
-		return none || lastHour
-	case "EQ2", "EQ3":
+	case "EQ1", "EQ2", "EQ3":
 		return lastHour
 	case "EQ4", "EQ5":
 		return none
@@ -1267,7 +1265,8 @@ func TestLiveQuakeRangeHoldCheck(t *testing.T) {
 		{"5 of 5", "EQ2", slices.Repeat([]Decision{good}, 5), false},
 		{"4 of 5", "EQ2", four, true},
 		{"4 answers", "EQ2", slices.Repeat([]Decision{good}, 4), true},
-		{"EQ1 without time", "EQ1", slices.Repeat([]Decision{bare}, 5), false},
+		{"EQ1 last hour", "EQ1", slices.Repeat([]Decision{good}, 5), false},
+		{"EQ1 without time", "EQ1", slices.Repeat([]Decision{bare}, 5), true},
 		{"EQ1 whole day", "EQ1", slices.Repeat([]Decision{quake("2026-12-21 00:00", "2026-12-21 23:59")}, 5), true},
 		{"EQ3 without time", "EQ3", slices.Repeat([]Decision{bare}, 5), true},
 		{"EQ4 without time", "EQ4", slices.Repeat([]Decision{bare}, 5), false},

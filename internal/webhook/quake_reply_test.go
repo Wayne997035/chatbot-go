@@ -414,6 +414,17 @@ func TestQuakeReplyEmptyAndFailure(t *testing.T) {
 	}
 }
 
+// [F1223-23] 現在不是整分時，印出的起點往上取整：不能包含其實沒查的那幾秒.
+func TestQuakeRangeStartRoundsUp(t *testing.T) {
+	r := &quakeFakeReader{fetched: quakeFetched(t)}
+	f := quakeFixture(t, r, "2026-12-23 10:02")
+	f.now = f.now.Add(40 * time.Second)
+	got := quakeAsk(t, f, quakeArgs("2026-11-01 00:00", "2026-11-30 23:59"))
+	if !strings.Contains(got, "查詢範圍：11/23 10:03～11/30 23:59\n") {
+		t.Errorf("reply must start at the first whole minute kept:\n%s", got)
+	}
+}
+
 // [F1223-24] AI 一句的白話檢查.
 func TestQuakeAnswerRules(t *testing.T) {
 	hualien := []string{quakeTestHualien}
@@ -468,6 +479,11 @@ func TestQuakeAnswerRules(t *testing.T) {
 		{"sea area of a county that shook on land", "有，花蓮縣海域有地震。", shoufeng, false},
 		{"mountain township named after the sea", "有，台東外海有地震。", []string{"臺東縣政府西北方 50 公里 (位於臺東縣海端鄉)"}, false},
 		{"county used only as a reference point", "有，嘉義有地震。", []string{"嘉義縣政府東南方 38 公里 (位於臺南市楠西區)"}, false},
+		{"all of them in one listed place", "有，地震都在花蓮。", []string{quakeTestHualien, "宜蘭縣政府東方 45 公里 (位於臺灣東部海域)"}, false},
+		{"place spliced from two reports", "有，宜蘭楠西有地震。",
+			[]string{"宜蘭縣政府東方 45 公里 (位於臺灣東部海域)", "嘉義縣政府東南方 38 公里 (位於臺南市楠西區)"}, false},
+		{"two listed places", "有，宜蘭外海、楠西有地震。",
+			[]string{"宜蘭縣政府東方 45 公里 (位於臺灣東部海域)", "嘉義縣政府東南方 38 公里 (位於臺南市楠西區)"}, true},
 		{"banned word inside a listed township", "有，大同鄉有地震。", []string{"宜蘭縣政府南方 40 公里 (位於宜蘭縣大同鄉)"}, false},
 		{"negation", "花蓮沒有災情", hualien, false},
 		{"time word", "剛剛花蓮有地震", hualien, false},
@@ -584,7 +600,7 @@ func TestQuakeAnswerPrinted(t *testing.T) {
 		}
 	})
 
-	for _, text := range []string{"有海嘯警報嗎", "有海啸吗"} {
+	for _, text := range []string{"有海嘯警報嗎", "有海啸吗", "any Tsunami warning?", "津波ある？"} {
 		t.Run("question about a tsunami "+text, func(t *testing.T) {
 			base, _ := askText(t, text, nil)
 			ai := &quakeFakeAI{raw: good}

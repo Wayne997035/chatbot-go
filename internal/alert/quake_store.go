@@ -69,10 +69,10 @@ func (c *Checker) storeEarthquakes(ctx context.Context, list []models.CWAEarthqu
 		return nil, nil
 	}
 	reports := make([]quakereport.Report, 0, len(list))
-	complete := true
+	complete, now := true, c.now() // 同一批共用一個首次看到的時間，才不會因為差幾毫秒分出假的先後.
 	for i := range list {
 		eq := &list[i]
-		report, err := c.newReport(quakereport.KindEarthquake, &eq.EarthquakeInfo)
+		report, err := c.newReport(quakereport.KindEarthquake, &eq.EarthquakeInfo, now)
 		if err != nil {
 			complete = complete && !errors.Is(err, errReportTime)
 			continue
@@ -92,10 +92,10 @@ func (c *Checker) storeTsunamis(ctx context.Context, list []models.CWATsunami) (
 		return nil, nil
 	}
 	reports := make([]quakereport.Report, 0, len(list))
-	complete := true
+	complete, now := true, c.now() // 同一批共用一個首次看到的時間，才不會因為差幾毫秒分出假的先後.
 	for i := range list {
 		t := &list[i]
-		report, err := c.newReport(quakereport.KindTsunami, &t.EarthquakeInfo)
+		report, err := c.newReport(quakereport.KindTsunami, &t.EarthquakeInfo, now)
 		if err != nil {
 			complete = complete && !errors.Is(err, errReportTime)
 			continue
@@ -112,14 +112,13 @@ func (c *Checker) storeTsunamis(ctx context.Context, list []models.CWATsunami) (
 }
 
 // newReport [F1223-06] 填入兩種報告共用的欄位；發生時間解析不了回 errReportTime、早於保留期回 errReportTooOld（都不存）.
-func (c *Checker) newReport(kind quakereport.Kind, info *models.CWAEarthquakeInfo) (quakereport.Report, error) {
+func (c *Checker) newReport(kind quakereport.Kind, info *models.CWAEarthquakeInfo, now time.Time) (quakereport.Report, error) {
 	origin, ok := parseCWATime(info.OriginTime)
 	if !ok {
 		// [F1208-59] 氣象署原始字串寫進 log 前有長度上界.
 		slog.Warn("unparsable report time, not stored", "kind", kind, "value", boundedAlertID(info.OriginTime))
 		return quakereport.Report{}, errReportTime
 	}
-	now := c.now()
 	if now.Sub(origin) > quakereport.Retention {
 		return quakereport.Report{}, errReportTooOld
 	}

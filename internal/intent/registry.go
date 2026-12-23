@@ -89,7 +89,7 @@ const weatherQueryDescribe = "想查某個地方的天氣；args.place 填訊息
 
 // quakeQueryDescribe [F1223-13] quake_query 的說明：時間語意只寫給模型看，程式端不做任何時間詞判斷.
 const quakeQueryDescribe = "想知道地震或海嘯實際發生的情況（有沒有發生、最近有沒有、規模、震央）；" +
-	"只說一句有地震、地震了、剛剛在搖，沒有問號也算，是想確認有沒有發生，不是閒聊，也不是無法判斷；args.from、args.to 填想查的台灣時間（YYYY-MM-DD HH:MM，兩個一起給），" +
+	"只說一句有地震、地震了、剛剛在搖，沒有問號也算，是想確認剛剛有沒有發生（時間照「剛剛」填），不是閒聊，也不是無法判斷；args.from、args.to 填想查的台灣時間（YYYY-MM-DD HH:MM，兩個一起給），" +
 	"照日期對照與現在時刻抄，不要自己推算：「剛剛」「剛才」是一小時前到現在；指某一天就是那天 00:00 到 23:59；沒提時間或問最近就不填；" +
 	"句中地名不用填。問地震知識、防災、地震對交通的影響是 ask_question；要開關通知是 quake_on 或 quake_off"
 
