@@ -291,3 +291,22 @@ func TestShortErrorOtherStatusUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// [F1224-01][F1224-02] 同時有限流中與低於下限的模型：原因寫限流；第二輪挑完不再補「低於下限」那一行.
+func TestRouterRateLimitReasonBeatsSizeFloor(t *testing.T) {
+	groq := &fakeProvider{name: "groq", models: textModels("big-70b", "small-7b"), script: []fakeReply{limitedReply}}
+	r, _ := newTestRouter(&Settings{TextOrder: []string{"groq"}}, groq)
+	req := textReq()
+	req.MinParamsB = 30
+
+	r.Complete(context.Background(), req)
+	res := r.Complete(context.Background(), req)
+
+	if joinCalls(groq) != "big-70b,big-70b" || res.Attempts != 1 {
+		t.Fatalf("calls = %v attempts = %d", groq.calls, res.Attempts)
+	}
+	all := joinedErrors(&res)
+	if !strings.Contains(all, "模型剛被限流") || strings.Contains(all, "沒有達") {
+		t.Errorf("errors = %v", res.Errors)
+	}
+}
