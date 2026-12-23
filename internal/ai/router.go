@@ -140,7 +140,7 @@ func (r *Router) Complete(ctx context.Context, req *Request) Result {
 	return res
 }
 
-// providerRun 一家供應商在一次請求裡跨兩輪的狀態. [F1224-02]
+// providerRun [F1224-02] 一家供應商在一次請求裡跨兩輪的狀態.
 type providerRun struct {
 	provider Provider
 	// tried 兩輪共用：同一請求不重打同一模型，MaxAttempts 上限跨兩輪合計.
@@ -392,7 +392,7 @@ func (r *Router) waitForSameModel(
 	return r.sleep(ctx, wait) == nil
 }
 
-// 429 後模型延後的時間範圍. 下限同整家冷卻的預設：只是排到最後，多延不會讓請求變成零嘗試. [F1224-03]
+// [F1224-03] 429 後模型延後的時間範圍. 下限同整家冷卻的預設：只是排到最後，多延不會讓請求變成零嘗試.
 const (
 	minRateLimitCooldown = time.Minute
 	maxRateLimitCooldown = 10 * time.Minute
