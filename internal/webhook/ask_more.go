@@ -5,6 +5,7 @@ import (
 	"chatbot-go/internal/nutrition"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // 又做又問 [F1223-30]：「今天跑步30分鐘 再跑10公里會不會太多」只記做完的 30 分鐘.
@@ -23,7 +24,9 @@ var (
 	reAskClause = regexp.MustCompile(`[^\s，,。；;、！!？?]+[？?]*`)
 	// reAskWorkout、reAskMeal 比對去掉空白與標點的整段話；前面可以有一小句感想（「累了再跑…」）.
 	reAskWorkout = regexp.MustCompile(`(?i)^(?:[^0-9再]{0,6}了)?(?:再[^了完過後]{0,4}` + askAmount + `+` + askAllowed + `|要不要[^了完過後]{0,5}` + askAmount + `+[?？]?)$`)
-	reAskMeal    = regexp.MustCompile(`(?i)^再[吃喝來點][^了完過後]{1,8}` + askAllowed + `$`)
+	reAskMeal    = regexp.MustCompile(`(?i)^再[吃喝來點][^了完過後剛熱]{1,8}` + askAllowed + `$`)
+	reAskAlone   = regexp.MustCompile(`(?i)^(?:這樣)?` + askAllowed + `$`)
+	reAskMore    = regexp.MustCompile(`再|要不要`)
 	// reAskOrder 有先後順序的說法：後面的「再」是做完的下一件事.
 	reAskOrder = regexp.MustCompile(`先|然後|接著|之後|後來`)
 )
@@ -60,7 +63,7 @@ func workoutBeforeAsk(text string) (string, bool) {
 			continue
 		}
 		before := text[:clauses[done][1]]
-		if reAskOrder.MatchString(text[:c[0]]) || laterAmount(text, clauses[end+1:]) {
+		if reAskOrder.MatchString(text[:clauses[end][1]]) || saysExercise(text[len(before):]) || laterAmount(text, clauses[end+1:]) {
 			return text, false
 		}
 		return before, true
@@ -68,10 +71,23 @@ func workoutBeforeAsk(text string) (string, bool) {
 	return text, false
 }
 
-// laterAmount 後面的子句有不是問句的量（「平常都跑5公里」）.
+// saysExercise 「再 / 要不要」之前還說了別的運動或數字（「深蹲60公斤 再做5組會不會太多」的深蹲）：那是做完的，不能跟著丟掉.
+func saysExercise(rest string) bool {
+	if more := reAskMore.FindStringIndex(rest); more != nil {
+		rest = rest[:more[0]]
+	}
+	return namesExercise(rest) || strings.ContainsFunc(rest, unicode.IsDigit)
+}
+
+func namesExercise(text string) bool {
+	return fitness.LooksLikeWorkout(text) || fitness.HasStrengthLexicon(text)
+}
+
+// laterAmount 後面的子句還說了別的運動，或有不是問句的量（「平常都跑5公里」「還有深蹲60公斤」）.
 func laterAmount(text string, clauses [][]int) bool {
 	for _, c := range clauses {
-		if t := text[c[0]:c[1]]; fitness.HasRecordSignal(t) && !nutrition.LooksLikeQuestion(t) {
+		t := text[c[0]:c[1]]
+		if namesExercise(t) || fitness.HasRecordSignal(t) && !nutrition.LooksLikeQuestion(t) {
 			return true
 		}
 	}
@@ -84,12 +100,12 @@ func mealBeforeAsk(text string) (string, bool) {
 	for i := 1; i < len(clauses); i++ {
 		end := i
 		if !matchAsk(reAskMeal, text, clauses, i, end) {
-			if end++; !matchAsk(reAskMeal, text, clauses, i, end) {
+			if end++; !matchAsk(reAskMeal, text, clauses, i, end) || !matchAsk(reAskAlone, text, clauses, end, end) { // 下一個子句只能是問能不能
 				continue
 			}
 		}
 		before := text[:clauses[i-1][1]]
-		if !nutrition.HasMealContent(before) || reAskOrder.MatchString(before) {
+		if !nutrition.HasMealContent(before) || reAskOrder.MatchString(text[:clauses[end][1]]) {
 			return text, false
 		}
 		rest, _ := mealBeforeAsk(before + text[clauses[end][1]:])
