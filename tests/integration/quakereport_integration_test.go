@@ -64,7 +64,7 @@ func TestQuakeStoreSave(t *testing.T) {
 	if !got[0].FirstSeenAt.Equal(first.FirstSeenAt) {
 		t.Errorf("FirstSeenAt = %v, want the first value %v", got[0].FirstSeenAt, first.FirstSeenAt)
 	}
-	assertSameReport(t, got[0], second, first.FirstSeenAt)
+	assertSameReport(t, &got[0], &second, first.FirstSeenAt)
 
 	added := saveReports(t, s, second, itReport("eq:2", quakereport.KindEarthquake, origin))
 	if !slices.Equal(added, []string{"eq:2"}) {
@@ -77,14 +77,15 @@ func TestQuakeStoreSave(t *testing.T) {
 }
 
 // assertSameReport 每個欄位都寫得進、讀得回；時間用 Equal 比.
-func assertSameReport(t *testing.T, got, want quakereport.Report, firstSeen time.Time) {
+func assertSameReport(t *testing.T, got, want *quakereport.Report, firstSeen time.Time) {
 	t.Helper()
 	if !got.OriginTime.Equal(want.OriginTime) || !got.UpdatedAt.Equal(want.UpdatedAt) {
 		t.Errorf("times = %v / %v, want %v / %v", got.OriginTime, got.UpdatedAt, want.OriginTime, want.UpdatedAt)
 	}
-	got.OriginTime, got.UpdatedAt, got.FirstSeenAt = want.OriginTime, want.UpdatedAt, want.FirstSeenAt
-	if got != want {
-		t.Errorf("stored report:\n got %+v\nwant %+v (first seen %v)", got, want, firstSeen)
+	same := *got
+	same.OriginTime, same.UpdatedAt, same.FirstSeenAt = want.OriginTime, want.UpdatedAt, want.FirstSeenAt
+	if same != *want {
+		t.Errorf("stored report:\n got %+v\nwant %+v (first seen %v)", same, *want, firstSeen)
 	}
 }
 
