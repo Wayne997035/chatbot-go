@@ -218,6 +218,10 @@ func TestQuakeReplyLayout(t *testing.T) {
 			want: title + oneLine + "海嘯報告：12/23（週三）08:00 海嘯警報解除，日本外海（解除）\n" + updated,
 		},
 		{
+			name: "tsunami without a type", reports: append(slices.Clone(one), wave("1", "2026-12-23 08:00", "2026-12-23 08:10", " ", "紅色")),
+			want: title + oneLine + "海嘯報告：12/23（週三）08:00 類型未提供，日本外海\n" + updated,
+		},
+		{
 			name: "two reports of one tsunami keep the later seen",
 			reports: append(slices.Clone(one),
 				wave("1", "2026-12-23 08:00", "2026-12-23 09:00", "第二報", "紅色"),
@@ -410,7 +414,7 @@ func TestQuakeAnswerRules(t *testing.T) {
 			}
 		})
 	}
-	for _, w := range strings.Fields("不 沒 無 未 非 免 別 剛 今 昨 前 早 晚 現在 最近 大 小 強 弱 烈 輕 微 嚴重 安全 放心 平安 海嘯") {
+	for _, w := range strings.Fields("不 沒 無 未 非 免 別 剛 今 昨 前 早 晚 現在 最近 大 小 強 弱 烈 輕 微 嚴重 安全 放心 平安 海嘯 没 无 刚 强 轻 严重 现在 海啸") {
 		if quakeAnswerOK("花蓮地震"+w, hualien) {
 			t.Errorf("an answer containing %q was accepted", w)
 		}
