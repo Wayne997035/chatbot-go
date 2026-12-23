@@ -8,81 +8,89 @@ import (
 )
 
 // 又做又問 [F1223-30]：「今天跑步30分鐘 再跑10公里會不會太多」只記做完的 30 分鐘.
-// 只有說「再」「要不要」的量才算還沒做；分不出來就照舊看整句，不能為了擋沒做的而少記做完的.
+// 「再」也可以是「然後」，所以整段話要完整符合「再＋動作＋量＋會不會太多 / 可以嗎」或「要不要＋動作＋量」才算還沒做；
+// 其他說法一律照舊看整句，不能為了擋沒做的而少記做完的.
 
-var (
-	// reAskClause 以空白與標點切開的子句；句尾問號跟著子句，才判得出是不是問句.
-	reAskClause = regexp.MustCompile(`[^\s，,。；;、！!？?]+[？?]*`)
-	// reAskAmount 第一個「數字加單位」的位置；單位與 fitness.Parse、HasRecordSignal 認得的一致.
-	reAskAmount = regexp.MustCompile(`(?i)[0-9０-９.．零一二兩三四五六七八九十百千半]+\s*個?半?\s*(?:分|小時|鐘頭|h|min|公里|公尺|米|k|m|組|下|秒|次|大卡|千卡|卡|cal)|半馬|全馬|半程馬拉松|馬拉松`)
-	// reAskDone 問的是熱量或消耗：多半是做完、吃完才問（「再跑5公里消耗多少」「再加一顆蛋熱量多少」）.
-	reAskDone = regexp.MustCompile(`多少|幾|熱量|消耗|燃脂`)
-	// reAskAllowed 獨立一句的「會不會太多」「可以嗎」：問的是前一個子句能不能做.
-	reAskAllowed = regexp.MustCompile(`^(?:這樣|那|是不是|應該)?(?:會不會|會|是不是)?(?:太|過)[多久少量累晚]|^(?:這樣)?(?:可以|好|行|ok|OK)(?:嗎|不好|[?？])`)
+const (
+	// askAmount 數字加單位；單位與 fitness.Parse、HasRecordSignal 認得的一致.
+	askAmount = `(?:[0-9０-９.．零一二兩三四五六七八九十百千半]+個?半?(?:分鐘|分|小時|鐘頭|公里|公尺|米|km|k|m|組|下|秒|次|大卡|千卡|卡)|半馬|全馬|半程馬拉松|馬拉松)`
+	// askAllowed 問的是能不能做；「太累了」「消耗多少」「膝蓋痛怎麼辦」都不是.
+	askAllowed = `(?:會不會(?:太|過)[多久少量累晚]|會?(?:太|過)[多久少量累晚]嗎|可以嗎|可以[?？]|好嗎|好不好|行嗎|ok嗎)[?？]?`
 )
 
-// askedClauses 回傳每個子句的位置，以及一個判斷：第 i 個子句是不是在問「能不能再做」；回傳問句結束在第幾個子句，不是就回 -1.
-func askedClauses(text string) (clauses [][]int, askEnd func(i int) int) {
-	clauses = reAskClause.FindAllStringIndex(text, -1)
-	at := func(i int) string { return text[clauses[i][0]:clauses[i][1]] }
-	return clauses, func(i int) int {
-		switch {
-		case reAskDone.MatchString(at(i)):
-			return -1
-		case nutrition.LooksLikeQuestion(at(i)):
-			return i
-		case i+1 < len(clauses) && reAskAllowed.MatchString(at(i+1)):
-			return i + 1
-		}
-		return -1
-	}
-}
+var (
+	// reAskClause 以空白與標點切開的子句；句尾問號跟著子句.
+	reAskClause = regexp.MustCompile(`[^\s，,。；;、！!？?]+[？?]*`)
+	// reAskWorkout、reAskMeal 比對去掉空白與標點的整段話；前面可以有一小句感想（「累了再跑…」）.
+	reAskWorkout = regexp.MustCompile(`(?i)^(?:[^0-9再]{0,6}了)?(?:再[^了完過後]{0,4}` + askAmount + `+` + askAllowed + `|要不要[^了完過後]{0,5}` + askAmount + `+[?？]?)$`)
+	reAskMeal    = regexp.MustCompile(`(?i)^再[吃喝來點][^了完過後]{1,8}` + askAllowed + `$`)
+	// reAskOrder 有先後順序的說法：後面的「再」是做完的下一件事.
+	reAskOrder = regexp.MustCompile(`先|然後|接著|之後|後來`)
+)
 
-// moreAsked 量前面那段字說了「再」或「要不要」，而且從那裡到量之間沒有「了」（「再跑了10公里」是做完的）.
-func moreAsked(span string) bool {
-	amount := reAskAmount.FindStringIndex(span)
-	if amount == nil {
+// matchAsk 子句 from 到 to（含）接起來是否完整符合 re.
+func matchAsk(re *regexp.Regexp, text string, clauses [][]int, from, to int) bool {
+	if from < 1 || to >= len(clauses) {
 		return false
 	}
-	lead := span[:amount[0]]
-	mark := max(strings.LastIndex(lead, "再"), strings.LastIndex(lead, "要不要"))
-	return mark >= 0 && !strings.Contains(lead[mark:], "了")
+	var sb strings.Builder
+	for _, c := range clauses[from : to+1] {
+		sb.WriteString(text[c[0]:c[1]])
+	}
+	return re.MatchString(sb.String())
 }
 
-// workoutBeforeAsk 運動句拿掉第一個「能不能再做」的量之後的部分；問句後面又說了別的量就照舊看整句.
+// workoutBeforeAsk 運動句只留第一個「能不能再做」的量之前的部分；問句後面又說了別的量就照舊看整句.
 func workoutBeforeAsk(text string) (string, bool) {
-	clauses, askEnd := askedClauses(text)
-	done := -1 // 最後一個做完的量結束的位置
+	clauses := reAskClause.FindAllStringIndex(text, -1)
+	done := -1 // 最後一個做完的量所在的子句
 	for i, c := range clauses {
 		if !fitness.HasRecordSignal(text[c[0]:c[1]]) {
 			continue
 		}
-		end := askEnd(i)
-		if done < 0 || end < 0 || !moreAsked(text[done:c[1]]) {
-			done = c[1]
-			continue
-		}
-		for _, later := range clauses[end+1:] {
-			if t := text[later[0]:later[1]]; fitness.HasRecordSignal(t) && !nutrition.LooksLikeQuestion(t) {
-				return text, false
+		end := -1
+		for _, span := range [][2]int{{i, i}, {i, i + 1}, {i - 1, i}, {i - 1, i + 1}} { // 動作與問句可能各自被空白分開
+			if done >= 0 && span[0] > done && matchAsk(reAskWorkout, text, clauses, span[0], span[1]) {
+				end = span[1]
+				break
 			}
 		}
-		return text[:done], true
+		if end < 0 {
+			done = i
+			continue
+		}
+		before := text[:clauses[done][1]]
+		if reAskOrder.MatchString(text[:c[0]]) || laterAmount(text, clauses[end+1:]) {
+			return text, false
+		}
+		return before, true
 	}
 	return text, false
 }
 
+// laterAmount 後面的子句有不是問句的量（「平常都跑5公里」）.
+func laterAmount(text string, clauses [][]int) bool {
+	for _, c := range clauses {
+		if t := text[c[0]:c[1]]; fitness.HasRecordSignal(t) && !nutrition.LooksLikeQuestion(t) {
+			return true
+		}
+	}
+	return false
+}
+
 // mealBeforeAsk 餐點句拿掉「再吃一個會不會太多」那段，前後吃掉的都留著；「再加一顆蛋」的蛋多半已經吃了，不拿掉.
 func mealBeforeAsk(text string) (string, bool) {
-	clauses, askEnd := askedClauses(text)
+	clauses := reAskClause.FindAllStringIndex(text, -1)
 	for i := 1; i < len(clauses); i++ {
-		c := text[clauses[i][0]:clauses[i][1]]
-		if !strings.HasPrefix(c, "再") || strings.HasPrefix(c, "再加") || strings.Contains(c, "了") {
-			continue
+		end := i
+		if !matchAsk(reAskMeal, text, clauses, i, end) {
+			if end++; !matchAsk(reAskMeal, text, clauses, i, end) {
+				continue
+			}
 		}
-		before, end := text[:clauses[i-1][1]], askEnd(i)
-		if end < 0 || !nutrition.HasMealContent(before) {
-			continue
+		before := text[:clauses[i-1][1]]
+		if !nutrition.HasMealContent(before) || reAskOrder.MatchString(before) {
+			return text, false
 		}
 		rest, _ := mealBeforeAsk(before + text[clauses[end][1]:])
 		return rest, true
