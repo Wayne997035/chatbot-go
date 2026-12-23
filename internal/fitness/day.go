@@ -1335,10 +1335,6 @@ func ReplaceDateWords(text string, now time.Time, date string) string {
 	}
 	var b strings.Builder
 	last, first := 0, true
-	if nextPeriodHead.MatchString(text) { // [F1224-32] 日期放最前面，句首才不會又是「下週…」而被當成計畫
-		b.WriteString(date + " ")
-		first = false
-	}
 	for _, f := range s.frags {
 		if f.kind&replaceableFrags == 0 || f.start < last {
 			continue
