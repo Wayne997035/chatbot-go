@@ -23,7 +23,8 @@ import (
 const (
 	// [F1209-11] v1→v2：舊 prompt 的分類結果（規則 6 低信心句）不得被新 prompt 的部署讀回；舊鍵自然過期.
 	// [F1221-15] v2→v3：舊版沒有日期範圍，舊快取的「內湖明天天氣」會回沒有日期的 weather_query，走今天卡而不是一週分析.
-	intentCachePrefix = "intentcls:v3:"
+	// [F1223-25] v3→v4：舊快取的 ask_question 會在 24 小時內蓋掉新意圖 quake_query.
+	intentCachePrefix = "intentcls:v4:"
 	intentCacheTTL    = 24 * time.Hour
 	// intentCacheTimeout 單次 Redis 往返上限：Redis 慢或黑洞時不拖住整則訊息（分類階段本身只有幾秒預算）.
 	intentCacheTimeout = 300 * time.Millisecond

@@ -65,12 +65,16 @@ func isWriteIntent(name string) bool {
 // intentClarifyGate [F1204-19] AI 分類成功（含快取命中）後、查分派表前的單一閘門；回 true = 已回覆，呼叫端不得再分派.
 // 高信心：寫入範圍內的意圖、原文含窄問句字、AI 沒說 also_ask → 出卡（規則 7）；其餘照常分派.
 // 非高信心：候選 = 決策意圖與 alt 中的寫入類（最多 2 個）；沒有寫入候選 → 以原文問答（規則 3）；否則出卡（規則 2）.
+// [F1223-21] 非高信心的地震查詢（唯讀）直接回資料：意圖是 quake_query，或沒有寫入候選而 alt 是 quake_query.
 func (h *WebhookHandler) intentClarifyGate(ctx context.Context, m *textMessage, d *intent.Decision) bool {
 	if d.Confidence == intent.ConfidenceHigh && !d.AlsoAsk && writeVetoScope[d.Intent] && hasWriteVetoWord(m.text) {
 		return h.askIntentClarify(ctx, m, d, []string{d.Intent})
 	}
 	if d.Confidence == intent.ConfidenceHigh {
 		return false
+	}
+	if d.Intent == intent.QuakeQuery && h.replyQuakeIfWired(ctx, m, d.Args) {
+		return true
 	}
 	var cands []string
 	for _, name := range []string{d.Intent, d.Alt} {
@@ -79,6 +83,10 @@ func (h *WebhookHandler) intentClarifyGate(ctx context.Context, m *textMessage, 
 		}
 	}
 	if len(cands) == 0 {
+		// d.Args 屬於意圖本身，不是 alt 的時間範圍.
+		if d.Alt == intent.QuakeQuery && h.replyQuakeIfWired(ctx, m, nil) {
+			return true
+		}
 		h.answer(ctx, m.userID, m.text, m.replyToken, m.editTried)
 		return true
 	}
