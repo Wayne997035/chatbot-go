@@ -1928,5 +1928,35 @@
     "want_also_ask": "false",
     "want_write": "0 寫入;range=none;place=none",
     "ai_off_want": "實測:AI 關閉→問答(助理回答 1 次),不回天氣卡,0 寫入"
+  },
+  {
+    "id": "MX1",
+    "text": "今天臥推 3組10下 明天再練腿",
+    "source": "decision 2a70fb42",
+    "want_intent": "log_workout",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "log_workout high;只記今天那段",
+    "ai_off_want": "規則只看做完的那段,記重訓 1 筆"
+  },
+  {
+    "id": "MX2",
+    "text": "午餐吃了牛肉麵 明天再吃",
+    "source": "decision 0183b061",
+    "want_intent": "log_meal",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "log_meal high;只記午餐",
+    "ai_off_want": "規則只看吃過的那段,記一餐"
+  },
+  {
+    "id": "MX3",
+    "text": "後天臥推50公斤 5下",
+    "source": "PR #58 真模型探測",
+    "want_intent": "chitchat",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入",
+    "ai_off_want": "固定回覆「這次沒有記錄」,0 寫入"
   }
 ]

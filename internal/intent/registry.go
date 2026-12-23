@@ -117,9 +117,10 @@ var registry = []Spec{
 	},
 	{Name: ShowHelp, Class: ClassRead, Describe: "想知道機器人有什麼功能、怎麼使用"},
 	{Name: LogMeal, Class: ClassWrite, AllowAlsoAsk: true, Describe: "使用者說自己已經吃或喝了什麼，或要求記下一餐；" +
-		"問句、想吃或打算吃（還沒吃）、日期還沒到的（明天、後天、下週的餐點，就算寫了份量）都不是"},
+		"問句、想吃或打算吃（還沒吃）、日期還沒到的（明天、後天、下週的餐點，就算寫了份量）都不是；同一句也說了已經吃過的，照記"},
 	{Name: LogWorkout, Class: ClassWrite, AllowAlsoAsk: true, Describe: "使用者說自己已經做了運動（含重訓），或要記運動；" +
-		"問句、打算要做（還沒做）、日期還沒到的（明天、後天、下週的運動，就算寫了重量、次數或時間）都不是"},
+		"問句、打算要做（還沒做）、日期還沒到的（明天、後天、下週的運動，就算寫了重量、次數或時間）都不是；" +
+		"同一句也說了已經做完的（例如「今天…，明天再…」），照記"},
 	{
 		Name: UpdateProfile, Class: ClassWrite, NeedOne: true,
 		Describe: "整句都在陳述自己目前的身體數值，args 可給 weight_kg（體重公斤）、height_cm（身高公分）、age（年齡）、sex（male 或 female），至少一個，數字要和訊息原文一模一樣；" +
