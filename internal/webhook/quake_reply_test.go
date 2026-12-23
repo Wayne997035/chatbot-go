@@ -562,7 +562,7 @@ func TestQuakeAnswerPrinted(t *testing.T) {
 			f.h.WithWeekAnalysis(ai)
 		}
 		m := &textMessage{userID: "U1", text: text, replyToken: "tok"}
-		f.h.replyQuake(context.Background(), m, nil)
+		f.h.replyQuake(context.Background(), m, quakeHour())
 		return quakeSent(t, f.api), f
 	}
 	ask := func(t *testing.T, r *quakeFakeReader, args map[string]string, ai *quakeFakeAI, used bool) (string, *legacyGoldenFixture) {
@@ -661,6 +661,7 @@ func TestQuakeAnswerPrinted(t *testing.T) {
 		args map[string]string
 	}{
 		{"not found", reader(nil), quakeHour()},
+		{"no time range", reader(listed), nil}, // [F1224-42]
 		{"expired", reader(listed), quakeArgs("2026-11-01 00:00", "2026-11-01 23:59")},
 		{"read failure", broken, quakeHour()},
 	}

@@ -119,6 +119,10 @@ func (h *WebhookHandler) quakeReply(ctx context.Context, m *textMessage, args ma
 	}
 	items, more := d.listed()
 	lines := quakeLines(&d, items, more)
+	// [F1224-42] 沒有時間範圍時列的是最近幾筆，可能是好幾天前的；「有，…有地震」會被當成剛剛發生，所以只列資料.
+	if !d.ranged {
+		return lines
+	}
 	if answer := h.quakeAnswer(ctx, m, items); answer != "" {
 		lines = append([]string{answer}, lines...)
 	}

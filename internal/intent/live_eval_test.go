@@ -1125,8 +1125,10 @@ func liveQuakeRangeOK(id string, d *Decision) bool {
 	lastHour := both && from >= "2026-12-21 08:33" && from <= "2026-12-21 09:33" &&
 		to >= "2026-12-21 10:00" && to <= "2026-12-21 10:10"
 	switch id {
-	case "EQ1", "EQ2", "EQ3", "EQ11":
+	case "EQ1", "EQ2", "EQ3":
 		return lastHour
+	case "EQ11": // [F1224-42] 沒填時間時回覆只列資料、不說「有」，兩種都對；其他時段不行
+		return none || lastHour
 	case "EQ4", "EQ5":
 		return none
 	case "EQ6":
