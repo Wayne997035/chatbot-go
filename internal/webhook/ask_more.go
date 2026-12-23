@@ -23,10 +23,11 @@ var (
 	// reAskClause 以空白與標點切開的子句；句尾問號跟著子句.
 	reAskClause = regexp.MustCompile(`[^\s，,。；;、！!？?]+[？?]*`)
 	// reAskWorkout、reAskMeal 比對去掉空白與標點的整段話；前面可以有一小句感想（「累了再跑…」）.
-	reAskWorkout = regexp.MustCompile(`(?i)^(?:[^0-9再]{0,6}了)?(?:再[^了完過後]{0,4}` + askAmount + `+` + askAllowed + `|要不要[^了完過後]{0,5}` + askAmount + `+[?？]?)$`)
-	reAskMeal    = regexp.MustCompile(`(?i)^再[吃喝來點][^了完過後剛熱]{1,8}` + askAllowed + `$`)
-	reAskAlone   = regexp.MustCompile(`(?i)^(?:這樣)?` + askAllowed + `$`)
-	reAskMore    = regexp.MustCompile(`再|要不要`)
+	reAskWorkout = regexp.MustCompile(`(?i)^(?:[^0-9再]{0,6}了)?` +
+		`(?:再[^了完過後]{0,4}` + askAmount + `+` + askAllowed + `|要不要[^了完過後]{0,5}` + askAmount + `+[?？]?)$`)
+	reAskMeal  = regexp.MustCompile(`(?i)^再[吃喝來點][^了完過後剛熱]{1,8}` + askAllowed + `$`)
+	reAskAlone = regexp.MustCompile(`(?i)^(?:這樣)?` + askAllowed + `$`)
+	reAskMore  = regexp.MustCompile(`再|要不要`)
 	// reAskOrder 有先後順序的說法：後面的「再」是做完的下一件事.
 	reAskOrder = regexp.MustCompile(`先|然後|接著|之後|後來`)
 )
