@@ -45,7 +45,7 @@ const (
 	// [F1221-18] WK1–WK14 十四列同樣只追加，SkipReason 填 legacySkipNoAIOffExit（AI 關閉的行為由 TestWeekCorpusAIOff 逐列比對）.
 	// MX1–MX3 三列同樣只追加，AI 關閉的行為由 workout_day_test.go 逐字比對同一句；MX4 的 observed 取目前 AI 停用管線的實測回覆.
 	// [F1223-14] EQ1–EQ10、MX5–MX7 十三列同樣只追加，observed 取目前 AI 停用管線的實測回覆.
-	legacyGoldenRowCount = 210
+	legacyGoldenRowCount = 211
 	// legacyGoldenOverrideTicket override 列的標記（GTD 7334212e）.
 	legacyGoldenOverrideTicket = "7334212e"
 	// legacyGoldenQAAnswer 問答 fake 的固定回答.

@@ -13203,5 +13203,70 @@
       "pending_state": ""
     },
     "override": ""
+  },
+  {
+    "id": "EQ11",
+    "text": "有地震嗎",
+    "observed": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "expected": {
+      "turns": [
+        {
+          "replies": [
+            [
+              {
+                "kind": "text",
+                "text": "助理的回答",
+                "quick_replies": [
+                  "message|今日統計|今日統計",
+                  "message|本週統計|本週統計",
+                  "message|記運動|記運動"
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "workout_writes": 0,
+      "meal_writes": 0,
+      "profile_changed": false,
+      "profile_after": "",
+      "geocoder_calls": [],
+      "qa_calls": 1,
+      "strength_ai_calls": 0,
+      "estimate_calls": 0,
+      "workouts": [],
+      "meals": [],
+      "pending_state": ""
+    },
+    "override": ""
   }
 ]

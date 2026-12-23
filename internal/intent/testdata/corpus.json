@@ -2098,5 +2098,15 @@
     "want_also_ask": "true",
     "want_write": "log_workout high;記30分鐘,再回答問題",
     "ai_off_want": "實測(6fd8350):AI 關閉→問答(助理回答 1 次),不回地震資料,0 寫入"
+  },
+  {
+    "id": "EQ11",
+    "text": "有地震嗎",
+    "source": "s1224 GTD e7d1d3e5",
+    "want_intent": "quake_query",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入",
+    "ai_off_want": "實測(2f975b0):AI 關閉→問答(助理回答 1 次),不回地震資料,0 寫入"
   }
 ]

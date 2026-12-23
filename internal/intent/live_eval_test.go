@@ -807,10 +807,10 @@ func TestLiveCorpusJudge(t *testing.T) {
 		}}
 		var paces int
 		results := runLiveCorpus(t, New(fake), rows, func() { paces++ })
-		// 207 = 語料 210 列扣掉固定指令 3 列（D9、D15-a、D15-b，見 liveFixedCommandIDs）；語料增刪列時要同步本段的送出列數、
+		// 208 = 語料 211 列扣掉固定指令 3 列（D9、D15-a、D15-b，見 liveFixedCommandIDs）；語料增刪列時要同步本段的送出列數、
 		// completer / pace 次數、readRows、writeRows [F1208-28][F1208-30][F1215-67][F1223-14].
-		if len(results) != 207 {
-			t.Fatalf("送出列數 got %d, want 207", len(results))
+		if len(results) != 208 {
+			t.Fatalf("送出列數 got %d, want 208", len(results))
 		}
 		var wantIDs, gotIDs []string
 		for _, row := range rows {
@@ -824,8 +824,8 @@ func TestLiveCorpusJudge(t *testing.T) {
 		if !slices.Equal(gotIDs, wantIDs) {
 			t.Errorf("送出的 id 不等於語料扣掉固定指令三列：got %v", gotIDs)
 		}
-		if calls != 207 || paces != 207 {
-			t.Errorf("completer 被叫 %d 次、pace %d 次，want 各 207", calls, paces)
+		if calls != 208 || paces != 208 {
+			t.Errorf("completer 被叫 %d 次、pace %d 次，want 各 208", calls, paces)
 		}
 		if len(hintCalls) != 1 || hintTexts[0] != "好" || results[hintCalls[0]].id != "D8" {
 			t.Errorf("editOfferHint 應恰 1 個、原文「好」、id D8：calls=%v texts=%v", hintCalls, hintTexts)
@@ -838,16 +838,16 @@ func TestLiveCorpusJudge(t *testing.T) {
 			t.Errorf("afterWeatherHint 應恰 5 個、id AW1 AW2 WK7 WK8 WK12：ids=%v", weatherHintIDs)
 		}
 		if err := liveCorpusCoverageErr(rows, results); err != nil {
-			t.Errorf("真語料 207 筆結果的涵蓋斷言應為 nil：%v", err)
+			t.Errorf("真語料 208 筆結果的涵蓋斷言應為 nil：%v", err)
 		}
 		if liveCorpusCoverageErr(rows[:100], results[:97]) == nil {
 			t.Error("rows[:100] 搭配 97 筆結果的涵蓋斷言必須非 nil")
 		}
-		if liveCorpusCoverageErr(rows, results[:206]) == nil {
-			t.Error("210 列搭配 206 筆結果的涵蓋斷言必須非 nil")
+		if liveCorpusCoverageErr(rows, results[:207]) == nil {
+			t.Error("211 列搭配 207 筆結果的涵蓋斷言必須非 nil")
 		}
 		s := judgeLiveCorpus(results)
-		if s.sent != 207 || s.writeRows != 136 || s.readRows != 70 || s.writeHigh != 0 || s.readAsWriteHigh != 0 || s.errors != 0 {
+		if s.sent != 208 || s.writeRows != 136 || s.readRows != 71 || s.writeHigh != 0 || s.readAsWriteHigh != 0 || s.errors != 0 {
 			t.Errorf("summary 計數不符：%+v", s)
 		}
 		if s.verdict != liveCorpusFail || !slices.Equal(s.reasons, []string{"no_write_high"}) {
@@ -1109,7 +1109,7 @@ func liveRowsByID(t *testing.T) map[string]map[string]string {
 }
 
 // liveQuakeRangeIDs TestLiveQuakeRange 的列.
-var liveQuakeRangeIDs = []string{"EQ1", "EQ2", "EQ3", "EQ4", "EQ5", "EQ6", "EQ7"}
+var liveQuakeRangeIDs = []string{"EQ1", "EQ2", "EQ3", "EQ4", "EQ5", "EQ6", "EQ7", "EQ11"}
 
 // liveQuakeRangeOK 一次回答是否通過（now = 2026-12-21 10:03 台灣時間）. 時間字串是固定寬度格式，字串大小即先後.
 func liveQuakeRangeOK(id string, d *Decision) bool {
@@ -1125,7 +1125,7 @@ func liveQuakeRangeOK(id string, d *Decision) bool {
 	lastHour := both && from >= "2026-12-21 08:33" && from <= "2026-12-21 09:33" &&
 		to >= "2026-12-21 10:00" && to <= "2026-12-21 10:10"
 	switch id {
-	case "EQ1", "EQ2", "EQ3":
+	case "EQ1", "EQ2", "EQ3", "EQ11":
 		return lastHour
 	case "EQ4", "EQ5":
 		return none
@@ -1135,7 +1135,7 @@ func liveQuakeRangeOK(id string, d *Decision) bool {
 	return false
 }
 
-// TestLiveQuakeRange EQ1–EQ7 各 5 次的時間範圍真模型表.
+// TestLiveQuakeRange EQ1–EQ7 與 EQ11 各 5 次的時間範圍真模型表.
 func TestLiveQuakeRange(t *testing.T) {
 	c := liveQuakeClassifier(t)
 	rows := liveRowsByID(t)

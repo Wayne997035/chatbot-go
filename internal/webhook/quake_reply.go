@@ -442,9 +442,12 @@ func quakePlaceWords(epicenter string) (words []string, sea bool) {
 		if !ok || slices.Contains(quakeSeaSuffixes, town) {
 			continue
 		}
-		words = append(words, town)
+		towns := []string{town}
 		if short := dropLastRune(town); utf8.RuneCountInString(short) >= 2 {
-			words = append(words, short)
+			towns = append(towns, short)
+		}
+		for _, t := range towns { // [F1224-40] 同一筆的縣市接自己的鄉鎮（花蓮壽豐）是一個地名
+			words = append(words, t, county+t, dropLastRune(county)+t)
 		}
 	}
 	return words, sea
@@ -478,7 +481,12 @@ func quakeAnswerListed(answer string, epicenters []string) bool {
 			suffixes = quakeLandSuffixes
 		default:
 			if n = quakeKnownPrefix(rest, suffixes); n == 0 {
-				n, suffixes = quakeKnownPrefix(rest, quakeAnswerWords), nil
+				n = quakeKnownPrefix(rest, quakeAnswerWords)
+				if link := rest[:n]; suffixes != nil && (link == "的" || link == "在") {
+					suffixes = []string{} // [F1224-41] 「宜蘭的楠西」「宜蘭在楠西」：連接詞後面再接地名一樣是拼出來的地點
+				} else {
+					suffixes = nil
+				}
 			}
 		}
 		if n == 0 {
