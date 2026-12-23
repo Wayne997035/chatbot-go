@@ -1,0 +1,293 @@
+package ai
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+// 429 案例用的腳本回覆與順序檢查.
+var limitedReply = fakeReply{err: &APIError{Status: 429, Message: "rate limited"}}
+
+func complete(r *Router) Result { return r.Complete(context.Background(), textReq()) }
+
+func joinedErrors(res *Result) string { return strings.Join(res.Errors, "\n") }
+
+// [F1224-01] 限流中的模型讓位給後面的供應商；一個都沒得試的供應商留一行原因.
+func TestRouterRateLimitedModelsYieldToLaterProviders(t *testing.T) {
+	groq := &fakeProvider{name: "groq", models: textModels("m1", "m2", "m3"), script: []fakeReply{limitedReply}}
+	gemini := &fakeProvider{name: "gemini", models: textModels("g"), script: []fakeReply{{err: &APIError{Status: 503}}}}
+	nvidia := &fakeProvider{name: "nvidia", models: textModels("n"), script: []fakeReply{{text: "ok"}}}
+	r, _ := newTestRouter(&Settings{TextOrder: []string{"groq", "gemini", "nvidia"}}, groq, gemini, nvidia)
+
+	if first := complete(r); first.OK() || joinCalls(groq) != "m1,m2,m3" {
+		t.Fatalf("first request: groq calls = %v res = %+v", groq.calls, first)
+	}
+	res := complete(r)
+
+	if len(groq.calls) != 3 {
+		t.Errorf("rate limited groq models must not be tried first, calls = %v", groq.calls)
+	}
+	if res.Provider != "nvidia" || res.Attempts != 2 || len(gemini.calls) != 1 {
+		t.Errorf("res = %+v gemini calls = %v", res, gemini.calls)
+	}
+	all := joinedErrors(&res)
+	if !strings.Contains(all, "groq: 模型剛被限流，先試下一家") || strings.Contains(all, "沒有可用模型") {
+		t.Errorf("errors = %v", res.Errors)
+	}
+}
+
+// [F1224-01] 限流模型花 0 次，同家後面的模型拿得到名額.
+func TestRouterRateLimitedProviderReachesThirdModel(t *testing.T) {
+	gemini := &fakeProvider{name: "gemini", models: textModels("g1", "g2", "g3"), script: []fakeReply{limitedReply}}
+	groq := &fakeProvider{name: "groq", models: textModels("m1", "m2", "m3"), script: []fakeReply{limitedReply, limitedReply, {text: "ok"}}}
+	r, _ := newTestRouter(&Settings{TextOrder: []string{"gemini", "groq"}}, gemini, groq)
+
+	complete(r)
+	res := complete(r)
+
+	if joinCalls(gemini) != "g1,g2,g3" || joinCalls(groq) != "m1,m2,m3" {
+		t.Errorf("gemini calls = %v groq calls = %v", gemini.calls, groq.calls)
+	}
+	if res.Model != "m3" || res.Attempts != 3 {
+		t.Errorf("res = %+v", res)
+	}
+}
+
+// [F1224-02][F1224-03] 全部限流仍會實打；成功後解除延後.
+func TestRouterAllRateLimitedStillTried(t *testing.T) {
+	groq := &fakeProvider{name: "groq", models: textModels("m1", "m2"), script: []fakeReply{limitedReply, limitedReply, {text: "ok"}}}
+	gemini := &fakeProvider{name: "gemini", models: textModels("g"), script: []fakeReply{{text: "backup"}}}
+	r, clock := newTestRouter(&Settings{TextOrder: []string{"groq", "gemini"}}, groq)
+
+	if first := complete(r); first.OK() || first.Attempts != 2 {
+		t.Fatalf("first request = %+v", first)
+	}
+	clock.t = clock.t.Add(10 * time.Second)
+	second := complete(r)
+	if second.Model != "m1" || second.Attempts != 1 || joinCalls(groq) != "m1,m2,m1" {
+		t.Fatalf("second pass must still try the limited model: %+v calls = %v", second, groq.calls)
+	}
+	if len(second.Errors) != 1 {
+		t.Errorf("only the first-pass reason is expected, errors = %v", second.Errors)
+	}
+	r.providers["gemini"] = gemini
+	clock.t = clock.t.Add(10 * time.Second)
+
+	third := complete(r)
+
+	if third.Model != "m1" || len(gemini.calls) != 0 {
+		t.Errorf("a success must clear the deferral: %+v gemini calls = %v", third, gemini.calls)
+	}
+}
+
+// [F1224-02] tried 兩輪共用：同一請求不重打同一模型.
+func TestRouterSecondPassDoesNotRepeatModel(t *testing.T) {
+	groq := &fakeProvider{name: "groq", models: textModels("m0", "m1"), script: []fakeReply{limitedReply, {text: "ok"}, limitedReply}}
+	r, _ := newTestRouter(&Settings{TextOrder: []string{"groq"}}, groq)
+
+	if first := complete(r); first.Model != "m1" {
+		t.Fatalf("first request = %+v", first)
+	}
+	second := complete(r)
+
+	if joinCalls(groq) != "m0,m1,m1,m0" || second.Attempts != 2 {
+		t.Errorf("calls = %v attempts = %d", groq.calls, second.Attempts)
+	}
+}
+
+// [F1224-02] 呼叫端取消後不進第二輪.
+func TestRouterSecondPassHonorsContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	groq := &fakeProvider{name: "groq", models: textModels("m1"), script: []fakeReply{{text: "ok"}}}
+	gemini := &funcProvider{name: "gemini", models: []string{"g"}, fn: func(context.Context, string, *Request) (string, error) {
+		cancel()
+		return "", context.Canceled
+	}}
+	r, clock := newTestRouter(&Settings{TextOrder: []string{"groq", "gemini"}}, groq, gemini)
+	r.limited[modelKey{"groq", Text, "m1"}] = clock.t.Add(time.Minute)
+
+	res := r.Complete(ctx, textReq())
+
+	if len(groq.calls) != 0 || res.OK() || gemini.callCount() != 1 {
+		t.Errorf("no call may follow the cancellation: %+v groq calls = %v", res, groq.calls)
+	}
+}
+
+// [F1224-03] 延後到期後模型回到原本的位置.
+func TestRouterRateLimitCooldownExpires(t *testing.T) {
+	groq := &fakeProvider{name: "groq", models: textModels("m1"), script: []fakeReply{limitedReply}}
+	gemini := &fakeProvider{name: "gemini", models: textModels("g"), script: []fakeReply{{text: "ok"}}}
+	r, clock := newTestRouter(&Settings{TextOrder: []string{"groq", "gemini"}}, groq, gemini)
+	complete(r)
+	start := clock.t
+
+	clock.t = start.Add(30 * time.Second)
+	complete(r)
+	if len(groq.calls) != 1 {
+		t.Fatalf("+30s must still be deferred, calls = %v", groq.calls)
+	}
+	clock.t = start.Add(61 * time.Second)
+	complete(r)
+	if len(groq.calls) != 2 {
+		t.Errorf("+61s must try the model again, calls = %v", groq.calls)
+	}
+}
+
+// [F1224-03] 延後時長夾在 60 秒到 10 分鐘.
+func TestRateLimitCooldown(t *testing.T) {
+	cases := []struct {
+		name string
+		err  *APIError
+		want time.Duration
+	}{
+		{"no hint", &APIError{Status: 429}, time.Minute},
+		{"short message hint", &APIError{Status: 429, Message: "Please try again in 6.5s."}, time.Minute},
+		{"retry after", &APIError{Status: 429, RetryAfter: 3 * time.Minute}, 3*time.Minute + time.Second},
+		{"too long", &APIError{Status: 429, RetryAfter: time.Hour}, 10 * time.Minute},
+		{"unparseable number", &APIError{Status: 429, Message: "try again in 1.2.3s"}, time.Minute},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := rateLimitCooldown(tc.err); got != tc.want {
+				t.Errorf("rateLimitCooldown = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// [F1224-04] 原地等完重試的那次 429 不算延後.
+func TestRouterWaitedRetryIsNotDeferred(t *testing.T) {
+	groq := &fakeProvider{name: "groq", models: textModels("m1"), script: []fakeReply{{err: groqTPM429}, {text: "ok"}}}
+	gemini := &fakeProvider{name: "gemini", models: textModels("g"), script: []fakeReply{{text: "backup"}}}
+	r, clock := newTestRouter(&Settings{TextOrder: []string{"groq", "gemini"}, RateLimitWait: 8 * time.Second}, groq, gemini)
+
+	res := complete(r)
+
+	if res.Provider != "groq" || len(clock.sleeps) != 1 || len(gemini.calls) != 0 {
+		t.Errorf("res = %+v sleeps = %v gemini calls = %v", res, clock.sleeps, gemini.calls)
+	}
+}
+
+// [F1224-01] 只有 429 會延後；每日額度走既有的冷卻.
+func TestRouterOnlyPlainRateLimitIsDeferred(t *testing.T) {
+	for name, err := range map[string]error{"daily quota": geminiDaily, "503": &APIError{Status: 503}, "400": &APIError{Status: 400}} {
+		t.Run(name, func(t *testing.T) {
+			groq := &fakeProvider{name: "groq", models: textModels("m1"), script: []fakeReply{{err: err}}}
+			r, _ := newTestRouter(&Settings{TextOrder: []string{"groq"}}, groq)
+			complete(r)
+			if len(r.limited) != 0 {
+				t.Errorf("limited = %v", r.limited)
+			}
+		})
+	}
+}
+
+// [F1224-01] 延後的鍵含能力：文字限流不影響看圖.
+func TestRouterRateLimitIsPerCapability(t *testing.T) {
+	both := map[Capability][]string{Text: {"m1"}, Vision: {"m1"}}
+	groq := &fakeProvider{name: "groq", models: both, script: []fakeReply{limitedReply, {text: "ok"}}}
+	gemini := &fakeProvider{name: "gemini", models: both, script: []fakeReply{{text: "backup"}}}
+	order := []string{"groq", "gemini"}
+	r, _ := newTestRouter(&Settings{TextOrder: order, VisionOrder: order}, groq, gemini)
+	complete(r)
+
+	res := r.Complete(context.Background(), visionRequest())
+
+	if res.Provider != "groq" {
+		t.Errorf("a text rate limit must not defer the vision model: %+v", res)
+	}
+}
+
+// errorFrom 讓 doJSON 對一個固定回應的 server 解析出錯誤.
+func errorFrom(t *testing.T, status int, body string) *APIError {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body) // 測試 server，寫失敗會讓下面的斷言紅.
+	}))
+	defer srv.Close()
+	var out struct{}
+	err := doJSON(context.Background(), srv.Client(), http.MethodPost, srv.URL, nil, nil, &out)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("want *APIError, got %v", err)
+	}
+	return apiErr
+}
+
+// [F1224-06] 400 只多印類型欄位；回應本文的其他內容不進摘要.
+func TestShortError400CarriesTypeAndCodeOnly(t *testing.T) {
+	cases := []struct {
+		name, body, want, message string
+	}{
+		{
+			name: "groq",
+			body: `{"error":{"message":"PROMPT_CANARY 體重七十","type":"invalid_request_error",` +
+				`"code":"json_validate_failed","failed_generation":"PROMPT_CANARY"}}`,
+			want:    "p(m) 400 type=invalid_request_error code=json_validate_failed",
+			message: "PROMPT_CANARY 體重七十",
+		},
+		{
+			name:    "gemini numeric code",
+			body:    `{"error":{"code":400,"message":"PROMPT_CANARY","status":"INVALID_ARGUMENT"}}`,
+			want:    "p(m) 400 code=INVALID_ARGUMENT",
+			message: "PROMPT_CANARY",
+		},
+		{name: "no fields", body: `{"error":"PROMPT_CANARY"}`, want: "p(m) 400", message: "PROMPT_CANARY"},
+		{name: "not json", body: `PROMPT_CANARY`, want: "p(m) 400", message: "PROMPT_CANARY"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			apiErr := errorFrom(t, http.StatusBadRequest, tc.body)
+			got := shortError("p", "m", apiErr)
+			if got != tc.want {
+				t.Errorf("shortError = %q, want %q", got, tc.want)
+			}
+			if strings.Contains(got, "PROMPT_CANARY") {
+				t.Errorf("response body leaked into the summary: %q", got)
+			}
+			if apiErr.Message != tc.message {
+				t.Errorf("Message = %q, want %q", apiErr.Message, tc.message)
+			}
+		})
+	}
+}
+
+// [F1224-06] 不符白名單的值一律印 invalid，原字串不出現.
+func TestAPIErrorFieldsAreAllowlisted(t *testing.T) {
+	cases := []struct{ name, value, want string }{
+		{"digit", "error7", "invalid"},
+		{"space", "bad request", "invalid"},
+		{"non ascii", "體重七十", "invalid"},
+		{"65 chars", strings.Repeat("a", 65), "invalid"},
+		{"leading underscore", "_x", "invalid"},
+		{"newline", "ok\nforged", "invalid"},
+		{"64 chars", strings.Repeat("a", 64), strings.Repeat("a", 64)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := shortError("p", "m", &APIError{Status: 400, Type: tc.value, Code: tc.value})
+			want := "p(m) 400 type=" + tc.want + " code=" + tc.want
+			if got != want {
+				t.Errorf("shortError = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// [F1224-06] 400 以外的狀態碼輸出不變.
+func TestShortErrorOtherStatusUnchanged(t *testing.T) {
+	for status, want := range map[int]string{401: "p(m) 401", 429: "p(m) 429", 503: "p(m) 503"} {
+		got := shortError("p", "m", &APIError{Status: status, Type: "tokens", Code: "rate_limit_exceeded", RetryAfter: time.Second})
+		if got != want {
+			t.Errorf("shortError = %q, want %q", got, want)
+		}
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"regexp"
 	"sort"
 	"strings"
@@ -23,6 +24,8 @@ type Router struct {
 	lists map[listKey]*candidateList
 	dead  map[modelKey]time.Time
 	down  map[providerKey]time.Time
+	// limited 剛回 429 的模型與延後到期時間；只是排到最後、不是排除，所以與 dead 分開. [F1224-01]
+	limited map[modelKey]time.Time
 
 	now   func() time.Time
 	sleep func(ctx context.Context, d time.Duration) error
@@ -58,6 +61,7 @@ func NewRouter(settings *Settings, providers ...Provider) *Router {
 		lists:     make(map[listKey]*candidateList),
 		dead:      make(map[modelKey]time.Time),
 		down:      make(map[providerKey]time.Time),
+		limited:   make(map[modelKey]time.Time),
 		now:       time.Now,
 		sleep:     sleepContext,
 	}
@@ -105,6 +109,7 @@ func (r *Router) Complete(ctx context.Context, req *Request) Result {
 		order = req.Order
 	}
 	ordered := r.coolestLast(order, req.Capability())
+	var deferred []*providerRun // [F1224-02] 第一輪有跳過限流模型的供應商，依嘗試順序.
 	for i, name := range ordered {
 		p, ok := r.providers[name]
 		if !ok {
@@ -119,15 +124,49 @@ func (r *Router) Complete(ctx context.Context, req *Request) Result {
 			break
 		}
 		later := ordered[i+1:]
-		if text, model := r.walk(ctx, p, req, &res, r.attemptCeiling(req, later, res.Attempts), r.configuredCount(later)); text != "" {
+		run := &providerRun{provider: p, tried: make(map[string]bool)}
+		if text, model := r.walk(ctx, run, req, &res, r.attemptCeiling(req, later, res.Attempts), r.configuredCount(later)); text != "" {
 			res.Text, res.Provider, res.Model = text, name, model
 			return res
 		}
+		if run.skipped {
+			deferred = append(deferred, run)
+		}
 	}
+	r.retryDeferred(ctx, deferred, req, &res)
 	if len(r.providers) == 0 {
 		res.Errors = append(res.Errors, "沒有可用的 AI 供應商（未設定 API key）")
 	}
 	return res
+}
+
+// providerRun 一家供應商在一次請求裡跨兩輪的狀態. [F1224-02]
+type providerRun struct {
+	provider Provider
+	// tried 兩輪共用：同一請求不重打同一模型，MaxAttempts 上限跨兩輪合計.
+	tried map[string]bool
+	// allowLimited 第二輪：限流中的模型也可以打.
+	allowLimited bool
+	// skipped 有模型因限流被跳過.
+	skipped bool
+}
+
+// retryDeferred [F1224-02] 第二輪：第一輪沒拿到回答、還有次數時，只回頭走有跳過的供應商，避免全部限流就零嘗試.
+// 額度不重扣；後面不替誰保留次數與時間.
+func (r *Router) retryDeferred(ctx context.Context, deferred []*providerRun, req *Request, res *Result) {
+	if res.Attempts >= r.settings.MaxTotalAttempts || ctx.Err() != nil {
+		return
+	}
+	for _, run := range deferred {
+		if ctx.Err() != nil || res.Attempts >= r.settings.MaxTotalAttempts {
+			return
+		}
+		run.allowLimited = true
+		if text, model := r.walk(ctx, run, req, res, r.settings.MaxTotalAttempts, 0); text != "" {
+			res.Text, res.Provider, res.Model = text, run.provider.Name(), model
+			return
+		}
+	}
 }
 
 // coolestLast 把冷卻中的供應商排到最後，兩組各自保持原順序（全部冷卻時仍會依序嘗試）.
@@ -203,7 +242,8 @@ func (r *Router) attemptLimits(p Provider, req *Request) (attemptTimeout, budget
 }
 
 // walk 嘗試一家供應商的候選模型，最多把 res.Attempts 用到 ceiling；回傳空字串表示這家沒有可用回答.
-func (r *Router) walk(ctx context.Context, p Provider, req *Request, res *Result, ceiling, later int) (text, model string) {
+func (r *Router) walk(ctx context.Context, run *providerRun, req *Request, res *Result, ceiling, later int) (text, model string) {
+	p, tried := run.provider, run.tried
 	capability := req.Capability()
 	// 所有時間比較都用 r.now 這個時鐘；呼叫端 ctx 的期限換算成「還剩多久」再放進來.
 	attemptTimeout, budget := r.attemptLimits(p, req)
@@ -214,21 +254,17 @@ func (r *Router) walk(ctx context.Context, p Provider, req *Request, res *Result
 		}
 	}
 	deadline = r.reserveForLater(ctx, req, later, deadline)
-	tried := make(map[string]bool)
 	waited := make(map[string]bool)
 	limit := min(ceiling, r.settings.MaxTotalAttempts)
 	anyFloored := false
 	errsBefore := len(res.Errors) // [F1209-32] 進 walk 時的原因數：這家這次一筆都沒留才補沉默原因
 	for len(tried) < r.settings.MaxAttempts && res.Attempts < limit {
 		var floored bool
-		model, floored = r.nextModel(ctx, p, capability, tried, res, attemptTimeout, deadline, req.MinParamsB)
+		model, floored = r.nextModel(ctx, run, capability, res, attemptTimeout, deadline, req.MinParamsB)
 		anyFloored = anyFloored || floored
 		if model == "" {
-			if anyFloored { // [F1209-21] 不能沉默：留下原因讓 log 看得到為什麼這家沒被打
-				res.Errors = append(res.Errors, fmt.Sprintf("%s: 沒有達 %gB 以上的可用模型，換下一家", p.Name(), req.MinParamsB))
-				slog.Warn("AI candidates all below size floor", "provider", p.Name(), "floor", req.MinParamsB)
-			} else if len(res.Errors) == errsBefore {
-				noteNoUsableModel(res, p.Name())
+			if !run.allowLimited { // [F1224-02] 第二輪沒有候選時不加任何行：第一輪已留過原因.
+				noteExhausted(res, run, req.MinParamsB, anyFloored, len(res.Errors) == errsBefore)
 			}
 			return "", ""
 		}
@@ -241,6 +277,7 @@ func (r *Router) walk(ctx context.Context, p Provider, req *Request, res *Result
 		text, err := r.attempt(ctx, p, model, req, attemptTimeout, deadline)
 		if err == nil {
 			r.promote(p.Name(), capability, model)
+			r.clearRateLimit(modelKey{p.Name(), capability, model})
 			return text, model
 		}
 		slog.Warn("AI attempt failed", "detail", shortError(p.Name(), model, err))
@@ -272,6 +309,21 @@ func (r *Router) reserveForLater(ctx context.Context, req *Request, later int, d
 		return held
 	}
 	return deadline
+}
+
+// noteExhausted 這家第一輪挑不出模型時留下原因；silent 表示這家這次還沒留過任何一行.
+func noteExhausted(res *Result, run *providerRun, floor float64, floored, silent bool) {
+	name := run.provider.Name()
+	switch {
+	case run.skipped && silent: // [F1224-01] 被跳過的模型都在下限之上，原因是限流、不是下限或冷卻.
+		res.Errors = append(res.Errors, name+": 模型剛被限流，先試下一家")
+		slog.Info("AI models recently rate limited, trying the next provider first", "provider", name)
+	case floored: // [F1209-21] 不能沉默：留下原因讓 log 看得到為什麼這家沒被打
+		res.Errors = append(res.Errors, fmt.Sprintf("%s: 沒有達 %gB 以上的可用模型，換下一家", name, floor))
+		slog.Warn("AI candidates all below size floor", "provider", name, "floor", floor)
+	case silent:
+		noteNoUsableModel(res, name)
+	}
 }
 
 // noteNoUsableModel [F1209-32] 不是下限、列模型也沒報錯卻沒有候選：全部冷卻中或清單為空，不能沉默.
@@ -309,7 +361,7 @@ func (r *Router) attempt(
 	return text, nil
 }
 
-// handleFailure 處理失敗：不可用的模型進入冷卻；短暫限流則原地等待並回傳 true（重試同模型）.
+// handleFailure 處理失敗：不可用的模型進入冷卻；短暫限流則原地等待並回傳 true（重試同模型）；其他限流把模型延後.
 func (r *Router) handleFailure(
 	ctx context.Context, provider string, c Capability, model string, err error, deadline time.Time, waited map[string]bool, mayRetry bool,
 ) bool {
@@ -317,6 +369,17 @@ func (r *Router) handleFailure(
 		r.markDead(provider, c, model, cooldown)
 		return false
 	}
+	if r.waitForSameModel(ctx, provider, model, err, deadline, waited, mayRetry) {
+		return true // [F1224-04] 等完就要重試的這次不算限流延後.
+	}
+	r.deferRateLimited(modelKey{provider, c, model}, err)
+	return false
+}
+
+// waitForSameModel 短暫限流且等得起時原地等待，回傳 true 表示接著重試同模型.
+func (r *Router) waitForSameModel(
+	ctx context.Context, provider, model string, err error, deadline time.Time, waited map[string]bool, mayRetry bool,
+) bool {
 	if !mayRetry { // [F40-19] 這家已沒有次數：等完也不會再試同一個模型，所以不等
 		return false
 	}
@@ -327,6 +390,48 @@ func (r *Router) handleFailure(
 	waited[model] = true
 	slog.Info("AI rate limited, waiting before retrying the same model", "provider", provider, "model", model, "wait", wait)
 	return r.sleep(ctx, wait) == nil
+}
+
+// 429 後模型延後的時間範圍. 下限同整家冷卻的預設：只是排到最後，多延不會讓請求變成零嘗試. [F1224-03]
+const (
+	minRateLimitCooldown = time.Minute
+	maxRateLimitCooldown = 10 * time.Minute
+)
+
+// rateLimitCooldown [F1224-03] 取供應商建議的等待時間並夾在上下限內；沒有提示就是下限.
+func rateLimitCooldown(err error) time.Duration {
+	wait, _ := retryWait(err)
+	return min(max(wait, minRateLimitCooldown), maxRateLimitCooldown)
+}
+
+// deferRateLimited [F1224-01] 429 的模型記下延後到期時間；其他錯誤不記.
+func (r *Router) deferRateLimited(key modelKey, err error) {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusTooManyRequests {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.limited[key] = r.now().Add(rateLimitCooldown(err))
+}
+
+// rateLimited [F1224-03] 這個模型是否還在延後中；過期的紀錄順手刪掉.
+func (r *Router) rateLimited(key modelKey) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	until, ok := r.limited[key]
+	if ok && !r.now().Before(until) {
+		delete(r.limited, key)
+		return false
+	}
+	return ok
+}
+
+// clearRateLimit [F1224-03] 呼叫成功就解除延後.
+func (r *Router) clearRateLimit(key modelKey) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.limited, key)
 }
 
 // belowFloor [F1209-21] 模型名判得出參數量且小於下限；floor 為 0 或判不出（0）都不算.
@@ -341,17 +446,22 @@ func belowFloor(model string, floor float64) bool {
 // nextModel 回傳下一個尚未嘗試且未冷卻的候選模型；floored 表示這次挑選有候選因低於 floor 被跳過.
 // [F1209-21] 跳過只發生在挑選當下：不進 tried、不算 Attempts、不改 r.lists 與 Settings.Models.
 func (r *Router) nextModel(
-	ctx context.Context, p Provider, c Capability, tried map[string]bool, res *Result,
+	ctx context.Context, run *providerRun, c Capability, res *Result,
 	attemptTimeout time.Duration, deadline time.Time, floor float64,
 ) (model string, floored bool) {
-	for _, m := range r.candidates(ctx, p, c, res, attemptTimeout, deadline) {
+	for _, m := range r.candidates(ctx, run.provider, c, res, attemptTimeout, deadline) {
 		if belowFloor(m, floor) {
 			floored = true
 			continue
 		}
-		if !tried[m] {
-			return m, floored
+		if run.tried[m] {
+			continue
 		}
+		if !run.allowLimited && r.rateLimited(modelKey{run.provider.Name(), c, m}) {
+			run.skipped = true // [F1224-01] 不進 tried、不算次數.
+			continue
+		}
+		return m, floored
 	}
 	return "", floored
 }

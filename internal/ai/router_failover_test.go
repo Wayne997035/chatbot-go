@@ -177,10 +177,10 @@ func TestNonProviderFailuresDoNotCoolProvider(t *testing.T) {
 	cases := []struct {
 		name string
 		fn   func(context.Context, string, *Request) (string, error)
-		// dead 模型本身被冷卻（404 等），所以下一個請求不會再呼叫它.
+		// dead 模型本身被冷卻（404 等）或限流延後（429），所以下一個請求不會再呼叫它.
 		dead bool
 	}{
-		{"429", failWith(groqTPM429), false},
+		{"429", failWith(groqTPM429), true},
 		{"404", failWith(nvidia404), true},
 		{"daily quota", failWith(geminiDaily), true},
 		{"request too large", failWith(groqTooLarge), true},

@@ -42,7 +42,11 @@ func doJSON(ctx context.Context, client *http.Client, method, url string, header
 		return fmt.Errorf("read response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return &APIError{Status: resp.StatusCode, Message: errorMessage(data), RetryAfter: retryAfterHeader(resp.Header.Get("Retry-After"))}
+		kind, code := errorKind(data)
+		return &APIError{
+			Status: resp.StatusCode, Message: errorMessage(data), RetryAfter: retryAfterHeader(resp.Header.Get("Retry-After")),
+			Type: kind, Code: code,
+		}
 	}
 	if err := json.Unmarshal(data, out); err != nil {
 		return fmt.Errorf("decode response: %w", err)
@@ -76,6 +80,26 @@ func errorMessage(data []byte) string {
 		data = data[:maxRaw]
 	}
 	return string(data)
+}
+
+// errorKind [F1224-06] 取 error.type 與 error.code；code 不是字串時（Gemini 是數字）改取 error.status. 解析不了回空字串，不影響 errorMessage.
+func errorKind(data []byte) (kind, code string) {
+	var payload struct {
+		Error struct {
+			Type   any `json:"type"`
+			Code   any `json:"code"`
+			Status any `json:"status"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(data, &payload) != nil {
+		return "", ""
+	}
+	kind, _ = payload.Error.Type.(string)
+	code, ok := payload.Error.Code.(string)
+	if !ok {
+		code, _ = payload.Error.Status.(string)
+	}
+	return kind, code
 }
 
 func retryAfterHeader(v string) time.Duration {
