@@ -844,7 +844,7 @@ func TestLiveCorpusJudge(t *testing.T) {
 			t.Error("rows[:100] 搭配 97 筆結果的涵蓋斷言必須非 nil")
 		}
 		if liveCorpusCoverageErr(rows, results[:189]) == nil {
-			t.Error("193 列搭配 189 筆結果的涵蓋斷言必須非 nil")
+			t.Error("196 列搭配 189 筆結果的涵蓋斷言必須非 nil")
 		}
 		s := judgeLiveCorpus(results)
 		if s.sent != 193 || s.writeRows != 132 || s.readRows != 60 || s.writeHigh != 0 || s.readAsWriteHigh != 0 || s.errors != 0 {
