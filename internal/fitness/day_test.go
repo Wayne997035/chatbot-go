@@ -57,6 +57,18 @@ func TestParseDay(t *testing.T) {
 		{"future words mixed stay future", "明天 後天 跑步", 0, DayFuture},
 		{"past with a mid-sentence future note", "昨天去划船 兩組,明天再來兩組", -1, DayOK}, // [F1215-32] 75e03ffc ②：句中的明天是附註
 		{"today with a mid-sentence future note", "今天跑步 明天跑步", 0, DayOK},       // [F1215-32] 75e03ffc ②
+		// [F1224-32] 句首「下週…」：後面寫了日詞又有量 → 照那天；其餘照舊是計畫.
+		{"next week head, done today", "下週的比賽 我今天跑步30分鐘", 0, DayOK},
+		{"next week head, done yesterday", "下週的比賽 我昨天跑步30分鐘", -1, DayOK},
+		{"next week head, done the day before", "下週比賽 前天深蹲 3組10下", -2, DayOK},
+		{"next week head, done last night", "下個月比賽 昨晚跑步30分鐘", -1, DayOK},
+		{"next week head, amount belongs to the plan", "下週跑步30分鐘 今天先休息", 0, DayFuture},
+		{"next week head, not today", "下週跑步30分鐘 不是今天", 0, DayFuture},
+		{"next week head, days ago is not a day word", "下週比賽 3天前跑步30分鐘", 0, DayFuture},
+		{"next week head, M/D is not a day word", "下週比賽 12/10 跑步30分鐘", 0, DayFuture},
+		{"next week head, two days", "下週比賽 今天跑步30分鐘 昨天游泳1公里", 0, DayConflict},
+		{"today first, next week last", "今天跑步 30分鐘 比賽在下週", 0, DayOK},
+		{"yesterday first, next week last", "昨天跑步 30分鐘，下週三。", -1, DayOK},
 		{"empty", "", 0, DayNone},
 	}
 	for _, tt := range tests {

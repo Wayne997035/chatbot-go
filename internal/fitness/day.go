@@ -99,8 +99,11 @@ const (
 	nextPeriodRest = `(?:六日|[一二三四五六日天末])?(?:的?` + daySpace + `(?:\d{1,2}|` + dayZhDay + `)` + daySpace + `[號号日])?`
 )
 
-// nextPeriodHead 句首的「下週…」（含「下個星期三」）：整句是未來的事.
+// nextPeriodHead 句首的「下週…」（含「下個星期三」）：整句是未來的事，例外見 planHead.
 var nextPeriodHead = regexp.MustCompile(`^\s*(?:我們?)?` + nextPeriodHeadWords)
+
+// plainDayWord [F1224-32] 直接說哪一天的日詞；N天前、M/D、上週X 不算.
+var plainDayWord = regexp.MustCompile(`^(?:今[天日]|昨[天日晚夜]|大?前[天日]|前晚)$`)
 
 // nextPeriodTail 整句以「下週…」收尾（第 1 組是下週片段）；只在句子沒有任何日期時才算未來（「今天跑步，比賽在下週三。」記今天）.
 // [F1215-33] 句尾「下個月10號」同算（與 reFutureNote 同一段字形）.
@@ -1247,15 +1250,30 @@ func zhTens(rs []rune, i int, digit map[rune]int) int {
 	return tens*10 + ones
 }
 
+// planHead [F1224-32] 句首是「下週…」而且整句是計畫. 例外：後面有今天 / 昨天 / 前天這類日詞，而且從第一個日詞到句尾有紀錄訊號
+// （「下週的比賽 我今天跑步30分鐘」）→ 「下週」只是附註，照那天判.
+func (s *dayScan) planHead(text string) bool {
+	if !nextPeriodHead.MatchString(text) {
+		return false
+	}
+	for _, f := range s.frags {
+		if f.kind == fragStd && plainDayWord.MatchString(string(s.orig[f.start:f.end])) {
+			return !HasRecordSignal(string(s.orig[f.start:]))
+		}
+	}
+	return true
+}
+
 // ParseDayAt [F1214-15] 以 now 當今天決定一句話的日期（台北日界）.
 //   - 標準寫法說得出哪一天且在今天往前 14 天內（含 -14）→ (offset, DayOK)；更早 → DayUnsupported。
 //   - 句子裡有標準寫法以外、過去或方向不明的日期線索（含標準日期旁邊的線索）→ DayVague（反問）；一句兩個不同日期 → DayConflict。
-//   - 未來日、句首「下週…」→ DayFuture；句尾的「下週…」只在沒有任何日期時才算；句中的「下週…」是附註，不影響.
+//   - 未來日、句首「下週…」→ DayFuture（後面寫了今天 / 昨天 / 前天又有量的除外，見 planHead）；句尾的「下週…」只在沒有任何日期時才算；句中的「下週…」是附註，不影響.
 func ParseDayAt(text string, now time.Time) (offset int, status DayStatus) {
-	if nextPeriodHead.MatchString(text) {
+	s := scanDays(text, now)
+	if s.planHead(text) {
 		return 0, DayFuture
 	}
-	return scanDays(text, now).decide()
+	return s.decide()
 }
 
 // BadDateFormat [F1214-42] 句子裡有亂打的日期寫法（C4：12-10、12.10、2026-12-10、12/10/2026）：askDayClarify 靠它加提示句.
@@ -1317,6 +1335,10 @@ func ReplaceDateWords(text string, now time.Time, date string) string {
 	}
 	var b strings.Builder
 	last, first := 0, true
+	if nextPeriodHead.MatchString(text) { // [F1224-32] 日期放最前面，句首才不會又是「下週…」而被當成計畫
+		b.WriteString(date + " ")
+		first = false
+	}
 	for _, f := range s.frags {
 		if f.kind&replaceableFrags == 0 || f.start < last {
 			continue
@@ -1412,10 +1434,10 @@ func collapseSpaces(in string) string {
 
 // DayCandidatesAt [F1214-16] DayVague 句子的反問卡候選 offset（最多 12 個）；不是 DayVague → nil.
 func DayCandidatesAt(text string, now time.Time) []int {
-	if nextPeriodHead.MatchString(text) {
+	s := scanDays(text, now)
+	if s.planHead(text) {
 		return nil
 	}
-	s := scanDays(text, now)
 	if _, st := s.decide(); st != DayVague {
 		return nil
 	}

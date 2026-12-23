@@ -1100,3 +1100,19 @@ func TestParseDayClueAgoNoFormatHint(t *testing.T) {
 		}
 	}
 }
+
+// [F1224-32] 句首「下週…」又寫今天、旁邊還有一個日期：反問卡要有按鈕，按下去就記那天，不再變回計畫.
+func TestDayCandidatesNextWeekHeadWithDayWord(t *testing.T) {
+	const text = "下週比賽 今天跑步30分鐘 15號也有"
+	if _, st := ParseDayAt(text, dayAtMon); st != DayVague {
+		t.Fatalf("status = %v, want DayVague", st)
+	}
+	got := DayCandidatesAt(text, dayAtMon)
+	if len(got) == 0 || got[0] != 0 {
+		t.Fatalf("candidates = %v, want today first", got)
+	}
+	picked := ReplaceDateWords(text, dayAtMon, "12/10")
+	if off, st := ParseDayAt(picked, dayAtMon); off != -4 || st != DayOK {
+		t.Errorf("ParseDayAt(%q) = (%d, %v), want (-4, DayOK)", picked, off, st)
+	}
+}
