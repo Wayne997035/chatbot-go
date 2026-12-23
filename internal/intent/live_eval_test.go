@@ -1305,7 +1305,7 @@ func TestLiveRepeatHoldCheck(t *testing.T) {
 		{"MX4 lost also_ask", "MX4", slices.Repeat([]Decision{workout(ConfidenceHigh)}, 5), true},
 		{"WK1 exact", "WK1", slices.Repeat([]Decision{week("2026-12-27")}, 5), false},
 		{"WK1 to off by one day", "WK1", slices.Repeat([]Decision{week("2026-12-28")}, 5), true},
-		{"WK2 to beyond lower bound", "WK2", slices.Repeat([]Decision{Decision{Intent: WeatherQuery, Args: map[string]string{"place": "士林跟內湖", "from": "2026-12-21", "to": "2026-12-28"}}}, 5), false},
+		{"WK2 to beyond lower bound", "WK2", slices.Repeat([]Decision{{Intent: WeatherQuery, Args: map[string]string{"place": "士林跟內湖", "from": "2026-12-21", "to": "2026-12-28"}}}, 5), false},
 		{"WK10 unexpected range", "WK10", slices.Repeat([]Decision{week("2026-12-27")}, 5), true},
 	}, func(id string, d *Decision) bool { return liveRepeatOK(rows[id], d) })
 }
