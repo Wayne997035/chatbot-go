@@ -124,7 +124,7 @@ func retryWait(err error) (time.Duration, bool) {
 
 const maxErrorRunes = 160
 
-// errorTokenPattern 錯誤類型欄位的白名單：只有英文字母與 _ . -、最長 64 字；回顯的使用者文字（中文、空白、數字）過不了. [F1224-06]
+// errorTokenPattern [F1224-06] 錯誤類型欄位的白名單：只有英文字母與 _ . -、最長 64 字；回顯的使用者文字（中文、空白、數字）過不了.
 var errorTokenPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z_.-]{0,63}$`)
 
 // errorFields [F1224-06] 組出 " type=… code=…"；缺欄不印，不符白名單印 invalid、不帶原值.
