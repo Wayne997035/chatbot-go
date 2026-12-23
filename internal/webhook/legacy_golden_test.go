@@ -43,7 +43,8 @@ const (
 	// W53–W58 六列是依決策 eb301597 只追加（前 171 列不動），沒有在 b083edf 重錄 [F1208-27][F1208-30].
 	// [F1215-67] AW1、AW2 兩列照同一先例只追加（前 177 列不動），observed 取目前 AI 停用管線的實測回覆.
 	// [F1221-18] WK1–WK14 十四列同樣只追加，SkipReason 填 legacySkipNoAIOffExit（AI 關閉的行為由 TestWeekCorpusAIOff 逐列比對）.
-	legacyGoldenRowCount = 193
+	// MX1–MX3 三列同樣只追加，AI 關閉的行為由 workout_day_test.go 逐字比對同一句.
+	legacyGoldenRowCount = 196
 	// legacyGoldenOverrideTicket override 列的標記（GTD 7334212e）.
 	legacyGoldenOverrideTicket = "7334212e"
 	// legacyGoldenQAAnswer 問答 fake 的固定回答.
@@ -55,7 +56,9 @@ const (
 	legacySkipM19       = "m19_split_unreachable_via_processEvents"
 	// legacySkipNoAIOffExit [F1221-18] WK1–WK14 的略過原因.
 	legacySkipNoAIOffExit = "AI 關閉的行為由 TestWeekCorpusAIOff 比對"
-	legacyAskSetsText     = "我今天深蹲60公斤"
+	// legacySkipDayTests MX1–MX3 的略過原因.
+	legacySkipDayTests = "AI 關閉的行為由 TestMidSentenceFutureNoteStillRecords、TestOnlyDonePartRecorded 比對"
+	legacyAskSetsText  = "我今天深蹲60公斤"
 )
 
 // legacyGoldenSkips 在 AI 停用下不成立、不比對的列（M02、M16、M20 前提是 AI 成功或意圖 fake；M19 見 legacySkipM19）.
@@ -68,6 +71,7 @@ var legacyGoldenSkips = map[string]string{
 	"WK5": legacySkipNoAIOffExit, "WK6": legacySkipNoAIOffExit, "WK7": legacySkipNoAIOffExit, "WK8": legacySkipNoAIOffExit,
 	"WK9": legacySkipNoAIOffExit, "WK10": legacySkipNoAIOffExit, "WK11": legacySkipNoAIOffExit, "WK12": legacySkipNoAIOffExit,
 	"WK13": legacySkipNoAIOffExit, "WK14": legacySkipNoAIOffExit,
+	"MX1": legacySkipDayTests, "MX2": legacySkipDayTests, "MX3": legacySkipDayTests,
 }
 
 // legacyGoldenOverrideIDs override 集合恰為這四列（7334212e 擴大為「legacy 單打短句原文外送」整類，GTD ca1567e6）：

@@ -12269,5 +12269,29 @@
     "observed": null,
     "expected": null,
     "override": ""
+  },
+  {
+    "id": "MX1",
+    "text": "今天臥推 3組10下 明天再練腿",
+    "skip_reason": "AI 關閉的行為由 TestMidSentenceFutureNoteStillRecords、TestOnlyDonePartRecorded 比對",
+    "observed": null,
+    "expected": null,
+    "override": ""
+  },
+  {
+    "id": "MX2",
+    "text": "午餐吃了牛肉麵 明天再吃",
+    "skip_reason": "AI 關閉的行為由 TestMidSentenceFutureNoteStillRecords、TestOnlyDonePartRecorded 比對",
+    "observed": null,
+    "expected": null,
+    "override": ""
+  },
+  {
+    "id": "MX3",
+    "text": "後天臥推50公斤 5下",
+    "skip_reason": "AI 關閉的行為由 TestMidSentenceFutureNoteStillRecords、TestOnlyDonePartRecorded 比對",
+    "observed": null,
+    "expected": null,
+    "override": ""
   }
 ]

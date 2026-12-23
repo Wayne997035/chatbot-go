@@ -446,6 +446,7 @@ func TestOnlyDonePartRecorded(t *testing.T) {
 		"昨天沒運動 明天去跑步30分鐘",
 		"今天沒跑 明天會跑步30分鐘",
 		"今天不練 明天深蹲 3組10下",
+		"後天臥推50公斤 5下",
 	}
 	for _, text := range plans {
 		t.Run("plan/"+text, func(t *testing.T) {
