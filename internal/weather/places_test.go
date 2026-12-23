@@ -144,12 +144,13 @@ func TestWeatherTurnIsTakenOnce(t *testing.T) {
 // [F1215-66] 只換地點的追問：整句只由地名、分隔字與追問字組成才算.
 func TestFollowUpPlaces(t *testing.T) {
 	entries := taipeiEntries()
-	for text, want := range map[string]int{"那士林呢": 1, "士林呢": 1, "內湖的呢": 1, "那士林跟內湖呢": 2, "那邊士林咧？": 1, "那士林明天呢": 1, "內湖明日呢": 1} {
+	for text, want := range map[string]int{"那士林呢": 1, "士林呢": 1, "內湖的呢": 1, "那士林跟內湖呢": 2, "那邊士林咧？": 1} {
 		if got := FollowUpPlaces(text, entries); len(got) != want {
 			t.Errorf("%q: places = %+v, want %d", text, got, want)
 		}
 	}
-	for _, text := range []string{"那士林夜市呢", "士林好玩嗎", "那呢", "我要怎麼成功減重"} {
+	// [F1221-13] 含明天的追問不再是「換地點」：交意圖分類帶日期範圍.
+	for _, text := range []string{"那士林夜市呢", "士林好玩嗎", "那呢", "我要怎麼成功減重", "那士林明天呢", "內湖明日呢"} {
 		if got := FollowUpPlaces(text, entries); got != nil {
 			t.Errorf("%q is not a place-only follow-up: %+v", text, got)
 		}
@@ -210,43 +211,11 @@ func TestButtonPlaces(t *testing.T) {
 	}
 }
 
-// [F1215-75] 「那明天呢」這類只換時間的追問：沒有地名、只由追問字、明天與查天氣用語組成，且一定有「明天」.
-func TestTomorrowFollowUp(t *testing.T) {
-	followUps := []string{
-		"那明天呢", "明天呢", "那明天", "明天咧", "那明天的呢", "明日呢", "那明天會下雨嗎", "明天要帶傘嗎", "明天天氣如何", "明天？",
-		"明天早上會下雨嗎", "明天下午會下雨嗎", "明早會下雨嗎", "那明早呢",
-	}
-	for _, text := range followUps {
-		if !TomorrowFollowUp(text) {
-			t.Errorf("%q must be a tomorrow follow-up", text)
-		}
-	}
-	// 整句有明天以外的日子（今天、後天、週末…）不是只問明天：「明天後天會下雨嗎」只回明天卡等於丟掉後天.
-	others := []string{
-		"那呢", "那今天呢", "那士林明天呢", "明天吃什麼", "明天要去跑步", "明天見", "我明天會很忙", "",
-		"明天後天會下雨嗎", "那今天明天呢", "明天週末呢", "後天明天呢", "現在跟明天呢", "明天今晚會冷嗎", "這週明天呢", "明晚會下雨嗎", "明天晚上會下雨嗎", "那明天晚上呢",
-	}
-	for _, text := range others {
-		if TomorrowFollowUp(text) {
-			t.Errorf("%q must not be a tomorrow follow-up", text)
-		}
-	}
-	// [F1215-78] 明天類字出現兩次是後天（s1215c security-engineer R2-02），不是只問明天.
-	for _, text := range []string{"明天的明天呢", "明日的明日呢", "那明天的明天會下雨嗎", "明天的明日呢"} {
-		if TomorrowFollowUp(text) {
-			t.Errorf("%q is the day after tomorrow, not a tomorrow follow-up", text)
-		}
-	}
-}
-
-// [F1215-78] 明天類字（明天、明日、明早）的出現次數：恰好一次才是在問明天.
-func TestTomorrowMentions(t *testing.T) {
-	for text, want := range map[string]int{
-		"那明天呢": 1, "明日呢": 1, "那明早呢": 1, "那士林明天呢": 1, "明天的明天呢": 2, "明日的明日呢": 2, "明天明早": 2, "那今天呢": 0, "": 0,
-	} {
-		if got := TomorrowMentions(text); got != want {
-			t.Errorf("TomorrowMentions(%q) = %d, want %d", text, got, want)
-		}
+// [F1221-13] buttonNoWeatherWords 內容不變（問答按鈕行為不變）：追問字 + 明天字 + 「請問」，逐項與改前的字表相等.
+func TestButtonNoWeatherWordsUnchanged(t *testing.T) {
+	want := []string{"那", "那麼", "那邊", "呢", "的呢", "咧", "?", "？", "明天", "明日", "明早", "請問"}
+	if !slices.Equal(buttonNoWeatherWords, want) {
+		t.Errorf("buttonNoWeatherWords = %v, want %v", buttonNoWeatherWords, want)
 	}
 }
 

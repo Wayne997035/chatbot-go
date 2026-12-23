@@ -31,6 +31,24 @@ var elementNameMap = map[string]string{
 	"體感溫度":     "AT",
 }
 
+// 一週資料的最高 / 最低溫度元素縮寫 [F1221-02].
+const (
+	abbrMaxT = "MaxT"
+	abbrMinT = "MinT"
+)
+
+// weekElementNameMap [F1221-02] 一週資料用的對照表 = elementNameMap 全部項目 + 最高 / 最低溫度.
+// 不把最高 / 最低溫度加進 elementNameMap：今天天氣卡（extractElements）與明天時段（extractNextDays）共用它，會讓今天卡多兩行.
+var weekElementNameMap = func() map[string]string {
+	m := make(map[string]string, len(elementNameMap)+2)
+	for k, v := range elementNameMap {
+		m[k] = v
+	}
+	m["最高溫度"] = abbrMaxT
+	m["最低溫度"] = abbrMinT
+	return m
+}()
+
 // 預報同步的套件層接縫（測試可換）.
 var (
 	// forecastNow 時鐘；createTime 與時段選擇都用它.
@@ -146,7 +164,7 @@ func fetchAndProcess(
 	createTime := now.In(taipei).Format(createTimeLayout)
 	noons := nextDaysNoons(now, taipei)
 
-	var total, failed int // [F37-08] 每批一行 INFO，不逐筆
+	var total, failed, weekMinMaxMissing int // [F37-08] 每批一行 INFO，不逐筆
 	for _, locations := range cwaResp.Records.Locations {
 		cityName := strings.ReplaceAll(locations.LocationsName, "臺", "台")
 
@@ -162,11 +180,15 @@ func fetchAndProcess(
 				District:   loc.LocationName,
 				Elements:   elements,
 				NextDays:   extractNextDays(loc.WeatherElement, noons),
+				Week:       extractWeek(loc.WeatherElement, now),
 				CreateTime: createTime,
 				Dataset:    spec.Dataset,
 			}
 
 			total++
+			if !weekHasMinMax(forecast.Week) {
+				weekMinMaxMissing++
+			}
 			if err := repo.Upsert(ctx, forecast); err != nil {
 				failed++
 				slog.Warn("upsert weather", "city", cityName, "district", loc.LocationName, "error", err)
@@ -174,7 +196,8 @@ func fetchAndProcess(
 		}
 	}
 	// [F37-08] forecast 寫入批次行（AST 守門把 weather_store.Upsert 算成由此行記錄）.
-	slog.Info("forecast batch written", "total", total, "ok", total-failed, "failed", failed)
+	slog.Info("forecast batch written", "total", total, "ok", total-failed, "failed", failed,
+		"week_minmax_missing", weekMinMaxMissing)
 
 	return nil
 }
@@ -232,6 +255,50 @@ func extractNextDays(weatherElements []models.CWAWeatherElement, noons []time.Ti
 		}
 	}
 	return elements
+}
+
+// weekHasMinMax [F1221-17] 一週資料同時有最高與最低溫度（各至少一段）；用於同步 log 的 week_minmax_missing 計數.
+func weekHasMinMax(week []weatherstore.ForecastElement) bool {
+	var hasMax, hasMin bool
+	for _, el := range week {
+		hasMax = hasMax || el.ElementName == abbrMaxT
+		hasMin = hasMin || el.ElementName == abbrMinT
+	}
+	return hasMax && hasMin
+}
+
+// weekMaxPeriods [F1221-01] 一週資料每個元素最多收幾段（7 天 x 2 個 12 小時時段 = 14，留 2 段餘裕）.
+const weekMaxPeriods = 16
+
+// extractWeek [F1221-01] 一週資料：每個元素收「尚未結束」（EndTime 晚於 now）且有值的時段，依輸入順序，每元素最多 16 段.
+// 縮寫取 weekElementNameMap（含最高 / 最低溫度）；不在表內的元素跳過；沒有任何段時回 nil.
+func extractWeek(weatherElements []models.CWAWeatherElement, now time.Time) []weatherstore.ForecastElement {
+	var out []weatherstore.ForecastElement
+	for _, we := range weatherElements {
+		abbr, ok := weekElementNameMap[we.ElementName]
+		if !ok {
+			continue
+		}
+		taken := 0
+		for _, t := range we.Time {
+			if taken >= weekMaxPeriods {
+				break
+			}
+			end := parseTimeSafe(t.EndTime)
+			if end.IsZero() || !end.After(now) {
+				continue
+			}
+			value := extractValue(abbr, t.ElementValue)
+			if value == "" {
+				continue
+			}
+			out = append(out, weatherstore.ForecastElement{
+				ElementName: abbr, Description: we.ElementName, Value: value, StartTime: t.StartTime, EndTime: t.EndTime,
+			})
+			taken++
+		}
+	}
+	return out
 }
 
 // periodAt 這個元素涵蓋 t 的時段（有值才算）.
@@ -326,6 +393,10 @@ func extractValue(abbr string, evs []models.CWAElementValue) string {
 		return ev.Weather
 	case "WeatherDescription":
 		return ev.WeatherDescription
+	case abbrMaxT: // [F1221-02] 一週資料的最高溫度.
+		return ev.MaxTemperature
+	case abbrMinT: // [F1221-02] 一週資料的最低溫度.
+		return ev.MinTemperature
 	default:
 		return ""
 	}

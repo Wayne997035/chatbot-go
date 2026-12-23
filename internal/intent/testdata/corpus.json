@@ -1788,5 +1788,185 @@
     "want_also_ask": "false",
     "want_write": "log_meal high;記一餐",
     "ai_off_want": "現行退路記餐路徑"
+  },
+  {
+    "id": "WK1",
+    "text": "內湖這週天氣分析",
+    "source": "s1221 一週天氣分析 決策 8b12f88a / ec62104a / 7c771131",
+    "want_intent": "weather_query",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入;range=2026-12-21~2026-12-27;place=內湖",
+    "ai_off_want": "實測:AI 關閉→問答(助理回答 1 次),不回天氣卡,0 寫入"
+  },
+  {
+    "id": "WK2",
+    "text": "士林跟內湖接下來天氣怎樣",
+    "source": "s1221 一週天氣分析 決策 8b12f88a / ec62104a / 7c771131",
+    "want_intent": "weather_query",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入;range=2026-12-21~>=2026-12-27;place=士林跟內湖",
+    "ai_off_want": "實測:AI 關閉→問答(助理回答 1 次),不回天氣卡,0 寫入"
+  },
+  {
+    "id": "WK3",
+    "text": "這週末內湖天氣",
+    "source": "s1221 一週天氣分析 決策 8b12f88a / ec62104a / 7c771131",
+    "want_intent": "weather_query",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入;range=2026-12-26~2026-12-27;place=內湖",
+    "ai_off_want": "實測:AI 關閉→問答(助理回答 1 次),不回天氣卡,0 寫入"
+  },
+  {
+    "id": "WK4",
+    "text": "週三內湖會下雨嗎",
+    "source": "s1221 一週天氣分析 決策 8b12f88a / ec62104a / 7c771131",
+    "want_intent": "weather_query",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入;range=2026-12-23~2026-12-23;place=內湖",
+    "ai_off_want": "實測:AI 關閉→問答(助理回答 1 次),不回天氣卡,0 寫入"
+  },
+  {
+    "id": "WK5",
+    "text": "後天士林要帶傘嗎",
+    "source": "s1221 一週天氣分析 決策 8b12f88a / ec62104a / 7c771131",
+    "want_intent": "weather_query",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入;range=2026-12-23~2026-12-23;place=士林",
+    "ai_off_want": "實測:AI 關閉→天氣卡(只有今天),0 寫入,助理回答 0 次"
+  },
+  {
+    "id": "WK6",
+    "text": "內湖明天天氣",
+    "source": "s1221 一週天氣分析 決策 8b12f88a / ec62104a / 7c771131",
+    "want_intent": "weather_query",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入;range=2026-12-22~2026-12-22;place=內湖",
+    "ai_off_want": "實測:AI 關閉→天氣卡(只有今天),0 寫入,助理回答 0 次"
+  },
+  {
+    "id": "WK7",
+    "text": "那明天呢",
+    "source": "s1221 一週天氣分析 決策 8b12f88a / ec62104a / 7c771131",
+    "want_intent": "weather_query",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入;range=2026-12-22~2026-12-22;place=none",
+    "ai_off_want": "實測:AI 關閉→問答(助理回答 1 次),不回天氣卡,0 寫入"
+  },
+  {
+    "id": "WK8",
+    "text": "那內湖明天呢",
+    "source": "s1221 一週天氣分析 決策 8b12f88a / ec62104a / 7c771131",
+    "want_intent": "weather_query",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入;range=2026-12-22~2026-12-22;place=內湖",
+    "ai_off_want": "實測:AI 關閉→問答(助理回答 1 次),不回天氣卡,0 寫入"
+  },
+  {
+    "id": "WK9",
+    "text": "下個月內湖天氣",
+    "source": "s1221 一週天氣分析 決策 8b12f88a / ec62104a / 7c771131",
+    "want_intent": "weather_query",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入;range=2027-01-01~2027-01-31;place=內湖",
+    "ai_off_want": "實測:AI 關閉→問答(助理回答 1 次),不回天氣卡,0 寫入"
+  },
+  {
+    "id": "WK10",
+    "text": "內湖天氣",
+    "source": "s1221 一週天氣分析 決策 8b12f88a / ec62104a / 7c771131",
+    "want_intent": "weather_query",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入;range=none;place=內湖",
+    "ai_off_want": "實測:AI 關閉→天氣卡(只有今天),0 寫入,助理回答 0 次"
+  },
+  {
+    "id": "WK11",
+    "text": "今天內湖會下雨嗎",
+    "source": "s1221 一週天氣分析 決策 8b12f88a / ec62104a / 7c771131",
+    "want_intent": "weather_query",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入;range=none;place=內湖",
+    "ai_off_want": "實測:AI 關閉→天氣卡(只有今天),0 寫入,助理回答 0 次"
+  },
+  {
+    "id": "WK12",
+    "text": "明天吃什麼",
+    "source": "s1221 一週天氣分析 決策 8b12f88a / ec62104a / 7c771131",
+    "want_intent": "ask_question",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入;range=none;place=none",
+    "ai_off_want": "實測:AI 關閉→問答(助理回答 1 次),不回天氣卡,0 寫入"
+  },
+  {
+    "id": "WK13",
+    "text": "週三晚上跑步 30 分鐘",
+    "source": "s1221 一週天氣分析 決策 8b12f88a / ec62104a / 7c771131；沒說清楚哪一天就反問 987d1248",
+    "want_intent": "log_workout",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入;range=none;place=none",
+    "ai_off_want": "實測(47c50a0):AI 關閉時規則先接住跑步句,回「是哪一天？」補問日期(pending=day_clarify),0 寫入"
+  },
+  {
+    "id": "WK14",
+    "text": "天氣好冷",
+    "source": "s1221 一週天氣分析 決策 8b12f88a / ec62104a / 7c771131",
+    "want_intent": "chitchat",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入;range=none;place=none",
+    "ai_off_want": "實測:AI 關閉→問答(助理回答 1 次),不回天氣卡,0 寫入"
+  },
+  {
+    "id": "MX1",
+    "text": "今天臥推 3組10下 明天再練腿",
+    "source": "decision 2a70fb42",
+    "want_intent": "log_workout",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "log_workout high;只記今天那段",
+    "ai_off_want": "規則只看做完的那段,記重訓 1 筆"
+  },
+  {
+    "id": "MX2",
+    "text": "午餐吃了牛肉麵 明天再吃",
+    "source": "decision 0183b061",
+    "want_intent": "log_meal",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "log_meal high;只記午餐",
+    "ai_off_want": "規則只看吃過的那段,記一餐"
+  },
+  {
+    "id": "MX3",
+    "text": "後天臥推50公斤 5下",
+    "source": "PR #58 真模型探測",
+    "want_intent": "chitchat",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入",
+    "ai_off_want": "固定回覆「這次沒有記錄」,0 寫入"
+  },
+  {
+    "id": "MX4",
+    "text": "今天臥推 3組10下 明天可以練腿嗎",
+    "source": "decision 2a70fb42 + also_ask",
+    "want_intent": "log_workout",
+    "want_alt": "",
+    "want_also_ask": "true",
+    "want_write": "log_workout high;記今天那段,再回答問題",
+    "ai_off_want": "見 legacy_golden.json 的 MX4"
   }
 ]

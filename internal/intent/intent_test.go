@@ -19,6 +19,9 @@ func decisionJSON(intentName, confidence string, alsoAsk bool, args string) stri
 	return `{"intent":"` + intentName + `","confidence":"` + confidence + `","alt":"","also_ask":` + ask + `,"args":` + args + `}`
 }
 
+// noPlaceKey TestParseDecision 的 place 欄哨兵：期望 Args 沒有 place 鍵.
+const noPlaceKey = "\x00no-place"
+
 // [F30-60][F1204-04] TestParseDecision 守住（舊 TestParseIntent 的等價測試）：合法輸出被解析；未知意圖、缺欄位、錯信心、過長或含控制字元的 place 一律拒絕.
 func TestParseDecision(t *testing.T) {
 	long51 := strings.Repeat("山", 51)
@@ -29,7 +32,7 @@ func TestParseDecision(t *testing.T) {
 		text   string
 		ok     bool
 		intent string
-		place  string
+		place  string // 值為 noPlaceKey 時，通過的決策 Args 不得有 place 鍵.
 	}{
 		{"strict json", decisionJSON("quake_off", "high", false, `{}`), "關掉地震通知", true, QuakeOff, ""},
 		{"wrapped in prose", "好的：\n```json\n" + decisionJSON("weather_query", "high", false, `{"place":"日月潭"}`) + "\n```", "日月潭天氣", true, WeatherQuery, "日月潭"},
@@ -49,12 +52,29 @@ func TestParseDecision(t *testing.T) {
 		{"not json", `我覺得是關閉地震通知`, "x", false, "", ""},
 		{"empty", ``, "x", false, "", ""},
 		{"unbalanced braces", `}{`, "x", false, "", ""},
+		// [F1221-04] 日期範圍：每列只改一個條件.
+		{"range place+from+to", decisionJSON("weather_query", "high", false, `{"place":"內湖","from":"2026-12-21","to":"2026-12-27"}`), "內湖這週天氣", true, WeatherQuery, "內湖"},
+		{"range from+to without place", decisionJSON("weather_query", "high", false, `{"from":"2026-12-22","to":"2026-12-22"}`), "那明天呢", true, WeatherQuery, noPlaceKey},
+		{"range 62 days", decisionJSON("weather_query", "high", false, `{"place":"內湖","from":"2026-12-01","to":"2027-02-01"}`), "內湖天氣", true, WeatherQuery, "內湖"},
+		{"range 63 days", decisionJSON("weather_query", "high", false, `{"place":"內湖","from":"2026-12-01","to":"2027-02-02"}`), "內湖天氣", false, "", ""},
+		{"range no place no range", decisionJSON("weather_query", "high", false, `{}`), "天氣", false, "", ""},
+		{"range from after to", decisionJSON("weather_query", "high", false, `{"place":"內湖","from":"2026-12-27","to":"2026-12-21"}`), "內湖天氣", false, "", ""},
+		{"range impossible date", decisionJSON("weather_query", "high", false, `{"place":"內湖","from":"2026-02-30","to":"2026-03-02"}`), "內湖天氣", false, "", ""},
+		{"range only from", decisionJSON("weather_query", "high", false, `{"place":"內湖","from":"2026-12-21"}`), "內湖天氣", false, "", ""},
+		{"range only to", decisionJSON("weather_query", "high", false, `{"place":"內湖","to":"2026-12-27"}`), "內湖天氣", false, "", ""},
+		{"range place not in text", decisionJSON("weather_query", "high", false, `{"place":"士林","from":"2026-12-21","to":"2026-12-27"}`), "內湖這週天氣", false, "", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, ok := Parse(tt.raw, tt.text)
 			if ok != tt.ok {
 				t.Fatalf("Parse ok = %v, want %v (got %+v)", ok, tt.ok, got)
+			}
+			if _, has := got.Args["place"]; ok && tt.place == noPlaceKey {
+				if has {
+					t.Errorf("Args must not carry a place key, got %+v", got.Args)
+				}
+				return
 			}
 			if ok && (got.Intent != tt.intent || got.Args["place"] != tt.place) {
 				t.Errorf("Parse = %+v, want intent %q place %q", got, tt.intent, tt.place)
@@ -373,5 +393,90 @@ func TestAfterWeatherHintOnlyWhenFlagged(t *testing.T) {
 	}
 	if p := f.reqs[1].Prompt; strings.Contains(p, afterWeatherHint) {
 		t.Errorf("unflagged prompt must not carry the after-weather sentence: %s", p)
+	}
+}
+
+// [F1221-04] TestDateRange from、to 都有才算範圍；其餘一律不是.
+func TestDateRange(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     map[string]string
+		from, to string
+		wantOK   bool
+	}{
+		{"both", map[string]string{"place": "內湖", "from": "2026-12-21", "to": "2026-12-27"}, "2026-12-21", "2026-12-27", true},
+		{"only from", map[string]string{"from": "2026-12-21"}, "", "", false},
+		{"only to", map[string]string{"to": "2026-12-27"}, "", "", false},
+		{"neither", map[string]string{"place": "內湖"}, "", "", false},
+		{"nil map", nil, "", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			from, to, ok := DateRange(tt.args)
+			if from != tt.from || to != tt.to || ok != tt.wantOK {
+				t.Errorf("DateRange(%v) = (%q, %q, %v), want (%q, %q, %v)", tt.args, from, to, ok, tt.from, tt.to, tt.wantOK)
+			}
+		})
+	}
+}
+
+// [F1221-05] TestClassifyPromptHasToday 今天的台灣日期與星期在 Prompt 最前面、不在 System；換算用台灣時區.
+func TestClassifyPromptHasToday(t *testing.T) {
+	taipeiLoc := time.FixedZone("CST", 8*60*60)
+	tests := []struct {
+		name string
+		now  time.Time
+		want string
+	}{
+		{
+			"monday noon in Taipei", time.Date(2026, 12, 21, 12, 0, 0, 0, taipeiLoc),
+			"今天是 2026-12-21（星期一）。日期對照：明天 2026-12-22；後天 2026-12-23；今天起七天 2026-12-21（一）、2026-12-22（二）、2026-12-23（三）、" +
+				"2026-12-24（四）、2026-12-25（五）、2026-12-26（六）、2026-12-27（日）；這週 2026-12-21～2026-12-27；這週末 2026-12-26～2026-12-27；" +
+				"下週 2026-12-28～2027-01-03；下個月 2027-01-01～2027-01-31\n",
+		},
+		{
+			"16:30Z is already next day in Taipei", time.Date(2026, 12, 21, 16, 30, 0, 0, time.UTC),
+			"今天是 2026-12-22（星期二）。日期對照：明天 2026-12-23；後天 2026-12-24；今天起七天 2026-12-22（二）、2026-12-23（三）、2026-12-24（四）、" +
+				"2026-12-25（五）、2026-12-26（六）、2026-12-27（日）、2026-12-28（一）；這週 2026-12-21～2026-12-27；這週末 2026-12-26～2026-12-27；" +
+				"下週 2026-12-28～2027-01-03；下個月 2027-01-01～2027-01-31\n",
+		},
+		{
+			"sunday still belongs to the week that began on monday; next month is short", time.Date(2027, 1, 31, 9, 0, 0, 0, taipeiLoc),
+			"今天是 2027-01-31（星期日）。日期對照：明天 2027-02-01；後天 2027-02-02；今天起七天 2027-01-31（日）、2027-02-01（一）、2027-02-02（二）、" +
+				"2027-02-03（三）、2027-02-04（四）、2027-02-05（五）、2027-02-06（六）；這週 2027-01-25～2027-01-31；這週末 2027-01-30～2027-01-31；" +
+				"下週 2027-02-01～2027-02-07；下個月 2027-02-01～2027-02-28\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			old := classifyNow
+			classifyNow = func() time.Time { return tt.now }
+			t.Cleanup(func() { classifyNow = old })
+			f := &fakeCompleter{answer: decisionJSON("none", "low", false, `{}`)}
+			if _, err := New(f).Classify(context.Background(), "嗯", Hints{}); err != nil {
+				t.Fatalf("Classify: %v", err)
+			}
+			req := f.reqs[0]
+			if !strings.HasPrefix(req.Prompt, tt.want) {
+				t.Errorf("Prompt must start with %q, got %q", tt.want, req.Prompt)
+			}
+			if strings.Contains(req.System, "今天是") || strings.Contains(req.System, tt.now.In(taipeiLoc).Format("2006-01-02")) {
+				t.Errorf("System must not carry the date: %q", req.System)
+			}
+		})
+	}
+}
+
+// [F1221-05] TestAfterWeatherHintTeachesRange 追問提示句教模型用 from、to 表示時間，且 AfterWeather 為真時進 Prompt.
+func TestAfterWeatherHintTeachesRange(t *testing.T) {
+	if !strings.Contains(afterWeatherHint, ArgFrom) || !strings.Contains(afterWeatherHint, ArgTo) {
+		t.Errorf("afterWeatherHint must mention from and to: %q", afterWeatherHint)
+	}
+	f := &fakeCompleter{answer: decisionJSON("weather_query", "high", false, `{"from":"2026-12-22","to":"2026-12-22"}`)}
+	if _, err := New(f).Classify(context.Background(), "那明天呢", Hints{AfterWeather: true}); err != nil {
+		t.Fatalf("Classify: %v", err)
+	}
+	if !strings.Contains(f.reqs[0].Prompt, afterWeatherHint) {
+		t.Errorf("flagged prompt lacks afterWeatherHint: %s", f.reqs[0].Prompt)
 	}
 }

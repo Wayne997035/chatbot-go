@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,25 +16,27 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-// TestMongoDB 提供測試用的 MongoDB container.
-// 每個測試都會創建獨立的 container，避免測試間互相影響.
+// TestMongoDB 提供測試用的 MongoDB.
+// 整個套件共用一個 container，每個測試用自己的資料庫，互相看不到資料；每個測試各開一個 container 會讓 CI 逾時.
 type TestMongoDB struct {
-	Container testcontainers.Container
-	Client    *mongo.Client
-	Database  *mongo.Database
+	Client   *mongo.Client
+	Database *mongo.Database
 }
 
-// SetupTestMongoDB 設置測試用的 MongoDB container.
-// 使用 testcontainers-go 自動管理 container 生命週期.
-// container 會使用動態分配的 port，避免與現有服務衝突.
-func SetupTestMongoDB(t *testing.T) *TestMongoDB {
-	t.Helper()
-	ctx := context.Background()
+var (
+	mongoOnce      sync.Once
+	mongoContainer testcontainers.Container
+	mongoURI       string
+	errMongoStart  error
+	mongoDBSeq     atomic.Int64
+)
 
+// startMongo 啟動共用的 MongoDB container，使用動態分配的 port，避免與現有服務衝突.
+func startMongo(ctx context.Context) (testcontainers.Container, string, error) {
 	// 不設 MONGO_INITDB_ROOT_USERNAME/PASSWORD：設了的話 image 會先啟動一個只聽容器內 127.0.0.1 的暫時 mongod
 	// 建帳號、關掉再正式啟動，等待條件可能在暫時那台就成立，測試連線時正式的還沒起來（CI 偶發 connection refused）.
 	// 測試 container 用完即丟，不需要帳號密碼；mongod 只啟動一次，「ready」就是真的 ready.
-	mongodb, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+	c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        "mongo:8.0",
 			ExposedPorts: []string{"27017/tcp"},
@@ -48,36 +52,54 @@ func SetupTestMongoDB(t *testing.T) *TestMongoDB {
 		},
 		Started: true,
 	})
-	tm := &TestMongoDB{Container: mongodb}
-	// 先註冊清理，後面任何一步失敗都不會留下 container.
-	t.Cleanup(func() { tm.Cleanup(t) })
 	if err != nil {
-		t.Fatalf("Failed to start MongoDB container: %v", err)
+		return c, "", fmt.Errorf("start MongoDB container: %w", err)
+	}
+	host, err := c.Host(ctx)
+	if err != nil {
+		return c, "", fmt.Errorf("get MongoDB host: %w", err)
+	}
+	port, err := c.MappedPort(ctx, "27017/tcp")
+	if err != nil {
+		return c, "", fmt.Errorf("get MongoDB port: %w", err)
+	}
+	return c, fmt.Sprintf("mongodb://%s:%s", host, port.Port()), nil
+}
+
+// SetupTestMongoDB 連上共用的 container，回傳這個測試專用的資料庫；測試結束時刪掉該資料庫.
+func SetupTestMongoDB(t *testing.T) *TestMongoDB {
+	t.Helper()
+	ctx := context.Background()
+	mongoOnce.Do(func() { mongoContainer, mongoURI, errMongoStart = startMongo(ctx) })
+	if errMongoStart != nil {
+		t.Fatal(errMongoStart)
 	}
 
-	host, err := mongodb.Host(ctx)
-	if err != nil {
-		t.Fatalf("Failed to get MongoDB host: %v", err)
-	}
-	port, err := mongodb.MappedPort(ctx, "27017/tcp")
-	if err != nil {
-		t.Fatalf("Failed to get MongoDB port: %v", err)
-	}
-
-	client, err := mongo.Connect(options.Client().ApplyURI(fmt.Sprintf("mongodb://%s:%s", host, port.Port())))
+	client, err := mongo.Connect(options.Client().ApplyURI(mongoURI))
 	if err != nil {
 		t.Fatalf("Failed to connect to MongoDB: %v", err)
 	}
-	tm.Client = client
+	tm := &TestMongoDB{Client: client, Database: client.Database(fmt.Sprintf("chatbot_go_test_%d", mongoDBSeq.Add(1)))}
+	// 先註冊清理，後面任何一步失敗都會斷線並刪掉資料庫.
+	t.Cleanup(func() { tm.Cleanup(t) })
 
 	pingCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if err := client.Ping(pingCtx, nil); err != nil {
-		t.Fatalf("Failed to ping MongoDB: %v\ncontainer log tail:\n%s", err, logTail(ctx, mongodb, 40))
+		t.Fatalf("Failed to ping MongoDB: %v\ncontainer log tail:\n%s", err, logTail(ctx, mongoContainer, 40))
 	}
-
-	tm.Database = client.Database("chatbot_go_test")
 	return tm
+}
+
+// terminateMongo 停止並刪除共用的 container；沒有測試用到就什麼都不做.
+func terminateMongo() error {
+	if mongoContainer == nil {
+		return nil
+	}
+	if err := testcontainers.TerminateContainer(mongoContainer); err != nil {
+		return fmt.Errorf("terminate MongoDB container: %w", err)
+	}
+	return nil
 }
 
 // logTail 回傳 container 最後 n 行 log；連線失敗時用來判斷 mongod 是還沒起來還是已經退出.
@@ -98,29 +120,15 @@ func logTail(ctx context.Context, c testcontainers.Container, n int) string {
 	return strings.Join(lines, "\n")
 }
 
-// Cleanup 清理測試資源.
-// 清理順序：1. 刪除測試 DB 2. 斷開 client 連接 3. 停止 container.
+// Cleanup 刪除這個測試的資料庫並斷開連線；container 由 TestMain 停止.
 func (tm *TestMongoDB) Cleanup(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
-
-	// 刪除測試資料庫
-	if tm.Database != nil {
-		if err := tm.Database.Drop(ctx); err != nil {
-			t.Logf("Failed to drop test database: %v", err)
-		}
+	if err := tm.Database.Drop(ctx); err != nil {
+		t.Logf("Failed to drop test database: %v", err)
 	}
-
-	// 斷開 MongoDB client 連接
-	if tm.Client != nil {
-		if err := tm.Client.Disconnect(ctx); err != nil {
-			t.Logf("Failed to disconnect MongoDB client: %v", err)
-		}
-	}
-
-	// 停止並刪除 container；TerminateContainer 會處理啟動失敗時拿到的 nil container
-	if err := testcontainers.TerminateContainer(tm.Container); err != nil {
-		t.Logf("Failed to terminate MongoDB container: %v", err)
+	if err := tm.Client.Disconnect(ctx); err != nil {
+		t.Logf("Failed to disconnect MongoDB client: %v", err)
 	}
 }
 

@@ -337,3 +337,73 @@ func TestWeatherRepoLatestCreateTimes(t *testing.T) {
 		}
 	}
 }
+
+// [F1221-01][F1221-20] Upsert 用 $set：第二次帶 Week: nil 必須把舊的一週蓋掉（week 的 bson tag 不可 omitempty）.
+func TestWeatherRepoUpsertReplacesWeek(t *testing.T) {
+	db := getTestDB(t)
+	repo := weatherstore.NewWeatherRepository(db)
+	ctx := context.Background()
+	forecast := &weatherstore.WeatherForecast{
+		ID: "台北市_內湖區", City: "台北市", District: "內湖區",
+		Elements: []weatherstore.ForecastElement{{ElementName: "PoP12h", Description: "12小時降雨機率", Value: "20"}},
+		Week: []weatherstore.ForecastElement{
+			{ElementName: "MaxT", Description: "最高溫度", Value: "24", StartTime: "2024-01-16T06:00:00+08:00", EndTime: "2024-01-16T18:00:00+08:00"},
+		},
+		CreateTime: "2024-01-15 23:40:00",
+	}
+	if err := repo.Upsert(ctx, forecast); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	got, err := repo.FindByDistrictAndCity(ctx, "內湖區", "台北市")
+	if err != nil || got == nil || len(got.Week) != 1 || got.Week[0].Value != "24" ||
+		got.Week[0].EndTime != "2024-01-16T18:00:00+08:00" {
+		t.Fatalf("week must round-trip with EndTime, got %+v err %v", got, err)
+	}
+	forecast.Week = nil
+	if err := repo.Upsert(ctx, forecast); err != nil {
+		t.Fatalf("upsert without week: %v", err)
+	}
+	got, err = repo.FindByDistrictAndCity(ctx, "內湖區", "台北市")
+	if err != nil || got == nil || len(got.Week) != 0 {
+		t.Errorf("a sync without week must clear the old periods, got %+v err %v", got, err)
+	}
+}
+
+// [F1221-03] CountMissingWeek：只數 createTime >= since 且沒有 week 欄位的文件（week: null 算存在）.
+func TestCountMissingWeek(t *testing.T) {
+	db := getTestDB(t)
+	repo := weatherstore.NewWeatherRepository(db)
+	ctx := context.Background()
+	const since = "2026-11-10 05:40:00"
+	elements := []weatherstore.ForecastElement{{ElementName: "T", Description: "平均溫度", Value: "28"}}
+
+	coll := db.Collection("weatherForecast")
+	raw := []bson.M{
+		{"_id": "raw-eq", "city": "台北市", "district": "A", "createTime": since},                    // 恰等於 since：要數
+		{"_id": "raw-late1", "city": "台北市", "district": "B", "createTime": "2026-11-10 05:41:00"}, // 晚於 since：要數
+		{"_id": "raw-late2", "city": "台北市", "district": "C", "createTime": "2026-11-10 11:40:00"}, // 晚於 since：要數
+		{"_id": "orphan", "city": "台北市", "district": "D", "createTime": "2026-11-09 05:40:00"},    // 孤兒、早於 since：不數
+	}
+	for _, d := range raw {
+		if _, err := coll.InsertOne(ctx, d); err != nil {
+			t.Fatalf("insert %v: %v", d["_id"], err)
+		}
+	}
+	upserts := []weatherstore.WeatherForecast{
+		{ID: "null-week", City: "新北市", District: "E", Elements: elements, Week: nil, CreateTime: "2026-11-10 05:41:00"},
+		{ID: "with-week", City: "新北市", District: "F", Elements: elements, Week: []weatherstore.ForecastElement{{ElementName: "MaxT", Value: "24"}}, CreateTime: "2026-11-10 05:41:00"},
+	}
+	for i := range upserts {
+		if err := repo.Upsert(ctx, &upserts[i]); err != nil {
+			t.Fatalf("upsert %s: %v", upserts[i].ID, err)
+		}
+	}
+
+	got, err := repo.CountMissingWeek(ctx, since)
+	if err != nil {
+		t.Fatalf("CountMissingWeek: %v", err)
+	}
+	if got != 3 {
+		t.Errorf("CountMissingWeek = %d, want 3 (three raw docs at/after since; null/non-empty week and the orphan excluded)", got)
+	}
+}

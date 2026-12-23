@@ -54,64 +54,14 @@ var followUpWords = []string{"那", "那麼", "那邊", "呢", "的呢", "咧", 
 // 收「明早」（早上落在白天時段內）；不收「明晚」—— 白天的預報答不了晚上.
 var tomorrowWords = []string{"明天", "明日", "明早"}
 
-// followUpAndTomorrowWords [F1215-75] 追問字加「明天」：「那士林明天呢」「那明天呢」.
-var followUpAndTomorrowWords = append(append([]string{}, followUpWords...), tomorrowWords...)
-
-// TomorrowMentions [F1215-78] 句中 tomorrowWords（明天、明日、明早）出現幾次. 恰好一次才是在問明天：
-// 「明天的明天呢」「明日的明日呢」是後天，NEVER 拿明天的時段回答（同「明天晚上」交 AI 的理由）.
-// 三個字互不包含，逐字計數不會重複算.
-func TomorrowMentions(text string) int {
-	n := 0
-	for _, w := range tomorrowWords {
-		n += strings.Count(text, w)
-	}
-	return n
-}
-
 // FollowUpPlaces [F1215-66] 句子只由官方地名、分隔字與追問字組成 → 句中的地名（去重、依出現順序）；否則 nil.
-// 只在上一輪剛查過天氣時用（「那士林呢」= 換個地點再查一次）. [F1215-75] 也收「明天」（「那士林明天呢」）.
+// 只在上一輪剛查過天氣時用（「那士林呢」= 換個地點再查一次）.
 func FollowUpPlaces(text string, candidates []DistrictEntry) []PlaceMatch {
-	tokens, onlyFollowUp := scanWith(text, candidates, followUpAndTomorrowWords)
+	tokens, onlyFollowUp := scanWith(text, candidates, followUpWords)
 	if !onlyFollowUp {
 		return nil
 	}
 	return distinctPlaces(tokens)
-}
-
-// otherDayWords [F1215-75] 查天氣用語裡「明天白天」以外的時間（封閉清單）. 整句有其中一個（「明天後天會下雨嗎」「那今天明天呢」
-// 「明天晚上呢」）就不是明天卡答得了的 —— 交原路（意圖 AI），NEVER 拿明天白天的時段回答別天或晚上（同「明晚」不收的理由）.
-var otherDayWords = []string{"今天", "今日", "今晚", "現在", "後天", "這週", "本週", "週末", "晚上"}
-
-// tomorrowFollowUpWords [F1215-75] 「那明天呢」這類只換時間的追問裡允許出現的字詞：追問字、「明天」、查天氣用語（扣掉 otherDayWords）.
-var tomorrowFollowUpWords = append(append([]string{}, followUpAndTomorrowWords...),
-	slices.DeleteFunc(slices.Clone(weatherQueryWords), func(w string) bool { return slices.Contains(otherDayWords, w) })...)
-
-// TomorrowFollowUp [F1215-75] 句子沒有地名、只由追問字、「明天」、查天氣用語與分隔字組成，且有「明天」
-// （「那明天呢」「明天呢」「那明天會下雨嗎」「明天要帶傘嗎」）. 只在上一輪剛查過天氣時用 = 同一個地點，問明天.
-// 意圖 AI 的 weather_query 必填地名（registry.go），沒有地點的追問只能在這裡接.
-func TomorrowFollowUp(text string) bool {
-	return TomorrowMentions(text) == 1 && onlyWords(NormalizePlace(text), tomorrowFollowUpWords)
-}
-
-// onlyWords [F1215-75] 整句（去掉分隔字後）可以完全切成 words 裡的字詞.
-func onlyWords(text string, words []string) bool {
-	rs := []rune(text)
-	ok := make([]bool, len(rs)+1)
-	ok[0] = true
-	for i := range rs {
-		if !ok[i] {
-			continue
-		}
-		if strings.ContainsRune(placeListSeparators, rs[i]) {
-			ok[i+1] = true
-		}
-		for _, w := range words {
-			if n := utf8.RuneCountInString(w); i+n <= len(rs) && string(rs[i:i+n]) == w {
-				ok[i+n] = true
-			}
-		}
-	}
-	return len(rs) > 0 && ok[len(rs)]
 }
 
 // maxButtonPlaces [F1215-68] 一則回覆最多附幾個「查天氣」按鈕.
@@ -120,7 +70,7 @@ const maxButtonPlaces = 3
 // buttonNoWeatherWords [F1215-71] 沒有天氣字眼的句子要附按鈕，整句只能由地名、分隔字與這些字組成：追問字、「明天」、「請問」.
 // 刻意不收「我想」「我要」「看」「查」「一下」這類常見動詞 —— 地名有同形字（成功、清水、大同、和平），
 // 「我想成功」「我要清水」「一下和平」會被當成在問台東成功鎮、台中清水區的天氣（s1215c reviewer R1-01）.
-var buttonNoWeatherWords = append(append([]string{}, followUpAndTomorrowWords...), "請問")
+var buttonNoWeatherWords = append(append(append([]string{}, followUpWords...), tomorrowWords...), "請問")
 
 // buttonQuestionMarks [F1215-76] 沒有天氣字眼的句子要有其中一個才附按鈕（決策 d740c7e9）：句子在問，才是在問那個地點.
 // 「明天成功」「請問成功」「那清水」沒有 —— 成功、清水、和平、大同是同形字，那、明天、請問本身不構成問句（s1215c reviewer R2-02）.

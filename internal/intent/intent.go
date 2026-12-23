@@ -66,7 +66,42 @@ const classifyAttemptTimeout = 2500 * time.Millisecond
 const editOfferHint = "\n旗標：上一輪助理剛提議要修改紀錄；使用者的「好」「要」「對」這類肯定短句是同意修改，判 edit_record。"
 
 // afterWeatherHint [F1215-67] AfterWeather 為真時附在使用者訊息後的固定句（程式常數，不含使用者輸入）.
-const afterWeatherHint = "\n旗標：上一輪使用者剛查過天氣；只換地點的追問（例如「那士林呢」「士林那邊呢」）判 weather_query，place 填句中地點原文；問別的事照常判。"
+// [F1221-05] 只換時間或地點的追問都判 weather_query：地點填 place、時間填 from / to.
+const afterWeatherHint = "\n旗標：上一輪使用者剛查過天氣；只換時間或地點的追問（例如「那士林呢」「那明天呢」）判 weather_query，place 填句中地點原文（沒有就不填），時間用 from、to；問別的事照常判。"
+
+// classifyNow 取得「現在」；套件層變數，測試可換.
+var classifyNow = time.Now
+
+// taipei 台灣時區（照 internal/nutrition/day.go）；載入失敗時用固定 +8.
+var taipei = loadTaipei()
+
+func loadTaipei() *time.Location {
+	if loc, err := time.LoadLocation("Asia/Taipei"); err == nil {
+		return loc
+	}
+	return time.FixedZone("CST", 8*60*60)
+}
+
+// weekdayNames 依 time.Weekday 排列（週日 = 0）.
+var weekdayNames = [...]string{"日", "一", "二", "三", "四", "五", "六"}
+
+// todayLine [F1221-05] 分類 Prompt 最前面的一行：台灣日期、星期與日期對照. 模型自己推算「這週」會算錯
+// （實測週一問「這週」回上週六到這週五），所以常用的範圍都由程式算好給它照抄.
+func todayLine(now time.Time) string {
+	local := now.In(taipei)
+	day := func(n int) time.Time { return local.AddDate(0, 0, n) }
+	span := func(from, to time.Time) string { return from.Format(dateLayout) + "～" + to.Format(dateLayout) }
+	week := make([]string, 0, 7)
+	for i := range 7 {
+		week = append(week, day(i).Format(dateLayout)+"（"+weekdayNames[day(i).Weekday()]+"）")
+	}
+	monday := -(int(local.Weekday()) + 6) % 7 // 這週一離今天幾天（週一 = 0、週日 = -6）
+	nextMonth := time.Date(local.Year(), local.Month()+1, 1, 0, 0, 0, 0, taipei)
+	return "今天是 " + local.Format(dateLayout) + "（星期" + weekdayNames[local.Weekday()] + "）。日期對照：明天 " +
+		day(1).Format(dateLayout) + "；後天 " + day(2).Format(dateLayout) + "；今天起七天 " + strings.Join(week, "、") +
+		"；這週 " + span(day(monday), day(monday+6)) + "；這週末 " + span(day(monday+5), day(monday+6)) +
+		"；下週 " + span(day(monday+7), day(monday+13)) + "；下個月 " + span(nextMonth, nextMonth.AddDate(0, 1, -1)) + "\n"
+}
 
 // Classifier 把訊息分類成意圖.
 type Classifier struct {
@@ -122,7 +157,7 @@ func (c *Classifier) Classify(ctx context.Context, text string, hints Hints) (De
 	if err != nil {
 		return Decision{}, ErrInvalidOutput
 	}
-	prompt := "使用者訊息（JSON 字串）：" + string(quoted)
+	prompt := todayLine(classifyNow()) + "使用者訊息（JSON 字串）：" + string(quoted)
 	if hints.LastTurnOfferedEdit {
 		prompt += editOfferHint
 	}

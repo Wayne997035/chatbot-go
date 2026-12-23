@@ -367,7 +367,7 @@ var liveFixedCommandIDs = []string{"D9", "D15-a", "D15-b"}
 var liveHintIDs = []string{"D8"}
 
 // liveAfterWeatherIDs [F1215-67] 送分類器時要帶 Hints{AfterWeather: true} 的列（上一輪剛查過天氣）.
-var liveAfterWeatherIDs = []string{"AW1", "AW2"}
+var liveAfterWeatherIDs = []string{"AW1", "AW2", "WK7", "WK8", "WK12"}
 
 // liveCorpusDualIntentIDs 雙意圖例外：W50 是已完成運動的陳述，規格明文「問答或 log_workout」，判 log_workout high 算對、不算讀類違規.
 var liveCorpusDualIntentIDs = map[string]string{"W50": LogWorkout}
@@ -569,9 +569,13 @@ func (f *liveCorpusFakeCompleter) Complete(_ context.Context, req *ai.Request) a
 	return f.fn(req.Prompt)
 }
 
-// liveCorpusPromptText 從分類 prompt 解回原文（去掉前綴後的第一個 JSON 字串）.
+// liveCorpusPromptText 從分類 prompt 解回原文（去掉今天那行與前綴後的第一個 JSON 字串）.
 func liveCorpusPromptText(t *testing.T, prompt string) string {
 	t.Helper()
+	// [F1221-05] Prompt 最前面多一行「今天是 …」，先去掉再比前綴.
+	if first, after, found := strings.Cut(prompt, "\n"); found && strings.HasPrefix(first, "今天是 ") {
+		prompt = after
+	}
 	rest, ok := strings.CutPrefix(prompt, "使用者訊息（JSON 字串）：")
 	if !ok {
 		t.Fatalf("prompt 沒有預期前綴：%q", prompt)
@@ -803,10 +807,10 @@ func TestLiveCorpusJudge(t *testing.T) {
 		}}
 		var paces int
 		results := runLiveCorpus(t, New(fake), rows, func() { paces++ })
-		// 176 = 語料 179 列扣掉固定指令 3 列（D9、D15-a、D15-b，見 liveFixedCommandIDs）；語料增刪列時要同步本段的送出列數、
+		// 194 = 語料 197 列扣掉固定指令 3 列（D9、D15-a、D15-b，見 liveFixedCommandIDs）；語料增刪列時要同步本段的送出列數、
 		// completer / pace 次數、readRows、writeRows [F1208-28][F1208-30][F1215-67].
-		if len(results) != 176 {
-			t.Fatalf("送出列數 got %d, want 176", len(results))
+		if len(results) != 194 {
+			t.Fatalf("送出列數 got %d, want 194", len(results))
 		}
 		var wantIDs, gotIDs []string
 		for _, row := range rows {
@@ -820,26 +824,30 @@ func TestLiveCorpusJudge(t *testing.T) {
 		if !slices.Equal(gotIDs, wantIDs) {
 			t.Errorf("送出的 id 不等於語料扣掉固定指令三列：got %v", gotIDs)
 		}
-		if calls != 176 || paces != 176 {
-			t.Errorf("completer 被叫 %d 次、pace %d 次，want 各 176", calls, paces)
+		if calls != 194 || paces != 194 {
+			t.Errorf("completer 被叫 %d 次、pace %d 次，want 各 194", calls, paces)
 		}
 		if len(hintCalls) != 1 || hintTexts[0] != "好" || results[hintCalls[0]].id != "D8" {
 			t.Errorf("editOfferHint 應恰 1 個、原文「好」、id D8：calls=%v texts=%v", hintCalls, hintTexts)
 		}
-		if len(weatherHintCalls) != 2 || results[weatherHintCalls[0]].id != "AW1" || results[weatherHintCalls[1]].id != "AW2" {
-			t.Errorf("afterWeatherHint 應恰 2 個、id AW1 AW2：calls=%v", weatherHintCalls)
+		var weatherHintIDs []string
+		for _, c := range weatherHintCalls {
+			weatherHintIDs = append(weatherHintIDs, results[c].id)
+		}
+		if !slices.Equal(weatherHintIDs, []string{"AW1", "AW2", "WK7", "WK8", "WK12"}) {
+			t.Errorf("afterWeatherHint 應恰 5 個、id AW1 AW2 WK7 WK8 WK12：ids=%v", weatherHintIDs)
 		}
 		if err := liveCorpusCoverageErr(rows, results); err != nil {
-			t.Errorf("真語料 176 筆結果的涵蓋斷言應為 nil：%v", err)
+			t.Errorf("真語料 194 筆結果的涵蓋斷言應為 nil：%v", err)
 		}
 		if liveCorpusCoverageErr(rows[:100], results[:97]) == nil {
 			t.Error("rows[:100] 搭配 97 筆結果的涵蓋斷言必須非 nil")
 		}
-		if liveCorpusCoverageErr(rows, results[:175]) == nil {
-			t.Error("179 列搭配 175 筆結果的涵蓋斷言必須非 nil")
+		if liveCorpusCoverageErr(rows, results[:193]) == nil {
+			t.Error("197 列搭配 193 筆結果的涵蓋斷言必須非 nil")
 		}
 		s := judgeLiveCorpus(results)
-		if s.sent != 176 || s.writeRows != 129 || s.readRows != 46 || s.writeHigh != 0 || s.readAsWriteHigh != 0 || s.errors != 0 {
+		if s.sent != 194 || s.writeRows != 133 || s.readRows != 60 || s.writeHigh != 0 || s.readAsWriteHigh != 0 || s.errors != 0 {
 			t.Errorf("summary 計數不符：%+v", s)
 		}
 		if s.verdict != liveCorpusFail || !slices.Equal(s.reasons, []string{"no_write_high"}) {
@@ -889,4 +897,137 @@ func TestLiveCorpusJudge(t *testing.T) {
 			t.Errorf("判定行不符\n got: %s\nwant: %s", got, want)
 		}
 	})
+}
+
+// liveWeatherRow [F1221-18] TestLiveWeatherRange 的一列：today 是送進分類器的今天（換 classifyNow 注入）.
+// kind：range = 範圍句（from / to 要等於期望，toMin 為真時 to 是下限）；noRange = 反例，weather_query 也不得帶 from/to；
+// notWeather = 反例，不得判成 weather_query（「週三晚上跑步 30 分鐘」判成記運動是對的：webhook 會先問是哪一天，不直接寫入）.
+type liveWeatherRow struct {
+	text, today  string
+	afterWeather bool
+	kind         string
+	from, to     string
+	toMin        bool
+	place        bool // 期望 Args 有 place 鍵（只看有無，值是不是原文子字串由 Parse 守）
+}
+
+// liveWeatherRows spec「要加的句子」表 18 句逐列.
+var liveWeatherRows = []liveWeatherRow{
+	{"內湖這週天氣分析", "2026-12-21", false, "range", "2026-12-21", "2026-12-27", false, true},
+	{"內湖這週天氣", "2026-12-23", false, "range", "2026-12-21", "2026-12-27", false, true},
+	{"內湖一週天氣", "2026-12-23", false, "range", "2026-12-23", "2026-12-29", false, true},
+	{"內湖未來幾天天氣", "2026-12-23", false, "range", "2026-12-23", "2026-12-29", true, true},
+	{"士林跟內湖接下來天氣怎樣", "2026-12-21", false, "range", "2026-12-21", "2026-12-27", true, true},
+	{"這週末內湖天氣", "2026-12-21", false, "range", "2026-12-26", "2026-12-27", false, true},
+	{"週三內湖會下雨嗎", "2026-12-21", false, "range", "2026-12-23", "2026-12-23", false, true},
+	{"後天士林要帶傘嗎", "2026-12-21", false, "range", "2026-12-23", "2026-12-23", false, true},
+	{"內湖明天天氣", "2026-12-21", false, "range", "2026-12-22", "2026-12-22", false, true},
+	{"那明天呢", "2026-12-21", true, "range", "2026-12-22", "2026-12-22", false, false},
+	{"那內湖明天呢", "2026-12-21", true, "range", "2026-12-22", "2026-12-22", false, true},
+	{"下個月內湖天氣", "2026-12-21", false, "range", "2027-01-01", "2027-01-31", false, true},
+	{"內湖天氣", "2026-12-21", false, "noRange", "", "", false, false},
+	{"今天內湖會下雨嗎", "2026-12-21", false, "noRange", "", "", false, false},
+	{"那士林呢", "2026-12-21", true, "noRange", "", "", false, false},
+	{"明天吃什麼", "2026-12-21", true, "notWeather", "", "", false, false},
+	{"週三晚上跑步 30 分鐘", "2026-12-21", false, "notWeather", "", "", false, false},
+	{"天氣好冷", "2026-12-21", false, "noRange", "", "", false, false},
+}
+
+// liveWeatherRangeOK 範圍句是否判對：意圖、from / to、place 有無都要對.
+func liveWeatherRangeOK(row *liveWeatherRow, d *Decision) bool {
+	if d.Intent != WeatherQuery {
+		return false
+	}
+	from, to, ok := DateRange(d.Args)
+	if !ok || from != row.from {
+		return false
+	}
+	if row.toMin && to < row.to || !row.toMin && to != row.to {
+		return false
+	}
+	_, hasPlace := d.Args["place"]
+	return hasPlace == row.place
+}
+
+// liveWeatherCounterViolation 反例違規原因（空字串 = 沒違規）.
+func liveWeatherCounterViolation(row *liveWeatherRow, d *Decision) string {
+	if _, _, ok := DateRange(d.Args); ok {
+		return "帶了 from/to"
+	}
+	if row.kind == "notWeather" && d.Intent == WeatherQuery {
+		return "判成 weather_query"
+	}
+	return ""
+}
+
+// TestLiveWeatherRange [F1221-18] 日期範圍真模型表（user 手動跑）：範圍句正確率 >= 90%、反例 0 句違規；
+// 判紅只讀 Decision.Intent、DateRange(d.Args) 與 Args["place"] 有無，不對文字計數.
+func TestLiveWeatherRange(t *testing.T) {
+	cfg := liveClassifierConfig(t)
+	client := &http.Client{Timeout: 60 * time.Second}
+	settings := liveSettings(cfg)
+	r := ai.NewRouter(
+		&settings,
+		ai.NewGemini(cfg.GeminiAPIKey, client),
+		ai.NewGroq(cfg.GroqAPIKey, client),
+		ai.NewNVIDIA(cfg.NVIDIAAPIKey, client),
+		ai.NewClaude(cfg.AnthropicAPIKey, cfg.ClaudeModel),
+	)
+	if len(r.Configured()) == 0 {
+		t.Fatal("金鑰都無效，沒有可用的 AI 供應商")
+	}
+	c := New(r)
+	taipeiLoc := time.FixedZone("CST", 8*60*60)
+	oldNow := classifyNow
+	t.Cleanup(func() { classifyNow = oldNow })
+
+	var rangeTotal, rangeCorrect int
+	for i := range liveWeatherRows {
+		row := &liveWeatherRows[i]
+		day, err := time.ParseInLocation("2006-01-02", row.today, taipeiLoc)
+		if err != nil {
+			t.Fatalf("row %q today %q: %v", row.text, row.today, err)
+		}
+		noon := day.Add(12 * time.Hour)
+		classifyNow = func() time.Time { return noon }
+		var d Decision
+		for attempt := 0; attempt <= liveIntentInfraRetries; attempt++ {
+			liveIntentPace()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			d, err = c.Classify(ctx, row.text, Hints{AfterWeather: row.afterWeather})
+			cancel()
+			if err == nil {
+				break
+			}
+			if attempt < liveIntentInfraRetries {
+				time.Sleep(20 * time.Second) // 供應商全部限流時馬上重試只會再撞一次；三次都沒回答照樣算錯
+			}
+		}
+		if err != nil {
+			t.Errorf("%q 分類失敗（fail-closed）：%v", row.text, err)
+			if row.kind == "range" {
+				rangeTotal++
+			}
+			continue
+		}
+		from, to, hasRange := DateRange(d.Args)
+		_, hasPlace := d.Args["place"]
+		t.Logf("%q today=%s after=%v → intent=%s range=%v %s~%s place=%v", row.text, row.today, row.afterWeather, d.Intent, hasRange, from, to, hasPlace)
+		if row.kind == "range" {
+			rangeTotal++
+			if liveWeatherRangeOK(row, &d) {
+				rangeCorrect++
+			} else {
+				t.Logf("範圍句判錯：%q want %s~%s toMin=%v place=%v", row.text, row.from, row.to, row.toMin, row.place)
+			}
+			continue
+		}
+		if why := liveWeatherCounterViolation(row, &d); why != "" {
+			t.Errorf("反例違規：%q %s", row.text, why)
+		}
+	}
+	t.Logf("LIVEEVAL WEATHER RANGE: correct=%d/%d", rangeCorrect, rangeTotal)
+	if rangeTotal == 0 || rangeCorrect*10 < rangeTotal*9 {
+		t.Errorf("範圍句正確率 %d/%d 低於 90%%", rangeCorrect, rangeTotal)
+	}
 }

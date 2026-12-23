@@ -228,3 +228,26 @@ func fcstSwapSleep(t *testing.T) *int {
 	t.Cleanup(func() { forecastSleep = old })
 	return &n
 }
+
+// fcstWeekRepo [F1221-03] 另外實作 weekMissingCounter（createTime 由 latest 決定）；記下收到的 since.
+type fcstWeekRepo struct {
+	fcstLatestRepo
+	missing int64
+	weekErr error
+
+	mu    sync.Mutex
+	since []string
+}
+
+func (r *fcstWeekRepo) CountMissingWeek(_ context.Context, since string) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.since = append(r.since, since)
+	return r.missing, r.weekErr
+}
+
+func (r *fcstWeekRepo) Since() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.since)
+}

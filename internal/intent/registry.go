@@ -55,6 +55,8 @@ type Spec struct {
 	AllowAlsoAsk bool
 	// Examples 選填 few-shot 句子，只進 prompt.
 	Examples []string
+	// Cross 選填：逐鍵驗證與必填檢查之後，對整組 args 做跨鍵檢查（nil 跳過）；回傳 false 整筆輸出作廢.
+	Cross func(args map[string]string) bool
 }
 
 // Decision 一次分類通過驗證後的結果；欄位值都來自封閉集合或已驗證的 args，Provider / Model 只給 log 用.
@@ -79,6 +81,12 @@ var (
 	sexKinds     = []string{profile.SexMale, profile.SexFemale}
 )
 
+// weatherQueryDescribe weather_query 的說明：範圍語意只寫給模型看，程式端不做任何時間詞判斷.
+const weatherQueryDescribe = "想查某個地方的天氣；args.place 填訊息中出現的地名原文（2 到 50 字，不要加字、不要改寫，句中沒有地名就不填）；" +
+	"args.from、args.to 填想查的日期範圍（台灣日期 YYYY-MM-DD，兩個一起給），日期照「日期對照」抄，不要自己推算：問現在、今天或沒提時間就不填 from、to（「接下來」「未來幾天」「這幾天」都算有提時間，要填）；" +
+	"問特定一天（明天、後天、週三…）from、to 都填那一天；「這週」是本週星期一到星期日；「週末」是本週六到週日；" +
+	"「一週」是今天起 7 天；「接下來」「未來幾天」「這幾天」（例如「接下來天氣怎樣」）from 填今天、to 至少填今天加 6 天；「下個月」是下個月 1 日到月底"
+
 // registry 明確列表（不用 init() 自註冊）；順序 = prompt 內的順序.
 var registry = []Spec{
 	{
@@ -86,14 +94,19 @@ var registry = []Spec{
 		Examples: []string{"跑步 30分鐘 會瘦嗎", "體重70是不是太重"},
 	},
 	{
-		Name: Chitchat, Class: ClassRead, Describe: "閒聊、感想、陳述事實或對機器人說話，沒有要記錄或操作的意思（打算要做、還沒做的事也算）",
+		Name: Chitchat, Class: ClassRead, Describe: "閒聊、感想、陳述事實或對機器人說話，沒有要記錄或操作的意思（打算要做、還沒做的事也算，包括日期還沒到的運動、餐點）",
 		Examples: []string{"跑步 會消耗比較多就對了", "我買了兩組沙發", "這陣子胖到 80 了"}, // [F1209-01] 變化敘述是閒聊（改寫句，不抄語料）
 	},
 	// [F1209-03] 整批刪除不在註冊表（規格第 301 行：破壞性操作不進註冊表），判 none.
 	{Name: None, Class: ClassRead, Describe: "完全無法判斷想做什麼（單字、亂碼、意思不明），或要機器人做它沒有的功能（例如一次刪光全部紀錄）"},
 	{
-		Name: WeatherQuery, Class: ClassRead, Describe: "想查某個地方的天氣，args.place 填訊息中出現的地名原文（2 到 50 字，不要加字、不要改寫）",
-		Args: []ArgSpec{{Name: "place", Required: true, Validate: validPlace}},
+		Name: WeatherQuery, Class: ClassRead, Describe: weatherQueryDescribe,
+		Args: []ArgSpec{
+			{Name: "place", Validate: validPlace},
+			{Name: ArgFrom, Validate: validDate},
+			{Name: ArgTo, Validate: validDate},
+		},
+		Cross: weatherCross,
 	},
 	{Name: ListSubscriptions, Class: ClassRead, Describe: "問自己開了哪些通知"},
 	{
@@ -103,8 +116,11 @@ var registry = []Spec{
 		Args: []ArgSpec{{Name: "report", Required: true, Validate: oneOf(reportKinds)}},
 	},
 	{Name: ShowHelp, Class: ClassRead, Describe: "想知道機器人有什麼功能、怎麼使用"},
-	{Name: LogMeal, Class: ClassWrite, AllowAlsoAsk: true, Describe: "使用者說自己已經吃或喝了什麼，或要求記下一餐；問句、想吃或打算吃（還沒吃）都不是"},
-	{Name: LogWorkout, Class: ClassWrite, AllowAlsoAsk: true, Describe: "使用者說自己已經做了運動（含重訓），或要記運動；問句、打算要做（還沒做）都不是"},
+	{Name: LogMeal, Class: ClassWrite, AllowAlsoAsk: true, Describe: "使用者說自己已經吃或喝了什麼，或要求記下一餐；" +
+		"問句、想吃或打算吃（還沒吃）、日期還沒到的（明天、後天、下週的餐點，就算寫了份量）都不是；同一句也說了已經吃過的，照記（同時在問就把 also_ask 填 true）；整句只是在問的不算"},
+	{Name: LogWorkout, Class: ClassWrite, AllowAlsoAsk: true, Describe: "使用者說自己已經做了運動（含重訓），或要記運動；" +
+		"問句、打算要做（還沒做）、日期還沒到的（明天、後天、下週的運動，就算寫了重量、次數或時間）都不是；" +
+		"同一句也說了已經做完的（例如「今天…，明天再…」），照記（同時在問就把 also_ask 填 true）；整句只是在問的不算"},
 	{
 		Name: UpdateProfile, Class: ClassWrite, NeedOne: true,
 		Describe: "整句都在陳述自己目前的身體數值，args 可給 weight_kg（體重公斤）、height_cm（身高公分）、age（年齡）、sex（male 或 female），至少一個，數字要和訊息原文一模一樣；" +

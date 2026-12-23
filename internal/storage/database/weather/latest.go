@@ -2,6 +2,7 @@ package weatherstore
 
 import (
 	"context"
+	"fmt"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
@@ -35,4 +36,18 @@ func (r *WeatherRepo) LatestCreateTimes(ctx context.Context) (map[string]string,
 		out[row.Dataset] = row.Latest
 	}
 	return out, nil
+}
+
+// CountMissingWeek [F1221-03] 數 createTime 不早於 since、且沒有 week 欄位的文件.
+// createTime 是固定寬度字串，字典序即時間序（同 LatestCreateTimes）；week 為 null 的文件欄位存在，不算缺.
+func (r *WeatherRepo) CountMissingWeek(ctx context.Context, since string) (int64, error) {
+	filter := bson.D{
+		{Key: "week", Value: bson.D{{Key: "$exists", Value: false}}},
+		{Key: "createTime", Value: bson.D{{Key: "$gte", Value: since}}},
+	}
+	n, err := r.collection.CountDocuments(ctx, filter)
+	if err != nil {
+		return 0, fmt.Errorf("count weather docs missing week: %w", err)
+	}
+	return n, nil
 }

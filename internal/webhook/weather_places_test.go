@@ -146,11 +146,18 @@ func TestWeatherQueryWithSeveralPlaces(t *testing.T) {
 
 // [F1215-61] AI 只抽出一個地名而原句也只有它：照舊精確 → 模糊回單一地點（不受多地名分支影響）.
 func TestWeatherQuerySinglePlaceUnchanged(t *testing.T) {
-	f := newPlacesFixture(t, answerJSON("weather_query", "士林", "high"), true)
+	// [F1221-14] 夾具帶明天時段（降雨機率 70）：卡只講今天（30%），不含明天段與明天的 70%.
+	f := newFollowUpFixturePoP(t, &promptRecorder{answer: answerJSON("weather_query", "士林", "high")}, "30", "70")
+	if fc, err := f.h.weatherLookup.ByCityAndDistrict(context.Background(), "台北市", "士林區"); err != nil || fc == nil || len(fc.NextDays) == 0 {
+		t.Fatalf("the fixture forecast must carry tomorrow's periods, got %+v err=%v", fc, err)
+	}
 	reply := f.say(t, "士林天氣如何")
-	f.assertWeatherOnly(t, reply, "士林區")
+	f.assertWeatherOnly(t, reply, "士林區", "30%")
 	if strings.Contains(reply, "內湖區") {
 		t.Errorf("only 士林 was asked: %s", reply)
+	}
+	if strings.Contains(reply, "明天天氣預報") || strings.Contains(reply, "70%") {
+		t.Errorf("the weather card is about today only: %s", reply)
 	}
 }
 

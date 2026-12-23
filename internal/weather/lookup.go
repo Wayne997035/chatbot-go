@@ -113,13 +113,23 @@ func (l *Lookup) ByDistrict(ctx context.Context, district string) ([]weatherstor
 
 // ByCityAndDistrict 依城市 + 區域精確查詢.
 func (l *Lookup) ByCityAndDistrict(ctx context.Context, city, district string) (*weatherstore.WeatherForecast, error) {
+	return l.byCityAndDistrict(ctx, city, district, false)
+}
+
+// WeekByCityAndDistrict 同 ByCityAndDistrict，但快取裡的預報沒有一週資料時不算命中、改讀資料庫：
+// 補抓完成後到快取過期前，快取裡仍是沒有一週資料的舊版.
+func (l *Lookup) WeekByCityAndDistrict(ctx context.Context, city, district string) (*weatherstore.WeatherForecast, error) {
+	return l.byCityAndDistrict(ctx, city, district, true)
+}
+
+func (l *Lookup) byCityAndDistrict(ctx context.Context, city, district string, needWeek bool) (*weatherstore.WeatherForecast, error) {
 	city = strings.ReplaceAll(city, "臺", "台")
 	cacheKey := cityDistrictKeyPrefix + fmt.Sprintf("%s_%s", city, district)
 
 	// Cache check（Redis，或 Redis 不可用時的本地快取）
 	if cached, ok := l.cacheGet(ctx, l.localCityDistrict, cacheKey); ok {
 		var forecast weatherstore.WeatherForecast
-		if json.Unmarshal(cached, &forecast) == nil {
+		if json.Unmarshal(cached, &forecast) == nil && (!needWeek || len(forecast.Week) > 0) {
 			slog.Debug("weather cache hit")
 			return &forecast, nil
 		}

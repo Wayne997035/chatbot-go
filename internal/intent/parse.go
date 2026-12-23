@@ -91,7 +91,7 @@ func parseArgs(raw json.RawMessage) (map[string]string, bool) {
 	return out, true
 }
 
-// argsAllowed args 只能含 Spec 宣告的鍵、必填齊（全選填的意圖至少一個）、值沒有控制字元且不超過長度上限、各鍵過自己的驗證.
+// argsAllowed args 只能含 Spec 宣告的鍵、必填齊（全選填的意圖至少一個）、跨鍵檢查（Spec.Cross）通過、值沒有控制字元且不超過長度上限、各鍵過自己的驗證.
 func argsAllowed(spec *Spec, args map[string]string, text string) bool {
 	declared := make(map[string]ArgSpec, len(spec.Args))
 	for _, a := range spec.Args {
@@ -111,5 +111,8 @@ func argsAllowed(spec *Spec, args map[string]string, text string) bool {
 			return false
 		}
 	}
-	return !spec.NeedOne || len(args) > 0
+	if spec.NeedOne && len(args) == 0 {
+		return false
+	}
+	return spec.Cross == nil || spec.Cross(args)
 }

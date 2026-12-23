@@ -48,6 +48,10 @@ func TestParseClosedContract(t *testing.T) {
 			Decision{Intent: WeatherQuery, Confidence: ConfidenceHigh, Args: map[string]string{"place": long50}},
 		},
 		{
+			"weather_query declares place/from/to", aiT1Raw(WeatherQuery, "", "high", false, `{"place":"內湖","from":"2026-12-21","to":"2026-12-27"}`), "內湖這週天氣",
+			Decision{Intent: WeatherQuery, Confidence: ConfidenceHigh, Args: map[string]string{"place": "內湖", "from": "2026-12-21", "to": "2026-12-27"}},
+		},
+		{
 			"update_profile number as string", aiT1Raw(UpdateProfile, "", "high", false, `{"weight_kg":"65","sex":"male"}`), "我65公斤 男",
 			Decision{Intent: UpdateProfile, Confidence: ConfidenceHigh, Args: map[string]string{"weight_kg": "65", "sex": "male"}},
 		},
@@ -116,6 +120,7 @@ func TestParseClosedContract(t *testing.T) {
 		{"also_ask on update_profile", aiT1Raw(UpdateProfile, "", "high", true, `{"weight_kg":"65"}`), "65公斤"},
 		{"extra args key on no-arg intent", aiT1Raw(AskQuestion, "", "high", false, `{"x":"y"}`), "x"},
 		{"extra args key beside declared", aiT1Raw(WeatherQuery, "", "high", false, `{"place":"日月潭","country":"TW"}`), "日月潭"},
+		{"fourth key beside place/from/to", aiT1Raw(WeatherQuery, "", "high", false, `{"place":"內湖","from":"2026-12-21","to":"2026-12-27","days":"7"}`), "內湖這週天氣"},
 		{"required arg missing", aiT1Raw(WeatherQuery, "", "high", false, `{}`), "日月潭"},
 		{"arg value is bool", aiT1Raw(WeatherQuery, "", "high", false, `{"place":true}`), "日月潭"},
 		{"arg value is nested object", aiT1Raw(WeatherQuery, "", "high", false, `{"place":{"a":"日月潭"}}`), "日月潭"},
@@ -300,6 +305,29 @@ func TestNumberSpans(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("NumberSpans(%q) = %q, want %q", tt.text, got, tt.want)
+			}
+		})
+	}
+}
+
+// [F1221-04] TestValidDate 日期值必須是 YYYY-MM-DD 且是真實存在的日期.
+func TestValidDate(t *testing.T) {
+	tests := []struct {
+		val  string
+		want bool
+	}{
+		{"2026-12-21", true},
+		{"2028-02-29", true},
+		{"2026-02-30", false},
+		{"2026-1-5", false},
+		{"20261221", false},
+		{"2026-12-21 ", false},
+		{"", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.val, func(t *testing.T) {
+			if got := validDate(tt.val, ""); got != tt.want {
+				t.Errorf("validDate(%q) = %v, want %v", tt.val, got, tt.want)
 			}
 		})
 	}
