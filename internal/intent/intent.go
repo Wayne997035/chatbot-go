@@ -103,6 +103,13 @@ func todayLine(now time.Time) string {
 		"；下週 " + span(day(monday+7), day(monday+13)) + "；下個月 " + span(nextMonth, nextMonth.AddDate(0, 1, -1)) + "\n"
 }
 
+// nowLine [F1223-12] 接在使用者訊息之後的現在時刻行：「剛剛」可能跨日、日期對照沒有昨天與前天，所以由程式算好給模型照抄.
+func nowLine(now time.Time) string {
+	local := now.In(taipei)
+	return "\n現在時刻 " + local.Format("15:04") + "；一小時前是 " + local.Add(-time.Hour).Format(quakeTimeLayout) +
+		"；昨天 " + local.AddDate(0, 0, -1).Format(dateLayout) + "；前天 " + local.AddDate(0, 0, -2).Format(dateLayout) + "。"
+}
+
 // Classifier 把訊息分類成意圖.
 type Classifier struct {
 	completer Completer
@@ -157,7 +164,8 @@ func (c *Classifier) Classify(ctx context.Context, text string, hints Hints) (De
 	if err != nil {
 		return Decision{}, ErrInvalidOutput
 	}
-	prompt := todayLine(classifyNow()) + "使用者訊息（JSON 字串）：" + string(quoted)
+	now := classifyNow() // [F1223-12] 兩行用同一個現在時間.
+	prompt := todayLine(now) + "使用者訊息（JSON 字串）：" + string(quoted) + nowLine(now)
 	if hints.LastTurnOfferedEdit {
 		prompt += editOfferHint
 	}

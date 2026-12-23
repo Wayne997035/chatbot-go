@@ -20,6 +20,8 @@ const dateLayout = "2006-01-02"
 
 var dateShape = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
+var quakeTimeShape = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$`)
+
 // validDate [F1221-04] YYYY-MM-DD 且是真實存在的日期.
 func validDate(val, _ string) bool {
 	if !dateShape.MatchString(val) {
@@ -48,6 +50,30 @@ func weatherCross(args map[string]string) bool {
 		return false
 	}
 	return t.Sub(f) <= maxRangeDays*24*time.Hour
+}
+
+// validQuakeTime [F1223-10] YYYY-MM-DD HH:MM 且是真實存在的時刻（24:00 不收）.
+func validQuakeTime(val, _ string) bool {
+	if !quakeTimeShape.MatchString(val) {
+		return false
+	}
+	_, err := time.Parse(quakeTimeLayout, val)
+	return err == nil
+}
+
+// quakeCross [F1223-10] quake_query 的跨鍵檢查：from、to 同有同無（都沒有也可以）；from 不晚於 to；不設天數上限.
+func quakeCross(args map[string]string) bool {
+	from, hasFrom := args[ArgFrom]
+	to, hasTo := args[ArgTo]
+	if hasFrom != hasTo {
+		return false
+	}
+	if !hasFrom {
+		return true
+	}
+	f, errF := time.Parse(quakeTimeLayout, from)
+	t, errT := time.Parse(quakeTimeLayout, to)
+	return errF == nil && errT == nil && !t.Before(f)
 }
 
 // DateRange [F1221-04] from、to 都有才回 ok；值已在 Parse 驗過格式，這裡不重驗.

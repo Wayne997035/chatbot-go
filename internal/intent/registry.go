@@ -87,6 +87,11 @@ const weatherQueryDescribe = "想查某個地方的天氣；args.place 填訊息
 	"問特定一天（明天、後天、週三…）from、to 都填那一天；「這週」是本週星期一到星期日；「週末」是本週六到週日；" +
 	"「一週」是今天起 7 天；「接下來」「未來幾天」「這幾天」（例如「接下來天氣怎樣」）from 填今天、to 至少填今天加 6 天；「下個月」是下個月 1 日到月底"
 
+// quakeQueryDescribe [F1223-13] quake_query 的說明：時間語意只寫給模型看，程式端不做任何時間詞判斷.
+const quakeQueryDescribe = "想知道地震或海嘯實際發生的情況（有沒有發生、規模、震央）；args.from、args.to 填想查的台灣時間（YYYY-MM-DD HH:MM，兩個一起給），" +
+	"照日期對照與現在時刻抄，不要自己推算：「剛剛」「剛才」是一小時前到現在；指某一天就是那天 00:00 到 23:59；沒提時間或問最近就不填；" +
+	"句中地名不用填。問地震知識、防災、地震對交通的影響是 ask_question；要開關通知是 quake_on 或 quake_off"
+
 // registry 明確列表（不用 init() 自註冊）；順序 = prompt 內的順序.
 var registry = []Spec{
 	{
@@ -108,6 +113,15 @@ var registry = []Spec{
 		},
 		Cross: weatherCross,
 	},
+	{
+		// [F1223-10] 讀類、不開 AllowAlsoAsk.
+		Name: QuakeQuery, Class: ClassRead, Describe: quakeQueryDescribe,
+		Args: []ArgSpec{
+			{Name: ArgFrom, Validate: validQuakeTime},
+			{Name: ArgTo, Validate: validQuakeTime},
+		},
+		Cross: quakeCross,
+	},
 	{Name: ListSubscriptions, Class: ClassRead, Describe: "問自己開了哪些通知"},
 	{
 		Name: ShowReport, Class: ClassRead,
@@ -120,7 +134,8 @@ var registry = []Spec{
 		"問句、想吃或打算吃（還沒吃）、日期還沒到的（明天、後天、下週的餐點，就算寫了份量）都不是；同一句也說了已經吃過的，照記（同時在問就把 also_ask 填 true）；整句只是在問的不算"},
 	{Name: LogWorkout, Class: ClassWrite, AllowAlsoAsk: true, Describe: "使用者說自己已經做了運動（含重訓），或要記運動；" +
 		"問句、打算要做（還沒做）、日期還沒到的（明天、後天、下週的運動，就算寫了重量、次數或時間）都不是；" +
-		"同一句也說了已經做完的（例如「今天…，明天再…」），照記（同時在問就把 also_ask 填 true）；整句只是在問的不算"},
+		"同一句也說了已經做完的（例如「今天…，明天再…」），照記（同時在問就把 also_ask 填 true）；整句只是在問的不算" +
+		"；叫你記、或講出動作加重量或次數，而沒有問句、打算、未來時間的，也是要記運動"}, // [F1223-13]
 	{
 		Name: UpdateProfile, Class: ClassWrite, NeedOne: true,
 		Describe: "整句都在陳述自己目前的身體數值，args 可給 weight_kg（體重公斤）、height_cm（身高公分）、age（年齡）、sex（male 或 female），至少一個，數字要和訊息原文一模一樣；" +

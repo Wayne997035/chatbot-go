@@ -29,6 +29,7 @@ var intentRoutes = map[string]intentRoute{
 	intent.Chitchat:          {(*WebhookHandler).routeChitchat},
 	intent.None:              {(*WebhookHandler).routeNone},
 	intent.WeatherQuery:      {(*WebhookHandler).routeWeatherQuery},
+	intent.QuakeQuery:        {(*WebhookHandler).routeQuakeQuery}, // [F1223-14]
 	intent.ListSubscriptions: {(*WebhookHandler).routeListSubscriptions},
 	intent.ShowReport:        {(*WebhookHandler).routeShowReport},
 	intent.ShowHelp:          {(*WebhookHandler).routeShowHelp},

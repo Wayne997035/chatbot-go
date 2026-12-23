@@ -1968,5 +1968,135 @@
     "want_also_ask": "true",
     "want_write": "log_workout high;記今天那段,再回答問題",
     "ai_off_want": "見 legacy_golden.json 的 MX4"
+  },
+  {
+    "id": "EQ1",
+    "text": "有地震喔",
+    "source": "s1223 地震查詢 決策 94cd8ea3",
+    "want_intent": "quake_query",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入",
+    "ai_off_want": "實測(6fd8350):AI 關閉→問答(助理回答 1 次),不回地震資料,0 寫入"
+  },
+  {
+    "id": "EQ2",
+    "text": "剛剛是不是地震",
+    "source": "s1223 地震查詢 決策 94cd8ea3",
+    "want_intent": "quake_query",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入",
+    "ai_off_want": "實測(6fd8350):AI 關閉→問答(助理回答 1 次),不回地震資料,0 寫入"
+  },
+  {
+    "id": "EQ3",
+    "text": "花蓮剛剛有地震嗎",
+    "source": "s1223 地震查詢 決策 94cd8ea3",
+    "want_intent": "quake_query",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入",
+    "ai_off_want": "實測(6fd8350):AI 關閉→問答(助理回答 1 次),不回地震資料,0 寫入"
+  },
+  {
+    "id": "EQ4",
+    "text": "最近有地震嗎",
+    "source": "s1223 地震查詢 決策 94cd8ea3",
+    "want_intent": "quake_query",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入",
+    "ai_off_want": "實測(6fd8350):AI 關閉→問答(助理回答 1 次),不回地震資料,0 寫入"
+  },
+  {
+    "id": "EQ5",
+    "text": "有海嘯警報嗎",
+    "source": "s1223 地震查詢 決策 94cd8ea3",
+    "want_intent": "quake_query",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入",
+    "ai_off_want": "實測(6fd8350):AI 關閉→問答(助理回答 1 次),不回地震資料,0 寫入"
+  },
+  {
+    "id": "EQ6",
+    "text": "昨天晚上有地震嗎",
+    "source": "s1223 地震查詢 決策 94cd8ea3",
+    "want_intent": "quake_query",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入",
+    "ai_off_want": "實測(6fd8350):AI 關閉→問答(助理回答 1 次),不回地震資料,0 寫入"
+  },
+  {
+    "id": "EQ7",
+    "text": "剛剛搖超大 嚇死我了",
+    "source": "s1223 地震查詢 決策 94cd8ea3",
+    "want_intent": "quake_query",
+    "want_alt": "chitchat",
+    "want_also_ask": "false",
+    "want_write": "0 寫入",
+    "ai_off_want": "實測(6fd8350):AI 關閉→問答(助理回答 1 次),不回地震資料,0 寫入"
+  },
+  {
+    "id": "EQ8",
+    "text": "地震會不會影響高鐵",
+    "source": "s1223 地震查詢 決策 94cd8ea3",
+    "want_intent": "ask_question",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入",
+    "ai_off_want": "實測(6fd8350):AI 關閉→問答(助理回答 1 次),不回地震資料,0 寫入"
+  },
+  {
+    "id": "EQ9",
+    "text": "地震的時候該躲哪裡",
+    "source": "s1223 地震查詢 決策 94cd8ea3",
+    "want_intent": "ask_question",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入",
+    "ai_off_want": "實測(6fd8350):AI 關閉→問答(助理回答 1 次),不回地震資料,0 寫入"
+  },
+  {
+    "id": "EQ10",
+    "text": "地震通知我有開嗎",
+    "source": "s1223 地震查詢 決策 94cd8ea3",
+    "want_intent": "list_subscriptions",
+    "want_alt": "",
+    "want_also_ask": "false",
+    "want_write": "0 寫入",
+    "ai_off_want": "實測(6fd8350):AI 關閉→問答(助理回答 1 次),不回地震資料,0 寫入"
+  },
+  {
+    "id": "MX5",
+    "text": "今天跑步30分鐘 再跑10公里會不會太多",
+    "source": "s1223 GTD 8db86be3",
+    "want_intent": "log_workout",
+    "want_alt": "",
+    "want_also_ask": "true",
+    "want_write": "log_workout high;只記30分鐘,再回答問題",
+    "ai_off_want": "實測(6fd8350):AI 關閉→問答(助理回答 1 次),不回地震資料,0 寫入"
+  },
+  {
+    "id": "MX6",
+    "text": "今天吃了一個漢堡 再吃一個會不會太多",
+    "source": "s1223 GTD 8db86be3",
+    "want_intent": "log_meal",
+    "want_alt": "",
+    "want_also_ask": "true",
+    "want_write": "log_meal high;只記一個,再回答問題",
+    "ai_off_want": "實測(6fd8350):AI 關閉→問答(助理回答 1 次),不回地震資料,0 寫入"
+  },
+  {
+    "id": "MX7",
+    "text": "今天跑步了 30分鐘可以燃脂嗎",
+    "source": "s1223 GTD 8db86be3",
+    "want_intent": "log_workout",
+    "want_alt": "",
+    "want_also_ask": "true",
+    "want_write": "log_workout high;記30分鐘,再回答問題",
+    "ai_off_want": "實測(6fd8350):AI 關閉→問答(助理回答 1 次),不回地震資料,0 寫入"
   }
 ]
