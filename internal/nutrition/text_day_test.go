@@ -193,6 +193,8 @@ func TestHasMealContent(t *testing.T) {
 		{"午餐", false},
 		{"今天晚餐", false},
 		{"昨天 早餐", false},
+		{"12/12 午餐", false},
+		{"12/12 午餐吃雞腿飯", true},
 		{"今天吃了便當", true},
 		{"便當", true},
 		{"午餐沒吃", true},

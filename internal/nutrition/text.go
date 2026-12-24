@@ -131,6 +131,17 @@ var mealWords = []string{
 // dayWords 可以放在餐別前面的日期.
 var dayWords = []string{"今天", "昨天", "前天"}
 
+// leadingDate 句首的「12/12」「12月12日」；日期卡接回的句子就是這樣開頭.
+var leadingDate = regexp.MustCompile(`^(?:\d{1,2}[/／]\d{1,2}|\d{1,2}月\d{1,2}[日號号])`)
+
+// trimLeadingDay 去掉句首的今天／昨天／前天與月日（s 已 compact）.
+func trimLeadingDay(s string) string {
+	for _, d := range dayWords {
+		s = strings.TrimPrefix(s, d)
+	}
+	return leadingDate.ReplaceAllString(s, "")
+}
+
 // questionHints 有這些字視為問題，交給 AI 問答，不記錄（含簡體寫法）.
 var questionHints = []string{
 	"?", "？", "嗎", "吗", "呢", "什麼", "甚麼", "什么", "怎麼", "怎么", "怎樣", "怎样", "如何", "可以", "能不能", "能否",
@@ -218,10 +229,7 @@ func SaysEaten(text string) bool {
 // HasMealContent [F1215-46] 去掉句首日期字、餐別詞與吃喝字之後還剩東西（可能是食物，交給 AI 判）；「午餐」「今天晚餐」只剩日期與餐別 = false.
 // 給「只記吃過的那段」用：切掉句中未來字之後只剩這種東西，整句就是計畫.
 func HasMealContent(text string) bool {
-	s := compact(text)
-	for _, d := range dayWords {
-		s = strings.TrimPrefix(s, d)
-	}
+	s := trimLeadingDay(compact(text))
 	for _, w := range mealWords {
 		if rest, ok := strings.CutPrefix(s, w); ok {
 			s = rest
@@ -408,10 +416,7 @@ var statedMealWords = map[string]MealType{
 // statedMealType [F34-80] 決策 bc2256fa「說了照說」：去掉句首的今天／昨天／前天後，句首是餐別字、
 // 而且後面沒有別的餐別字（「早餐蛋餅，午餐麵」是兩餐，哪個字對哪餐交給模型）時回傳它.
 func statedMealType(text string) (MealType, bool) {
-	s := compact(text)
-	for _, d := range dayWords {
-		s = strings.TrimPrefix(s, d)
-	}
+	s := trimLeadingDay(compact(text))
 	for _, w := range mealWords {
 		rest, ok := strings.CutPrefix(s, w)
 		if !ok {
