@@ -229,6 +229,7 @@ type dayScan struct {
 	thisWkend                                bool  // 週六日當天問「這週末」
 	mentioned                                []int // [F1215-37] 句中提到的日子（列舉、範圍兩端）：按鈕排最前
 	fracQty                                  bool  // [F1215-42] 有分不出日期還是份量的真分數（1/2 碗飯）：按鈕要有「今天」
+	unclearDay                               int   // 第一個讀法不明的「前天」的 rune 位置；沒有 = -1
 	weekNotes                                []int // [F1215-46] 句中「下週X / 下個月10號」附註的起點（排除片段，ParseDayAt 不當日期）
 }
 
@@ -324,7 +325,7 @@ func (s *dayScan) sub(m []int, g int) string {
 // scanDays 依固定順序掃出一句話裡所有的日期片段（標準寫法、未來標記、線索、句尾下週類）.
 func scanDays(text string, now time.Time) *dayScan {
 	today := civilDay(now)
-	s := &dayScan{today: today, todayIdx: weekdayIdx(today), orig: []rune(text), tailStart: -1}
+	s := &dayScan{today: today, todayIdx: weekdayIdx(today), orig: []rune(text), tailStart: -1, unclearDay: -1}
 	s.work = maskDayCompounds(s.orig)
 	if loc := nextPeriodTail.FindStringSubmatchIndex(text); loc != nil {
 		s.tail, s.tailStart = true, utf8.RuneCountInString(text[:loc[2]])
@@ -391,47 +392,57 @@ const (
 	dayBeforeUnclear                         // 「前天」加「天…」與「…前」加「天天…」都說得通
 )
 
+// afterDayBefore 「氣、候」開頭但和天氣無關、可以直接接在「前天」後面的詞.
+var afterDayBefore = regexp.MustCompile(`^(?:[氣气][溫温喘炸]|候[補补])`)
+
 // readDayBefore [F1224-50] 由前後的字判斷「前天」的讀法. 兩種都說得通時不猜，由呼叫端反問是哪一天：
 // 「因為前天天很好」是前天，「出國前天天伸展」是每天，只看字面分不出來.
 func readDayBefore(before, rest []rune) dayBeforeReading {
-	if len(rest) > 0 && strings.ContainsRune("氣气候", rest[0]) {
-		return dayBeforeNone
-	}
-	if len(rest) < 2 || rest[0] != '天' {
-		return dayBeforeDay
-	}
 	var prev rune
 	if len(before) > 0 {
 		prev = before[len(before)-1]
 	}
+	event := followsEvent(prev)
 	switch {
+	case len(rest) > 1 && afterDayBefore.MatchString(string(rest[:2])): // 前天氣溫很低、前天氣喘發作、前天氣炸雞胸、前天候補上課
+		if event {
+			return dayBeforeUnclear
+		}
+		return dayBeforeDay
+	case len(rest) > 0 && strings.ContainsRune("氣气候", rest[0]):
+		return dayBeforeNone
+	case len(rest) < 2 || rest[0] != '天':
+		return dayBeforeDay
 	case prev == '大' || strings.ContainsRune("氣气", rest[1]): // 大前天天…、前天天氣很好
 		return dayBeforeDay
 	case everyDayAction.MatchString(string(rest)):
 		return dayBeforeNone
-	case unicode.Is(unicode.Han, prev) && !strings.ContainsRune("我你妳他她們们在從从是跟和與与及或", prev):
-		return dayBeforeUnclear // 前面緊接一件事
+	case event:
+		return dayBeforeUnclear
 	}
 	return dayBeforeDay
 }
 
-// scanDayBefore 前天 / 前日 / 前晚 → 標準日期. 讀法不明的「前天天…」最後看：句中別處已經講了前天就不必再問，
-// 否則是線索（反問卡把前天與今天排最前面）；講了別的日子也要問，「今天腿好痠 因為前天天很冷還硬跑」是前天跑的.
+// followsEvent 「前」的前一字像是一件事的結尾（比賽前、10K前、(半馬)前）：漢字但不是人稱、介詞、連詞，或英文、數字、右括號.
+func followsEvent(prev rune) bool {
+	if unicode.Is(unicode.Han, prev) {
+		return !strings.ContainsRune("我你妳他她們们在從从是跟和與与及或", prev)
+	}
+	return unicode.IsLetter(prev) || unicode.IsDigit(prev) || strings.ContainsRune(")）」", prev)
+}
+
+// scanDayBefore 前天 / 前日 / 前晚 → 標準日期；讀法不明的「前天天…」是線索，一律反問（反問卡把前天與今天排最前面）.
 func (s *dayScan) scanDayBefore() {
 	s.find(reDayBefore, func(m []int) (int, rune) {
 		if string(s.orig[m[0]:m[1]]) == "前天" && readDayBefore(s.orig[:m[0]], s.orig[m[1]:]) == dayBeforeUnclear {
-			return -1, 0
+			if s.unclearDay < 0 {
+				s.unclearDay = m[0]
+			}
+			s.mentioned = append(s.mentioned, -2, 0)
+			return s.clue(m[0], m[1])
 		}
 		s.add(fragStd, m[0], m[1], -2)
 		return m[1], fillStd
-	})
-	settled := slices.Contains(s.stdOffsets(), -2)
-	s.find(reDayBefore, func(m []int) (int, rune) {
-		if settled {
-			return m[1], fillExcl
-		}
-		s.mentioned = append(s.mentioned, -2, 0)
-		return s.clue(m[0], m[1])
 	})
 }
 
@@ -1258,6 +1269,8 @@ func (s *dayScan) decide() (int, DayStatus) {
 		return 0, DayConflict
 	case len(dates) == 1 && tooOldOffset(dates[0]): // [F1215-09] 講死了一天（太舊）就不再問
 		return 0, DayUnsupported
+	case s.unclearDay >= 0 && s.hasKind(fragFuture): // 讀法不明又提到之後的日子：接回一個日期會把之後的事也記進去，請使用者分開傳
+		return 0, DayConflict
 	case s.hasClue(): // [F1215-06] 標準日期旁邊還有過去 / 方向不明的線索也反問（不默默丟掉第二個日期）
 		return 0, DayVague
 	case len(dates) == 0 && (s.hasFuture() || s.tail):
@@ -1358,11 +1371,17 @@ func zhTens(rs []rune, i int, digit map[rune]int) int {
 	return tens*10 + ones
 }
 
+// notWord 空白或標點.
+func notWord(r rune) bool { return unicode.IsSpace(r) || unicode.IsPunct(r) }
+
 // planHead [F1224-32] 句首是「下週…」而且整句是計畫. 例外：後面有今天 / 昨天 / 前天這類日詞，而且從第一個日詞到句尾有紀錄訊號
 // （「下週的比賽 我今天跑步30分鐘」）→ 「下週」只是附註，照那天判.
 func (s *dayScan) planHead(text string) bool {
 	if !nextPeriodHead.MatchString(text) {
 		return false
+	}
+	if s.unclearDay >= 0 && slices.ContainsFunc(s.orig[:s.unclearDay], notWord) && HasRecordSignal(string(s.orig[s.unclearDay:])) {
+		return false // 「下週比賽 雖然前天天超熱還是跑步30分鐘」：前天那段和「下週…」是分開的兩件事
 	}
 	start := len(s.orig)
 	if loc := thisMorning.FindStringIndex(text); loc != nil {
