@@ -8,6 +8,7 @@ package intent
 
 import (
 	"context"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -98,11 +99,38 @@ func livePendingPass(row *livePendingRow, d *Decision) bool {
 }
 
 func TestLivePending(t *testing.T) {
+	runLivePending(t, livePendingRows, livePendingMinPass)
+}
+
+// livePendingEdgeSays 第一次真模型重播判偏或沒拿到答案的八句；單獨重跑用，每句次數同整張表.
+var livePendingEdgeSays = []string{
+	"我只是問一下", "問問而已啦", "是我弟吃的", "記成一餐就好", "謝謝你喔", "最近有地震嗎", "幫我開啟天氣特報", "只要運動那個",
+}
+
+func TestLiveEdgePending(t *testing.T) {
+	var rows []livePendingRow
+	for i := range livePendingRows {
+		if slices.Contains(livePendingEdgeSays, livePendingRows[i].say) {
+			rows = append(rows, livePendingRows[i])
+		}
+	}
+	if len(rows) != len(livePendingEdgeSays) {
+		t.Fatalf("rows = %d, want %d", len(rows), len(livePendingEdgeSays))
+	}
+	runLivePending(t, rows, 0)
+}
+
+// runLivePending minPass 是回答、新話題各自至少要判對的次數；0 = 只印，仍要求新話題沒有一次被判成回答.
+func runLivePending(t *testing.T, rows []livePendingRow, minPass int) {
+	t.Helper()
+	if os.Getenv("LIVE_PACE_SECONDS") == "" {
+		t.Setenv("LIVE_PACE_SECONDS", "12") // 帶反問內容的提示較長，預設間隔會撞每分鐘用量上限.
+	}
 	c := liveQuakeClassifier(t)
 	pass := map[string]int{}
 	newAsAnswer := 0
-	for i := range livePendingRows {
-		row := &livePendingRows[i]
+	for i := range rows {
+		row := &rows[i]
 		for run := range livePendingRuns {
 			pending := row.pending
 			d, err := classifyOnce(c, row.say, Hints{Pending: &pending})
@@ -123,8 +151,9 @@ func TestLivePending(t *testing.T) {
 		t.Errorf("新話題被判成回答 %d 次，要 0 次", newAsAnswer)
 	}
 	for _, reply := range []string{ReplyNew, ReplyAnswer} {
-		if pass[reply] < livePendingMinPass {
-			t.Errorf("reply=%s 判對 %d 次，至少要 %d 次", reply, pass[reply], livePendingMinPass)
+		t.Logf("reply=%s 判對 %d 次", reply, pass[reply])
+		if pass[reply] < minPass {
+			t.Errorf("reply=%s 判對 %d 次，至少要 %d 次", reply, pass[reply], minPass)
 		}
 	}
 }

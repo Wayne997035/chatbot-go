@@ -81,7 +81,7 @@ func TestPendingPromptCarriesQuestion(t *testing.T) {
 			if !strings.HasPrefix(prompt, head) || !strings.HasSuffix(prompt, editOfferHint+afterWeatherHint) {
 				t.Errorf("pending line must sit between the clock line and the other flags: %s", prompt)
 			}
-			for _, part := range []string{`"reply"`, `"pick"`, `"add"`, "八個欄位", "第一個是 1"} {
+			for _, part := range []string{`"reply"`, `"pick"`, `"add"`, "八個欄位", "第一個是 1", "道謝、打招呼", "換個說法講同一個選項也算選到"} {
 				if !strings.Contains(prompt, part) {
 					t.Errorf("Prompt lacks %q", part)
 				}
