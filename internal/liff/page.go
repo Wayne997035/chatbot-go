@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"slices"
 
 	"github.com/labstack/echo/v5"
 )
@@ -27,6 +28,8 @@ var providerNames = map[string]string{
 	"groq":   "Groq",
 	"nvidia": "NVIDIA",
 	"claude": "Claude",
+	// [F1227-13] 上網查走同一家，告知名單上是同一個名稱.
+	"claude-search": "Claude",
 }
 
 // PageOption 調整統計頁的渲染資料.
@@ -38,11 +41,12 @@ type pageData struct {
 }
 
 // WithAIProviders 帶入目前有設金鑰的 AI 供應商代號（router.Configured()）；渲染時轉成顯示名稱，未知代號丟棄.
+// [F1227-13] 同一個顯示名稱只列一次，順序照第一次出現.
 func WithAIProviders(names []string) PageOption {
 	return func(d *pageData) {
 		d.AIProviders = d.AIProviders[:0]
 		for _, n := range names {
-			if display, ok := providerNames[n]; ok {
+			if display, ok := providerNames[n]; ok && !slices.Contains(d.AIProviders, display) {
 				d.AIProviders = append(d.AIProviders, display)
 			}
 		}

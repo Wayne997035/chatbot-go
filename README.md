@@ -82,6 +82,13 @@ cd build && task richmenu           # 建立並設為預設選單（需要 LINE_
 | `CRYPTO_KEYSET` | 機敏設定的加密金鑰組 |
 | `ADMIN_TOKEN` | 管理用權杖 |
 | `AI_LOOKUP_USER_IDS` | 可用「AI 查自己紀錄」的 LINE userId 白名單（逗號分隔）；留空 = 沒有人能用；值要用 `task secrets:encrypt -- AI_LOOKUP_USER_IDS` 加密後再貼 |
+| `AI_SEARCH_ENABLED` | 上網查開關；只有 `true`（不分大小寫）且設了 `ANTHROPIC_API_KEY` 才開；留空 = 關閉 |
+| `AI_SEARCH_MODEL` | 上網查使用的 Claude 模型 |
+| `AI_SEARCH_MAX_USES` | 一次回答最多查詢次數（1-5）；留空、非整數或超出範圍 = 2 |
+| `AI_SEARCH_OWNER_USER_IDS` | 站主的 LINE userId（每日上限較高，逗號分隔）；值要用 `task secrets:encrypt -- AI_SEARCH_OWNER_USER_IDS` 加密後再貼 |
+| `LIMIT_SEARCH_DAILY` | 上網查一般人每日上限（1-10000）；留空或非法值 = 20 |
+| `LIMIT_SEARCH_OWNER_DAILY` | 上網查站主每日上限（1-10000）；留空或非法值 = 50 |
+| `LIMIT_SEARCH_TOTAL_DAILY` | 上網查全站每日上限（1-10000）；留空或非法值 = 100 |
 
 <!-- [F34-50] 機敏設定加密段（cmd/secrets 的 user 操作手冊） -->
 

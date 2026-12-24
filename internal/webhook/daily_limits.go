@@ -11,7 +11,16 @@ type DailyLimits struct {
 	Question, Photo, Intent, MealText, RecordEdit, Strength int64
 	// IntentTimeout [F1204-08] 意圖分類階段的逾時上限；0 = 預設 5 秒.
 	IntentTimeout time.Duration
+	// [F1227-14] 上網查：一般人、站主各自的每人上限，與全站合計上限.
+	Search, SearchOwner, SearchTotal int64
 }
+
+// [F1227-14] 上網查的預設每日上限.
+const (
+	searchDailyLimit      int64 = 20
+	searchOwnerDailyLimit int64 = 50
+	searchTotalDailyLimit int64 = 100
+)
 
 // orDefault 設定值 <= 0（未設）時回預設.
 func orDefault(v, def int64) int64 {
@@ -27,6 +36,10 @@ func (l DailyLimits) intent() int64     { return orDefault(l.Intent, intentDaily
 func (l DailyLimits) mealText() int64   { return orDefault(l.MealText, textMealDailyLimit) }
 func (l DailyLimits) recordEdit() int64 { return orDefault(l.RecordEdit, editDailyLimit) }
 func (l DailyLimits) strength() int64   { return orDefault(l.Strength, strengthDailyLimit) }
+
+func (l DailyLimits) search() int64      { return orDefault(l.Search, searchDailyLimit) }
+func (l DailyLimits) searchOwner() int64 { return orDefault(l.SearchOwner, searchOwnerDailyLimit) }
+func (l DailyLimits) searchTotal() int64 { return orDefault(l.SearchTotal, searchTotalDailyLimit) }
 
 // intentTimeout [F1204-08] 意圖分類階段的逾時上限（stageMax）；未設用 intentTimeoutDefault.
 func (l DailyLimits) intentTimeout() time.Duration {

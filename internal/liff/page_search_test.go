@@ -1,0 +1,58 @@
+package liff
+
+import (
+	"strings"
+	"testing"
+)
+
+// [F1227-10] 告知第 4 點要說明上網查，且放在「對象與方式」之後、同一份清單內.
+func TestConsentMentionsWebSearch(t *testing.T) {
+	const item = "<li>上網查：你按下「上網查這題」時，只把那一句問題送給 AI 供應商，由它查詢網路後回答；每人每天最多 20 次。</li>"
+	body := renderPage(t)
+	_, rest, ok := strings.Cut(body, "<li>對象與方式：")
+	if !ok {
+		t.Fatal("「對象與方式」item missing from page")
+	}
+	list, _, ok := strings.Cut(rest, "</ul>")
+	if !ok {
+		t.Fatal("list after 「對象與方式」 is not closed")
+	}
+	if !strings.Contains(list, item) {
+		t.Errorf("section 4 list does not mention web search, got: %q", list)
+	}
+}
+
+// [F1227-11] 告知內容改了，版本要換新日期，使用者才會重新同意.
+func TestPrivacyVersionBumped(t *testing.T) {
+	js, err := webFS.ReadFile("web/static/app.js")
+	if err != nil {
+		t.Fatalf("read app.js: %v", err)
+	}
+	const want = `var PRIVACY_VERSION = "2026-12-25";`
+	if !strings.Contains(string(js), want) {
+		t.Errorf("app.js must declare %s", want)
+	}
+}
+
+// [F1227-13] claude 與 claude-search 都設定時，告知名單只列一次 Claude，其餘順序不變.
+func TestProviderNamesDedupe(t *testing.T) {
+	tests := []struct {
+		name      string
+		providers []string
+		want      []string
+	}{
+		{"both claude codes", []string{"claude", "gemini", "claude-search"}, []string{"Claude", "Gemini"}},
+		{"search first keeps position", []string{"claude-search", "groq", "claude"}, []string{"Claude", "Groq"}},
+		{"search only still disclosed", []string{"claude-search"}, []string{"Claude"}},
+		{"unknown code dropped", []string{"evil", "claude-search"}, []string{"Claude"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := &pageData{}
+			WithAIProviders(tt.providers)(data)
+			if got := strings.Join(data.AIProviders, ","); got != strings.Join(tt.want, ",") {
+				t.Errorf("AIProviders = %q, want %q", data.AIProviders, tt.want)
+			}
+		})
+	}
+}
