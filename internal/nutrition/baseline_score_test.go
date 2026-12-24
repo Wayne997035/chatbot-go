@@ -859,7 +859,7 @@ func TestWorstCaseRequests(t *testing.T) {
 		planned, attempts int
 		want              int
 	}{
-		{"default_attempts_when_unset", 430, 0, 1290},
+		{"default_attempts_when_unset", 430, 0, 1290}, // [F1225-33].
 		{"explicit_attempts", 430, 2, 860},
 		{"zero_planned", 0, 0, 0},
 		{"single_attempt", 5, 1, 5},
@@ -982,6 +982,69 @@ func TestModelRecorder(t *testing.T) {
 			}
 		})
 	}
+}
+
+// acceptingCompleter 依序把每份回答交給 Accept，模仿路由退掉一份後換下一個模型.
+type acceptingCompleter []string
+
+func (c acceptingCompleter) Complete(_ context.Context, req *ai.Request) ai.Result {
+	for _, text := range c {
+		if req.Accept(text) {
+			return ai.Result{Text: text}
+		}
+	}
+	return ai.Result{}
+}
+
+// [F1225-34] 偏差 = |kcal-(4P+4C+9F)|/kcal，kcal 為 0 的品項不計；p90、p95 取最近秩.
+func TestBaselineAnomalyStats(t *testing.T) {
+	ranked := make([]rawFood, 0, 20)
+	for i := 20; i >= 1; i-- { // 倒序放入，偏差依序是 0.01 到 0.20.
+		ranked = append(ranked, rawFood{Calories: 100, ProteinG: float64(100-i) / 4})
+	}
+	tests := []struct {
+		name  string
+		items []rawFood
+		want  anomalyStats
+	}{
+		{"three_by_hand_and_zero_kcal", []rawFood{
+			{Calories: 100, ProteinG: 10, CarbsG: 10},           // 80 → 0.20
+			{Calories: 200, ProteinG: 10, CarbsG: 10, FatG: 10}, // 170 → 0.15
+			{Calories: 100, ProteinG: 10, CarbsG: 10, FatG: 10}, // 170 → 0.70
+			{Calories: 0, ProteinG: 501},
+		}, anomalyStats{DroppedCalories: 1, Deviations: 3, Median: 0.2, P90: 0.7, P95: 0.7, Max: 0.7}},
+		{"nearest_rank", ranked, anomalyStats{Deviations: 20, Median: 0.105, P90: 0.18, P95: 0.19, Max: 0.2}},
+		{"zeroed_grams", []rawFood{{Calories: 100, ProteinG: 501}}, anomalyStats{ZeroedGrams: 1, Deviations: 1, Median: 19.04, P90: 19.04, P95: 19.04, Max: 19.04}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := computeAnomalyStats(tc.items)
+			if got.DroppedCalories != tc.want.DroppedCalories || got.ZeroedGrams != tc.want.ZeroedGrams || got.Deviations != tc.want.Deviations {
+				t.Errorf("counts = %+v, want %+v", got, tc.want)
+			}
+			if !approx(got.Median, tc.want.Median) || !approx(got.P90, tc.want.P90) || !approx(got.P95, tc.want.P95) || !approx(got.Max, tc.want.Max) {
+				t.Errorf("distribution = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+	t.Run("recorder_keeps_rejected_answers", func(t *testing.T) {
+		rec := &modelRecorder{inner: acceptingCompleter{"bad", "good"}}
+		var seen []string
+		rec.Complete(context.Background(), &ai.Request{Accept: func(text string) bool {
+			seen = append(seen, text)
+			return text == "good"
+		}})
+		if strings.Join(rec.answers, ",") != "bad,good" || strings.Join(seen, ",") != "bad,good" {
+			t.Errorf("answers = %v, accept saw %v", rec.answers, seen)
+		}
+	})
+	t.Run("raw_foods_of_both_formats", func(t *testing.T) {
+		nested := rawFoodsOf(`x {"meals":[{"foods":[{"calories":3001}]},{"foods":[{"calories":1}]}]} y`)
+		flat := rawFoodsOf(`{"kind":"food","foods":[{"calories":2}]}`)
+		if len(nested) != 2 || nested[0].Calories != 3001 || len(flat) != 1 || len(rawFoodsOf("no json")) != 0 {
+			t.Errorf("rawFoodsOf = %+v / %+v", nested, flat)
+		}
+	})
 }
 
 // ================================================================
@@ -1469,15 +1532,95 @@ func plannedCalls(items []baselineItem, runs int) int {
 	return (scored + len(items)) * runs
 }
 
-// aiDefaultMaxTotalAttempts 對應 internal/ai/ai.go 的 defaultMaxTotalAttempts（未匯出）；那邊改了這裡要同步.
-const aiDefaultMaxTotalAttempts = 3
-
 // [F1208-52] worstCaseRequests 跨供應商 failover 的最壞請求數 = 估算次數 × MaxTotalAttempts；maxTotalAttempts <= 0 視為未設，用 ai 預設值.
 func worstCaseRequests(planned, maxTotalAttempts int) int {
 	if maxTotalAttempts <= 0 {
-		maxTotalAttempts = aiDefaultMaxTotalAttempts
+		maxTotalAttempts = ai.DefaultMaxTotalAttempts
 	}
 	return planned * maxTotalAttempts
+}
+
+// anomalyStats [F1225-34] 清洗前的超範圍數與 4/4/9 偏差分布；Deviations 是算得出偏差的品項數.
+type anomalyStats struct {
+	DroppedCalories, ZeroedGrams, Deviations int
+	Median, P90, P95, Max                    float64
+}
+
+// deviation 熱量為 0 或負值的品項沒有分母，ok 為 false.
+func deviation(f *rawFood) (ratio float64, ok bool) {
+	if f.Calories <= 0 {
+		return 0, false
+	}
+	return math.Abs(f.Calories-(4*f.ProteinG+4*f.CarbsG+9*f.FatG)) / f.Calories, true
+}
+
+// nearestRank 最近秩法：排序後第 ceil(pct% × n) 個；sorted 不可為空.
+func nearestRank(sorted []float64, pct int) float64 {
+	return sorted[(pct*len(sorted)+99)/100-1]
+}
+
+func computeAnomalyStats(items []rawFood) anomalyStats {
+	var s anomalyStats
+	s.DroppedCalories, s.ZeroedGrams = foodAnomalies(items)
+	ratios := make([]float64, 0, len(items))
+	for i := range items {
+		if r, ok := deviation(&items[i]); ok {
+			ratios = append(ratios, r)
+		}
+	}
+	s.Deviations = len(ratios)
+	if s.Deviations == 0 {
+		s.Median, s.P90, s.P95, s.Max = math.NaN(), math.NaN(), math.NaN(), math.NaN()
+		return s
+	}
+	sort.Float64s(ratios)
+	s.Median, _ = medianOf(ratios)
+	s.P90, s.P95, s.Max = nearestRank(ratios, 90), nearestRank(ratios, 95), ratios[len(ratios)-1]
+	return s
+}
+
+// rawFoodsOf 取出回答原文裡清洗前的品項；meals 與頂層 foods 兩種格式都認.
+func rawFoodsOf(answer string) []rawFood {
+	start, end := strings.Index(answer, "{"), strings.LastIndex(answer, "}")
+	if start < 0 || end <= start {
+		return nil
+	}
+	var raw rawText
+	if json.Unmarshal([]byte(answer[start:end+1]), &raw) != nil {
+		return nil
+	}
+	if len(raw.Meals) == 0 {
+		return raw.Foods
+	}
+	var out []rawFood
+	for i := range raw.Meals {
+		out = append(out, raw.Meals[i].Foods...)
+	}
+	return out
+}
+
+// formatAnomalies 每個品項一行清洗前數值與偏差，結尾是超範圍數與偏差分布.
+func formatAnomalies(answers []string) string {
+	var b strings.Builder
+	var all []rawFood
+	b.WriteString("== 清洗前數值（kcal / protein_g / carbs_g / fat_g / 偏差）==\n")
+	for _, answer := range answers {
+		items := rawFoodsOf(answer)
+		for i := range items {
+			f := &items[i]
+			ratio, ok := deviation(f)
+			if !ok {
+				ratio = math.NaN()
+			}
+			fmt.Fprintf(&b, "%s: %g / %g / %g / %g / %s\n", f.Name, f.Calories, f.ProteinG, f.CarbsG, f.FatG, fmtNum(ratio, "%.3f"))
+		}
+		all = append(all, items...)
+	}
+	s := computeAnomalyStats(all)
+	fmt.Fprintf(&b, "回答 %d 份、品項 %d 個；超範圍熱量 %d、超範圍營養素 %d\n", len(answers), len(all), s.DroppedCalories, s.ZeroedGrams)
+	fmt.Fprintf(&b, "偏差分布（%d 個品項）：中位 %s、p90 %s、p95 %s、最大 %s\n",
+		s.Deviations, fmtNum(s.Median, "%.3f"), fmtNum(s.P90, "%.3f"), fmtNum(s.P95, "%.3f"), fmtNum(s.Max, "%.3f"))
+	return b.String()
 }
 
 // sumModels 把所有項、兩種模式的回答模型次數加總.
@@ -1593,9 +1736,19 @@ func formatReport(results []itemResult, models map[string]int) string {
 type modelRecorder struct {
 	inner Completer
 	model string
+	// answers [F1225-34] 每一份回答原文，含被 Accept 退掉的（超範圍的值最常出現在那裡）.
+	answers []string
 }
 
 func (r *modelRecorder) Complete(ctx context.Context, req *ai.Request) ai.Result {
+	if accept := req.Accept; accept != nil {
+		recording := *req
+		recording.Accept = func(text string) bool {
+			r.answers = append(r.answers, text)
+			return accept(text)
+		}
+		req = &recording
+	}
 	res := r.inner.Complete(ctx, req)
 	r.model = res.Model
 	return res

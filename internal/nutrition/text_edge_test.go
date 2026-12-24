@@ -65,13 +65,22 @@ func TestLooksLikeMealLogWithMessyInput(t *testing.T) {
 }
 
 func TestContainsURL(t *testing.T) {
-	urls := []string{"https://maps.app.goo.gl/abc", "http://x", "www.example.com", "看這裡 bit.ly/abc", "EVIL.COM", "shop.tw", "a.co"}
+	urls := []string{"https://maps.app.goo.gl/abc", "http://x", "www.example.com", "看這裡 bit.ly/abc", "EVIL.COM", "shop.tw", "a.co",
+		// [F1225-30] 任意真實頂級網域、全形點、句號當點、零寬字元.
+		"evil.top", "evil\uff0ecom", "evil。com", "evil\uff61com", "ｅｖｉｌ．ｃｏｍ", "ev\u200bil.com", "去evil.zip看", "bit.ly/x",
+		"evil\u200b.com", "evil.c\u200bom",
+	}
 	for _, s := range urls {
 		if !ContainsURL(s) {
 			t.Errorf("%q should be a URL", s)
 		}
 	}
-	safe := []string{"鼎泰豐 信義店", "Mr.Brown", "1.5碗", "50嵐", "7-11", "麥當勞", "Coffee", "taco"}
+	safe := []string{"鼎泰豐 信義店", "Mr.Brown", "1.5碗", "50嵐", "7-11", "麥當勞", "Coffee", "taco",
+		// [F1225-30] 縮寫、小數與漏空格的中文句子不是網址.
+		"3.5公里", "2.5kg", "No.1", "v2.0", "一天三餐.記得喝水", "一天三餐。記得喝水", "Dr.Pepper", "St.Marc", "vit.B12", "e.g.",
+		"蛋白質30g.脂肪10g", "HIIT。水分要補", "12.5kg。", "3.14", "A.B", "P.S. 記得喝水", "約 1.5 杯", "第1.第2",
+		"HIIT。Run", "BMI。GI", "Subway。Top", "BCAA。Pro", "30g。Tips:睡飽", "好吃。com",
+	}
 	for _, s := range safe {
 		if ContainsURL(s) {
 			t.Errorf("%q is not a URL", s)

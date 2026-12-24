@@ -81,7 +81,7 @@ func TestNormalizeMealText(t *testing.T) {
 func TestEstimateCacheKeyShape(t *testing.T) {
 	k := currentEstimateKey(true, "珍珠奶茶")
 	parts := strings.Split(k, ":")
-	if len(parts) != 5 || parts[0] != "mealest" || parts[1] != "v1" || len(parts[2]) != 8 || parts[3] != "c" || len(parts[4]) != 64 {
+	if len(parts) != 5 || parts[0] != "mealest" || parts[1] != "v2" || len(parts[2]) != 8 || parts[3] != "c" || len(parts[4]) != 64 {
 		t.Fatalf("[F37-41] unexpected key shape %q", k)
 	}
 	if !strings.HasPrefix(k, estimateKeyPrefix) {

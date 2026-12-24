@@ -9,14 +9,17 @@ import (
 	"encoding/json"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/net/publicsuffix"
 )
 
-// domainLike 像 evil.com、bit.ly/x 這種網域.
-var domainLike = regexp.MustCompile(`[a-z0-9-]+\.(com|net|org|io|ly|tw|cc|me|app|link|xyz|info|co)\b`)
+// hostLike 像主機名稱的片段：至少兩段、以點相連；是不是網域再看頂級網域.
+var hostLike = regexp.MustCompile(`[a-z0-9-]+(\.[a-z0-9-]+)+`)
 
 // MealType 餐別.
 type MealType string
@@ -521,6 +524,7 @@ func parseTextEstimate(text string, allowClarify bool) *TextEstimate {
 	if len(raws) == 0 {
 		raws = []rawMeal{raw.rawMeal}
 	}
+	logTextAnomalies(raws)
 	meals := mergeMeals(raws)
 	if len(meals) == 0 {
 		return nil
@@ -601,6 +605,17 @@ func dayOffset(v float64) (d int, tooOld bool) {
 		return 0, false
 	}
 	return d, false
+}
+
+// logTextAnomalies [F1225-31] 一次模型回答的所有餐加總記一行.
+func logTextAnomalies(raws []rawMeal) {
+	dropped, zeroed := 0, 0
+	for i := range raws {
+		d, z := foodAnomalies(raws[i].Foods)
+		dropped += d
+		zeroed += z
+	}
+	logFoodAnomalies("text", dropped, zeroed)
 }
 
 // countRawMeals [F1214-39] 至少有一樣有效食物（cleanFood 通過）的原始餐數；不合併、不截斷.
@@ -684,10 +699,59 @@ func CleanPlaceName(name string) string {
 }
 
 // ContainsURL 是否含有網址或網域.
+//
+// [F1225-30] 任意真實頂級網域都算；全形字、句號當點與零寬字元先還原再比對，原字串不改.
 func ContainsURL(s string) bool {
-	lower := strings.ToLower(s)
-	return strings.Contains(lower, "://") || strings.Contains(lower, "www.") || strings.Contains(lower, "http") ||
-		domainLike.MatchString(lower)
+	lower := foldForURL(s)
+	if strings.Contains(lower, "://") || strings.Contains(lower, "www.") || strings.Contains(lower, "http") {
+		return true
+	}
+	return slices.ContainsFunc(hostLike.FindAllString(lower, -1), hasRealTLD)
+}
+
+// foldForURL 回傳比對網址用的副本：刪格式字元、全形轉半形、當點用的句號轉成點、轉小寫.
+func foldForURL(s string) string {
+	runes := make([]rune, 0, len(s))
+	for _, r := range s {
+		switch {
+		case unicode.Is(unicode.Cf, r):
+			continue
+		case r >= '\uff01' && r <= '\uff5e':
+			r -= '\uff01' - '!'
+		case r == '\uff61':
+			r = '.'
+		}
+		runes = append(runes, r)
+	}
+	// 中文句子常漏空格，句號後面可能緊接大寫英文縮寫；要在轉小寫之前判斷.
+	for i := 1; i < len(runes)-1; i++ {
+		if runes[i] == '。' && isASCIIAlnum(runes[i-1]) && isLowerOrDigit(runes[i+1]) {
+			runes[i] = '.'
+		}
+	}
+	return strings.ToLower(string(runes))
+}
+
+func isLowerOrDigit(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
+}
+
+func isASCIIAlnum(r rune) bool {
+	return isLowerOrDigit(r) || (r >= 'A' && r <= 'Z')
+}
+
+// hasRealTLD 第 2 段起任一段是公開後綴清單收錄的頂級網域（後面可能黏著別的字，所以每一段都看）.
+func hasRealTLD(host string) bool {
+	for _, label := range strings.Split(host, ".")[1:] {
+		label = strings.Trim(label, "-")
+		if len(label) < 2 {
+			continue
+		}
+		if _, icann := publicsuffix.PublicSuffix(label); icann {
+			return true
+		}
+	}
+	return false
 }
 
 // ResolveMeals [F34-21] 把沒有餐別的餐依時間推出餐別，推完之後同 (餐別, 日期) 的餐再合併，依出現順序保留.
