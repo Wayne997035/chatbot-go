@@ -484,7 +484,7 @@ func sharedReports(before, next []int) []int {
 func quakeAnswerListed(answer string, epicenters []string) bool {
 	same := strings.NewReplacer("臺", "台")
 	var places, seaPlaces []string
-	owners := make(map[string][]int) // 每個地名出自哪幾筆震央
+	owners, seaOwners := make(map[string][]int), make(map[string][]int) // 每個地名出自哪幾筆震央；seaOwners 只算能接海上詞的
 	for i, e := range epicenters {
 		words, sea := quakePlaceWords(same.Replace(e))
 		places = append(places, words...)
@@ -493,9 +493,13 @@ func quakeAnswerListed(answer string, epicenters []string) bool {
 		}
 		if sea {
 			seaPlaces = append(seaPlaces, words...)
+			for _, w := range words {
+				seaOwners[w] = append(seaOwners[w], i)
+			}
 		}
 	}
 	var suffixes []string // 目前位置緊接在地名後面時可以接的詞
+	place := ""           // 最近一個地名
 	var joined []int      // [F1224-41] 還沒遇到並列或斷句前，這串地名可能共同指的那幾筆；沒有共同的一筆就是拼出來的地點
 	for rest := same.Replace(answer); rest != ""; {
 		n := quakeKnownPrefix(rest, places)
@@ -505,12 +509,18 @@ func quakeAnswerListed(answer string, epicenters []string) bool {
 			if len(joined) == 0 {
 				return false
 			}
-			suffixes = quakeLandSuffixes
+			place, suffixes = rest[:n], quakeLandSuffixes
 			if slices.Contains(seaPlaces, rest[:n]) {
 				suffixes = slices.Concat(quakeLandSuffixes, quakeSeaSuffixes)
 			}
 		default:
-			if n = quakeKnownPrefix(rest, suffixes); n == 0 {
+			n = quakeKnownPrefix(rest, suffixes)
+			if n > 0 && slices.Contains(quakeSeaSuffixes, rest[:n]) { // 「花蓮外海」只指海上那一筆
+				if joined = sharedReports(joined, seaOwners[place]); len(joined) == 0 {
+					return false
+				}
+			}
+			if n == 0 {
 				n, suffixes = quakeKnownPrefix(rest, quakeAnswerWords), nil
 				if slices.Contains(quakePlaceBreaks, rest[:n]) {
 					joined = nil

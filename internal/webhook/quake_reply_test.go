@@ -493,6 +493,10 @@ func TestQuakeAnswerRules(t *testing.T) {
 		{"earthquake of one place at another", "有，宜蘭的地震在楠西。", yilanTainan, false},   // [F1224-41]
 		{"township at its county", "有，花蓮在壽豐有地震。", shoufeng, true},                   // [F1224-41]
 		{"earthquake of the county at its township", "有，花蓮的地震在壽豐。", shoufeng, true}, // [F1224-41]
+		{"offshore quake spliced onto a township", "有，花蓮外海的地震在壽豐。", // [F1224-41] 外海只指海上那一筆
+			[]string{"花蓮縣政府南南西方 27.3 公里 (位於花蓮縣壽豐鄉)", "花蓮縣政府東方 45 公里 (位於臺灣東部海域)"}, false},
+		{"offshore and a township listed apart", "有，花蓮外海和壽豐有地震。", // [F1224-41]
+			[]string{"花蓮縣政府南南西方 27.3 公里 (位於花蓮縣壽豐鄉)", "花蓮縣政府東方 45 公里 (位於臺灣東部海域)"}, true},
 		{"two townships of one county", "有，花蓮壽豐秀林有地震。", // [F1224-41] 花蓮是共同的，壽豐與秀林不是同一筆
 			[]string{"花蓮縣政府南方 27 公里 (位於花蓮縣壽豐鄉)", "花蓮縣政府北方 12 公里 (位於花蓮縣秀林鄉)"}, false},
 		{"places split by a comma", "有，宜蘭有地震，楠西有地震。", yilanTainan, true}, // [F1224-41]

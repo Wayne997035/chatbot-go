@@ -430,3 +430,19 @@ func TestRouterSecondPassKeepsOrderWhenAllTried(t *testing.T) {
 		t.Errorf("res = %+v groq = %v gemini = %v", res, groq.calls, gemini.calls)
 	}
 }
+
+// [F1224-53] 次數還夠每一家沒打過的各一次時，打過的那家照樣試它限流中的模型.
+func TestRouterSecondPassUsesSpareAttempt(t *testing.T) {
+	groq := &fakeProvider{name: "groq", models: textModels("a1", "a2"), script: []fakeReply{{err: &APIError{Status: 400}}, {text: "ok"}}}
+	gemini := &fakeProvider{name: "gemini", models: textModels("g1"), script: []fakeReply{{err: &APIError{Status: 400}}}}
+	r, clock := newTestRouter(&Settings{TextOrder: []string{"groq", "gemini"}}, groq, gemini)
+	for _, k := range []modelKey{{"groq", Text, "a1"}, {"gemini", Text, "g1"}} {
+		r.limited[k] = clock.t.Add(time.Minute)
+	}
+
+	res := r.Complete(context.Background(), reserveReq())
+
+	if res.Provider != "groq" || res.Attempts != 2 || joinCalls(groq) != "a2,a1" {
+		t.Errorf("res = %+v groq = %v gemini = %v", res, groq.calls, gemini.calls)
+	}
+}

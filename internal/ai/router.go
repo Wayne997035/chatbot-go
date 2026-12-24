@@ -174,8 +174,8 @@ func (r *Router) retryDeferred(ctx context.Context, capped, deferred []*provider
 		}
 		run.again, run.allowLimited = true, i >= len(capped)
 		waiting := untriedRuns(runs[i+1:])
-		if reserving && run.allowLimited && len(run.tried) > 0 && waiting > 0 {
-			continue // [F1224-53] 打過的那家不再佔次數，先讓還沒打到的每一家輪到.
+		if reserving && run.allowLimited && len(run.tried) > 0 && waiting > 0 && res.Attempts+waiting >= r.settings.MaxTotalAttempts {
+			continue // [F1224-53] 剩下的次數只夠還沒打到的每一家各一次：打過的那家先讓.
 		}
 		if text, model := r.walk(ctx, run, req, res, r.attemptCeiling(req, waiting, res.Attempts), waiting); text != "" {
 			res.Text, res.Provider, res.Model = text, run.provider.Name(), model

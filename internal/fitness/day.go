@@ -364,17 +364,32 @@ func maskDayCompounds(rs []rune) []rune {
 	return out
 }
 
-// splitDayBefore [F1224-50] 「前天」後面接的字（rest）說明它其實不是前天：天氣、天候，或「天天」加動作（「下週前天天跑步」）.
-// 「前天天下雨」「前天天氣很好」仍是前天；「大前天天…」是大前天.
+// splitDayBefore [F1224-50] 「前天」後面接的字（rest）說明它其實不是前天：天氣、天候，或「…前」加「天天」.
+// 「天天」有兩種認法：後面接動作（「前天天跑步」），或前面緊接一件事（「比賽前天天重量訓練」）而後面不是在講天色.
+// 「前天天下雨」「我前天天黑後」仍是前天；「大前天天…」是大前天.
 func splitDayBefore(before, rest []rune) bool {
 	if len(rest) > 0 && strings.ContainsRune("氣气候", rest[0]) {
 		return true
 	}
-	return (len(before) == 0 || before[len(before)-1] != '大') && everyDayAction.MatchString(string(rest))
+	if len(rest) < 2 || rest[0] != '天' {
+		return false
+	}
+	var prev rune
+	if len(before) > 0 {
+		prev = before[len(before)-1]
+	}
+	if prev == '大' {
+		return false
+	}
+	event := unicode.Is(unicode.Han, prev) && !strings.ContainsRune("我你妳他她在從从到是跟和與与及或", prev)
+	return everyDayAction.MatchString(string(rest)) || event && !skyWords.MatchString(string(rest))
 }
 
-// everyDayAction [F1224-50] 接在「前天」後面、要讀成「天天做某件事」的寫法；「天下雨」「天黑」「天打雷」「天慢慢黑」講的是天色，不算.
-var everyDayAction = regexp.MustCompile(`^天[都也要會会得去有在]*(?:跑|走|游|練|练|做|運動|运动|騎|骑|健身|健走|深蹲|重訓|重训|爬|慢跑|快走|吃|喝|戒|打(?:球|拳|籃|篮|羽|桌|網|网))`)
+// everyDayAction [F1224-50] 接在「前天」後面、要讀成「天天做某件事」的寫法；「天打雷」「天慢慢黑」講的是天色，不算.
+var everyDayAction = regexp.MustCompile(`^天[都也要會会得去有在]*(?:跑|走|游|練|练|做|運動|运动|騎|骑|健身|健走|深蹲|重訓|重训|重量|爬|慢跑|快走|跳|拉筋|吃|喝|戒|打(?:球|拳|籃|篮|羽|桌|網|网))`)
+
+// skyWords [F1224-50] 「前天」後面的「天」是天空、天氣，或「天」開頭的食物名.
+var skyWords = regexp.MustCompile(`^天(?:[氣气候色黑亮冷熱热晴陰阴暗婦妇津丼貝贝使]|[很好快還还才剛刚都已又沒没不慢微]*(?:氣|气|黑|亮|冷|熱|热|晴|陰|阴|暗|下雨|雨|下雪)|下雨|下雪|打雷|颳風|刮風|刮风)`)
 
 // itemThenDayBefore [F1224-31] 「項目前天深蹲」是「項目」+「前天」，不是「目前」：前一字能和「目」組成詞、後面接完整的「前天」才算；
 // 「目前天天」「目前天氣」「目前天數」照舊當「目前」.
