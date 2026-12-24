@@ -296,10 +296,13 @@ func TestDayClarifyJoinDropsPlans(t *testing.T) {
 		{intent.LogMeal, "前幾天午餐吃了雞腿飯 晚餐因為明天健檢只喝了粥", ""},
 		{intent.LogWorkout, "前幾天跑步30分鐘 明天要比賽 還游了泳", ""},
 		{intent.LogWorkout, "前幾天有空，明天跑步，跑30分鐘", ""},
+		{intent.LogWorkout, "前幾天跑步30分鐘 明天要比賽 還打太極1小時", ""},
 		{intent.LogWorkout, "上週跑步30分鐘 明天跑步 1小時", "12/12 跑步30分鐘"},
 		{intent.LogMeal, "前幾天午餐吃了雞腿飯 明天要量體重 還有一杯珍奶", ""},
 		{intent.LogMeal, "前幾天晚餐吃了火鍋 明天要量體重所以只配了一杯拿鐵", ""},
 		{intent.LogMeal, "前幾天午餐吃了雞腿飯 明天要減肥了晚上只有一顆蘋果", ""},
+		{intent.LogMeal, "前幾天午餐吃了雞腿飯 明天要量體重還有一杯珍奶", ""},
+		{intent.LogMeal, "前幾天午餐吃了雞腿飯 明天要量體重只喝一杯拿鐵", ""},
 		{intent.LogMeal, "前幾天晚餐吃了火鍋，明天要減肥了", "12/12 晚餐吃了火鍋"},
 		{intent.LogMeal, "前幾天 明天要出國 午餐吃牛肉麵", "12/12 要出國 午餐吃牛肉麵"},
 		{intent.LogMeal, "前幾天午餐吃雞腿飯 明天吃牛肉麵", "12/12 午餐吃雞腿飯"},
@@ -326,20 +329,16 @@ func TestDayClarifyJoinDropsPlans(t *testing.T) {
 	}
 }
 
-// TestDayClarifyVagueMealWithPlan 說不清哪天的那餐後面接著講明天：出卡、只記那餐；沒說吃了什麼就不出卡.
-func TestDayClarifyVagueMealWithPlan(t *testing.T) {
-	for text, want := range map[string]int{"前幾天晚餐吃火鍋，明天要減肥": 1, "前幾天晚餐 明天吃火鍋": 0, "上週說好 明天吃火鍋": 0} {
+// TestMealTomorrowPartIsPlan 「明早、明晚」和「明天」一樣是還沒吃；人名與店名裡的「明」不算.
+func TestMealTomorrowPartIsPlan(t *testing.T) {
+	for text, want := range map[string]int{
+		"明早吃蛋餅": 0, "所以明早吃蛋餅": 0, "晚餐吃沙拉 明早吃蛋餅": 0, "晚餐吃了沙拉 明早吃蛋餅": 1, "昨天聰明早午餐吃蛋餅": 1, "跟小明晚餐吃火鍋": 1,
+	} {
 		f := newAiT3eFix(t, aiT3eHigh(intent.LogMeal))
 		f.now = time.Date(2026, 12, 14, 12, 0, 0, 0, nutrition.Taipei)
 		f.say(t, text)
-		if got := dayCardCount(f.api); got != want || len(f.meals.Items) != 0 {
-			t.Fatalf("%q: cards = %d meals = %d, want %d cards and no meal (reply %q)", text, got, len(f.meals.Items), want, lastReplyText(t, f.api))
-		}
-		if want == 1 {
-			f.tapButton("12/12")
-			if len(f.meals.Items) != 1 {
-				t.Errorf("%q: meals = %d after the tap, want 1", text, len(f.meals.Items))
-			}
+		if got := len(f.meals.Items); got != want {
+			t.Errorf("%q: meals = %d, want %d (reply %q)", text, got, want, lastReplyText(t, f.api))
 		}
 	}
 }

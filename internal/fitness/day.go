@@ -94,7 +94,7 @@ const (
 	dayTimeWord = `(?:天|日|週|周|星期|禮拜|礼拜|月|年|晚|夜|陣子|阵子)`
 	dayC2Number = `[0-9零一二兩两三四五六七八九十百千幾几半些]*`
 	// nextPeriodHeadWords 「下週」「下個星期」「下個月」.
-	nextPeriodHeadWords = `下{1,2}(?:個月|個?` + dayWeekWord + `)`
+	nextPeriodHeadWords = `下{1,2}(?:[個个]月|[個个]?` + dayWeekWord + `)`
 	// planLeadIn [F1225-60] 「下週」前面可以先講的發語 / 意圖詞（可疊用、可隔空白）；清單外的字開頭不算句首.
 	planLeadIn = `(?:(?:那|然後|然后|所以|我們?|我们|預計|预计|打算|準備|准备|想|要)\s*)*`
 	// nextPeriodRest [F1215-33] 下週之後可接的星期字，或「下個月10號」的「10號」.
@@ -594,10 +594,11 @@ func (s *dayScan) scanDayWordsBig() {
 	s.scanWords(reBigAfter, fragFuture, 0)
 }
 
-// scanTomorrowPart 明早、明晚、明下午 → 未來；「小明早上」「陽明下午」「說明晚餐」的「明」是前一個詞的字尾，不算.
+// scanTomorrowPart 明早、明晚、明下午 → 未來. 前一字是漢字時多半是「小明早上」「光明早午餐」「說明晚餐」這種詞尾，
+// 只有人稱與常見虛字後面才算；其餘維持不當日期（寧可少認，不把名字切開）.
 func (s *dayScan) scanTomorrowPart() {
 	s.find(reTomorrowPart, func(m []int) (int, rune) {
-		if s.nameBeforeDaypart(m[0], m[1]) {
+		if prev := s.at(m[0] - 1); unicode.Is(unicode.Han, prev) && !strings.ContainsRune(beforeTomorrow, prev) {
 			return -1, 0
 		}
 		s.add(fragFuture, m[0], m[1], 0)
@@ -605,15 +606,15 @@ func (s *dayScan) scanTomorrowPart() {
 	})
 }
 
-// nameBeforeDaypart 「明早／明晚」後面直接接動作（所以明早跑、30分鐘明晚再跑）就是未來；後面還有「上、餐」，或寫的是「明下午」，
-// 才可能是「小明」+「早上」：這時前一字要是人稱或虛字才算未來，其他漢字當名字的一部分.
-func (s *dayScan) nameBeforeDaypart(start, end int) bool {
-	prev := s.at(start - 1)
-	if !unicode.Is(unicode.Han, prev) || strings.ContainsRune("我你妳他她們们那就等在到但約约以後后計计改定算想要是鐘钟再", prev) {
-		return false
-	}
-	short := end-start == 2 && s.at(start+1) != '午'
-	return !short || strings.ContainsRune("上餐點点安", s.at(end))
+// beforeTomorrow 直接接「明早」也不會是名字的字：人稱、所以、然後、預計、改、決定、打算、想、要、還是、分鐘、再、準備、計畫.
+const beforeTomorrow = "我你妳他她們们那就等在到但約约以後后計计改定算想要是鐘钟再備备畫划"
+
+// MentionsTomorrowPart 句中有算未來的「明早、明晚、明下午」；記餐端用來當計畫句，與「明天」同一種看法.
+func MentionsTomorrowPart(text string, now time.Time) bool {
+	s := scanDays(text, now)
+	return slices.ContainsFunc(s.frags, func(f dayFrag) bool {
+		return f.kind == fragFuture && reTomorrowPart.MatchString(string(s.orig[f.start:f.end]))
+	})
 }
 
 // scanWords 日期字（今天、昨天、前天、明天…）：每個命中換成 kind 片段.

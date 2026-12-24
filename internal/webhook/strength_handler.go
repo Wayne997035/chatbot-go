@@ -69,10 +69,6 @@ func workoutDone(text string, now time.Time) (string, bool) {
 func mealDonePart(text string, now time.Time) (string, bool) {
 	done := text
 	before, found, anchored := fitness.SplitAtFuture(text, now)
-	if _, st := fitness.ParseDayAt(before, now); st == fitness.DayVague && nutrition.MentionsMeal(before) &&
-		nutrition.HasMealContent(fitness.ReplaceDateWords(before, now, "")) {
-		anchored = true // 「前幾天晚餐吃火鍋，明天要減肥」：說不清是哪天，但講的是過去那餐
-	}
 	cut := found && (anchored || nutrition.SaysEaten(before))
 	if cut {
 		done = before
@@ -89,7 +85,7 @@ func mealDonePart(text string, now time.Time) (string, bool) {
 	if before, ok := mealBeforeAsk(done); ok {
 		done = before
 	}
-	return done, nutrition.LooksLikePlan(done) || (cut && !nutrition.HasMealContent(done))
+	return done, nutrition.LooksLikePlan(done) || fitness.MentionsTomorrowPart(done, now) || (cut && !nutrition.HasMealContent(done))
 }
 
 // answerDonePart [F1215-46] 追問的回答（做了幾組、份量補充）只取做完的那段：第一個句中未來字或「下週X」附註之前；

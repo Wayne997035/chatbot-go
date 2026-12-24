@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -196,7 +197,7 @@ var workoutClauses = clauseRules{
 		return fitness.HasRecordSignal(plan) || fitness.Parse(plan).Activity != nil
 	},
 	leftover: func(rest string) bool { // 只剩量（明天跑步 1小時）是計畫的一部分
-		return hasWords(rest) && (!fitness.HasRecordSignal(rest) || fitness.Parse(rest).Activity != nil)
+		return hasWords(rest) && !onlyAmount.MatchString(rest)
 	},
 	done: func(before, _, _ string) bool { return fitness.HasRecordSignal(before) },
 }
@@ -209,6 +210,10 @@ var mealClauses = clauseRules{
 		return nutrition.MentionsMeal(before) || nutrition.HasMealContent(strings.Replace(joined, reply, "", 1))
 	},
 }
+
+// onlyAmount 整段只有數字與單位，沒有別的事（「還打太極1小時」不算）.
+var onlyAmount = regexp.MustCompile(
+	`(?i)^(?:[\s\p{P}\d零一二兩两三四五六七八九十百半幾几]|小時|小时|分鐘|分钟|分|[個个]|公里|公尺|km|公斤|kg|[組组下次圈]|大?卡)+$`)
 
 func hasWords(s string) bool {
 	return strings.ContainsFunc(s, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
@@ -224,7 +229,10 @@ func cutPlanClause(later string) (plan, rest string) {
 	return later, ""
 }
 
-// mixesDone 「明天」那段裡有「所以、因此」的轉折，或句中有「了」（明天要減肥了晚上只有一顆蘋果）：可能也講了做過的事.
+// mixesDone 「明天」那段自己又接了別的事（明天要比賽所以晚上先游泳、明天要量體重還有一杯珍奶、明天要減肥了晚上只有一顆蘋果）：
+// 可能也講了做過的事. 句尾的「了」不算.
 func mixesDone(plan string) bool {
-	return strings.Contains(plan, "所以") || strings.Contains(plan, "因此") || strings.Contains(strings.TrimSuffix(plan, "了"), "了")
+	return joinsAnother.MatchString(strings.TrimSuffix(plan, "了"))
 }
+
+var joinsAnother = regexp.MustCompile(`所以|因此|了|[還还只又]`)
