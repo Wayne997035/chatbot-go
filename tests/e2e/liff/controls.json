@@ -285,7 +285,7 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "        showStatus(\"已儲存\");\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); });",
+        "find": "        showStatus(\"已儲存\");\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true, f); });",
         "replace": "        showStatus(\"已儲存\");\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { showStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); });"
       }
     ],
@@ -301,7 +301,7 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "        showStatus(\"已儲存\");\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); });",
+        "find": "        showStatus(\"已儲存\");\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true, f); });",
         "replace": "        showStatus(\"已儲存\");\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { showStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); statusEl.setAttribute(\"role\", \"alert\"); });"
       }
     ],
@@ -317,7 +317,7 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "        showStatus(\"已儲存\");\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); });",
+        "find": "        showStatus(\"已儲存\");\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true, f); });",
         "replace": "        showStatus(\"已儲存\");\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { showStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); statusEl.tabIndex = -1; statusEl.focus({ preventScroll: true }); });"
       }
     ],
@@ -333,7 +333,7 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "        showStatus(\"已儲存\");\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); });",
+        "find": "        showStatus(\"已儲存\");\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true, f); });",
         "replace": "        showStatus(\"已儲存\");\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { showStatus(\"讀取失敗，請稍後再試\", true); });"
       }
     ],
@@ -1037,8 +1037,8 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "          if (gen === state.gen) loadAll().catch(function () { announceStatus(\"讀取失敗，請稍後再試\", true); });\n          return;\n        }\n        // [F293-03]",
-        "replace": "          loadAll().catch(function () { announceStatus(\"讀取失敗，請稍後再試\", true); });\n          return;\n        }\n        // [F293-03]"
+        "find": "          if (gen === state.gen) loadAll().catch(function () { announceStatus(\"讀取失敗，請稍後再試\", true, f); });\n          return;\n        }\n        // [F293-03]",
+        "replace": "          loadAll().catch(function () { announceStatus(\"讀取失敗，請稍後再試\", true, f); });\n          return;\n        }\n        // [F293-03]"
       }
     ],
     "mustFail": [
@@ -1658,7 +1658,7 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "announceStatus(\"儲存失敗，請稍後再試\", true);",
+        "find": "announceStatus(\"儲存失敗，請稍後再試\", true, f);",
         "replace": "showStatus(\"儲存失敗，請稍後再試\", true);"
       }
     ],
@@ -1674,7 +1674,7 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "announceStatus(\"儲存失敗，請確認數值是否合理\", true);",
+        "find": "announceStatus(\"儲存失敗，請確認數值是否合理\", true, f);",
         "replace": "showStatus(\"儲存失敗，請確認數值是否合理\", true);"
       }
     ],
@@ -1690,7 +1690,7 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "announceStatus(\"你的資料已經刪除，這筆沒有儲存\", true);",
+        "find": "announceStatus(\"你的資料已經刪除，這筆沒有儲存\", true, f);",
         "replace": "showStatus(\"你的資料已經刪除，這筆沒有儲存\", true);"
       }
     ],
@@ -1722,7 +1722,7 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "announceStatus(\"部分資料刪除失敗，請稍後再試一次\", true);",
+        "find": "announceStatus(\"部分資料刪除失敗，請稍後再試一次\", true, f);",
         "replace": "showStatus(\"部分資料刪除失敗，請稍後再試一次\", true);"
       }
     ],
@@ -1882,6 +1882,102 @@
       {
         "test": "T58 400: a refused save sent from its button leaves the focus on the button [F1226-34]",
         "messageIncludes": "the focus must be back on the save button"
+      }
+    ]
+  },
+  "mutation:F1226-34-profile-steals-focus-500": {
+    "base": "HEAD",
+    "patch": [
+      {
+        "file": "internal/liff/web/static/app.js",
+        "find": "announceStatus(\"儲存失敗，請稍後再試\", true, f)",
+        "replace": "announceStatus(\"儲存失敗，請稍後再試\", true)"
+      }
+    ],
+    "mustFail": [
+      {
+        "test": "T59 500: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the answer to the profile save took the focus from the control the user moved to"
+      }
+    ]
+  },
+  "mutation:F1226-34-profile-steals-focus-400": {
+    "base": "HEAD",
+    "patch": [
+      {
+        "file": "internal/liff/web/static/app.js",
+        "find": "announceStatus(\"儲存失敗，請確認數值是否合理\", true, f)",
+        "replace": "announceStatus(\"儲存失敗，請確認數值是否合理\", true)"
+      }
+    ],
+    "mustFail": [
+      {
+        "test": "T59 400: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the answer to the profile save took the focus from the control the user moved to"
+      }
+    ]
+  },
+  "mutation:F1226-34-profile-steals-focus-410": {
+    "base": "HEAD",
+    "patch": [
+      {
+        "file": "internal/liff/web/static/app.js",
+        "find": "announceStatus(\"你的資料已經刪除，這筆沒有儲存\", true, f)",
+        "replace": "announceStatus(\"你的資料已經刪除，這筆沒有儲存\", true)"
+      }
+    ],
+    "mustFail": [
+      {
+        "test": "T59 410: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the answer to the profile save took the focus from the control the user moved to"
+      }
+    ]
+  },
+  "mutation:F1226-34-profile-steals-focus-5002": {
+    "base": "HEAD",
+    "patch": [
+      {
+        "file": "internal/liff/web/static/app.js",
+        "find": "announceStatus(\"部分資料刪除失敗，請稍後再試一次\", true, f)",
+        "replace": "announceStatus(\"部分資料刪除失敗，請稍後再試一次\", true)"
+      }
+    ],
+    "mustFail": [
+      {
+        "test": "T59 5002: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the answer to the profile save took the focus from the control the user moved to"
+      }
+    ]
+  },
+  "mutation:F1226-34-profile-steals-focus-410-then-a-failed-reload": {
+    "base": "HEAD",
+    "patch": [
+      {
+        "file": "internal/liff/web/static/app.js",
+        "find": "announceStatus(\"讀取失敗，請稍後再試\", true, f)",
+        "replace": "announceStatus(\"讀取失敗，請稍後再試\", true)"
+      }
+    ],
+    "mustFail": [
+      {
+        "test": "T59 410 then a failed reload: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the answer to the profile save took the focus from the control the user moved to"
+      }
+    ]
+  },
+  "mutation:F1226-34-profile-steals-focus-saved-then-a-failed-reload": {
+    "base": "HEAD",
+    "patch": [
+      {
+        "file": "internal/liff/web/static/app.js",
+        "find": "announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true, f)",
+        "replace": "announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true)"
+      }
+    ],
+    "mustFail": [
+      {
+        "test": "T59 saved then a failed reload: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the answer to the profile save took the focus from the control the user moved to"
       }
     ]
   }

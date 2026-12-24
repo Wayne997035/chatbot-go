@@ -821,27 +821,27 @@
         state.profileDirty = false;
         showStatus("已儲存");
         // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.
-        loadAll().catch(function () { announceStatus("已儲存，但重新載入失敗，請稍後再試", true); });
+        loadAll().catch(function () { announceStatus("已儲存，但重新載入失敗，請稍後再試", true, f); });
       })
       .catch(function (err) {
         // [F291-09][F292-06] 410 = 儲存送出後使用者刪除了資料，伺服器已補刪：不能顯示「已儲存」，也不是數值不合理；並重新載入，畫面跟著清空.
         if (err && err.message === "http-410") {
-          announceStatus("你的資料已經刪除，這筆沒有儲存", true);
+          announceStatus("你的資料已經刪除，這筆沒有儲存", true, f);
           state.profileDirty = false; // 資料已被刪除，畫面要跟著清空，不保留輸入
-          if (gen === state.gen) loadAll().catch(function () { announceStatus("讀取失敗，請稍後再試", true); });
+          if (gen === state.gen) loadAll().catch(function () { announceStatus("讀取失敗，請稍後再試", true, f); });
           return;
         }
         // [F293-03] 儲存在刪除之後才落地、補刪又失敗（5002）：照實說刪除沒做成，與聊天的回覆相同.
         if (err && err.code === "5002") {
-          announceStatus("部分資料刪除失敗，請稍後再試一次", true);
+          announceStatus("部分資料刪除失敗，請稍後再試一次", true, f);
           return;
         }
         // [F292-06] 只有數值被後端拒絕（400）才說數值不合理；伺服器與網路錯誤要說稍後再試.
         if (err && err.message === "http-400") {
-          announceStatus("儲存失敗，請確認數值是否合理", true);
+          announceStatus("儲存失敗，請確認數值是否合理", true, f);
           return;
         }
-        announceStatus("儲存失敗，請稍後再試", true);
+        announceStatus("儲存失敗，請稍後再試", true, f);
       });
   }
 

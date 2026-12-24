@@ -1192,6 +1192,35 @@ for (const status of [500, 400]) {
   });
 }
 
+// [F1226-34] Same rule for the settings form: every sentence that can answer a profile save.
+for (const [name, status, code, reloadFails, last] of [
+  ["500", 500, undefined, false, PROFILE_SAVE_TEXT],
+  ["400", 400, undefined, false, PROFILE_400_TEXT],
+  ["410", 410, undefined, false, PROFILE_410_TEXT],
+  ["5002", 500, 5002, false, PROFILE_5002_TEXT],
+  ["410 then a failed reload", 410, undefined, true, RELOAD_READ_FAILED],
+  ["saved then a failed reload", 0, undefined, true, RELOAD_SAVED],
+]) {
+  test(`T59 ${name}: the answer to a profile save does not take the focus from a control outside the form [F1226-34]`, async () => {
+    await withPage(async (page) => {
+      await openSettings(page);
+      if (status) await env.server.fail("/profile", "PUT", status, code);
+      if (reloadFails) await env.server.fail("/day", "GET", 500);
+      await env.server.delay("/profile", "PUT", { late: false });
+      await submitProfile(page);
+      try {
+        await env.server.waitHeld(1);
+        await page.eval(`document.getElementById("theme-toggle").focus()`);
+      } finally {
+        await env.server.release(); // a red step must not leave the held PUT behind for the next test
+      }
+      const s = await waitStatus(page, last);
+      assert.equal(s.role, "alert", "the profile answer is not an alert");
+      assert.equal(s.active, "theme-toggle", `the answer to the profile save took the focus from the control the user moved to, it is on "${s.active}"`);
+    });
+  });
+}
+
 // [F1226-33] A workout saved with no duration shows 0 in the form and can be saved with only the calories changed.
 test("T48 a workout with 0 minutes can be saved after changing only the calories [F1226-33]", async () => {
   await withPage(async (page) => {
