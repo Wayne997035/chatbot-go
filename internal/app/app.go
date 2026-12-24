@@ -129,6 +129,7 @@ func build(cfg *config.Config, db *mongo.Database, redisClient *redis.Client) (*
 			Order:     cfg.AI.QAOrder(),
 			// [F1209-12a] 查紀錄白名單（env AI_LOOKUP_USER_IDS）；空 = 沒有人能用.
 			LookupUsers: config.SplitUserIDs(cfg.AI.LookupUserIDs),
+			SearchOffer: cfg.AI.SearchOn(), // [F1227-41]
 		})
 	}
 
@@ -144,6 +145,10 @@ func build(cfg *config.Config, db *mongo.Database, redisClient *redis.Client) (*
 		WithWeekAnalysis(newWeekCompleter(aiRouter)). // [F1221-06] nil 安全
 		WithQuakeReports(repos.QuakeReport).          // [F1223-20] 問答讀排程存好的報告
 		WithAssistant(helper, locations).WithIntent(classify).
+		WithSearch(webhook.SearchConfig{ // [F1227-41] 關閉時也接：刪除資料要清得到先前留下的暫存.
+			Enabled: cfg.AI.SearchOn(), OwnerUserIDs: config.SplitUserIDs(cfg.AI.SearchOwnerUserIDs),
+			MaxUses: cfg.AI.SearchUses(), Redis: redisClient,
+		}).
 		WithRecordEdit(pendingedit.Select(redisClient, repos.PendingEdit)) // [F33-25] 啟動時依 Redis 有沒有連上選暫存後端
 	if cfg.LIFF.Enabled() {
 		webhookHandler.WithLIFF(cfg.LIFF.URL())
@@ -306,12 +311,13 @@ func newWeekCompleter(r *ai.Router) weather.WeekCompleter {
 	return webhook.NewRouterWeekCompleter(r)
 }
 
-// limitsOf [F1203-24] 把設定檔的 limits 區段映射成 webhook.DailyLimits（六欄一一對應）；0 值交給 webhook 補預設.
+// limitsOf [F1203-24] 把設定檔的 limits 區段映射成 webhook.DailyLimits（九個上限一一對應）；0 值交給 webhook 補預設.
 func limitsOf(c *config.LimitsConfig) webhook.DailyLimits {
 	s := c.Settings()
 	return webhook.DailyLimits{
 		Question: s.QADaily, Photo: s.PhotoDaily, Intent: s.IntentDaily, MealText: s.MealTextDaily,
 		RecordEdit: s.RecordEditDaily, Strength: s.StrengthDaily, IntentTimeout: s.IntentTimeout,
+		Search: s.SearchDaily, SearchOwner: s.SearchOwnerDaily, SearchTotal: s.SearchTotalDaily, // [F1227-41]
 	}
 }
 
@@ -319,13 +325,16 @@ func limitsOf(c *config.LimitsConfig) webhook.DailyLimits {
 func newAIRouter(c *config.AIConfig) *ai.Router {
 	client := &http.Client{Timeout: 60 * time.Second}
 	settings := aiSettings(c)
-	router := ai.NewRouter(
-		&settings,
+	providers := []ai.Provider{
 		ai.NewGemini(c.GeminiAPIKey, client),
 		ai.NewGroq(c.GroqAPIKey, client),
 		ai.NewNVIDIA(c.NVIDIAAPIKey, client),
 		ai.NewClaude(c.AnthropicAPIKey, c.ClaudeModel),
-	)
+	}
+	if c.SearchOn() { // [F1227-41] 開關沒開就沒有上網查供應商.
+		providers = append(providers, ai.NewClaudeSearch(c.AnthropicAPIKey, c.SearchModel))
+	}
+	router := ai.NewRouter(&settings, providers...)
 	if len(router.Configured()) == 0 {
 		slog.Warn("no AI provider key set, AI features disabled")
 		return nil

@@ -94,6 +94,8 @@ type WebhookHandler struct {
 	weekAI weather.WeekCompleter
 	// quakes [F1223-20] 地震與海嘯報告；nil = 地震問句走問答.
 	quakes quakereport.Reader
+	// search [F1227-33] 上網查；nil = 沒接.
+	search *searchFeature
 }
 
 // 背景處理的上限：同時處理的批次與「處理中 + 排隊中」的批次（每批最大 1 MB）.

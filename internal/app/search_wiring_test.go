@@ -1,0 +1,52 @@
+package app
+
+import (
+	"chatbot-go/internal/ai"
+	"chatbot-go/internal/platform/config"
+	"slices"
+	"testing"
+)
+
+// [F1227-41] 開關為 true 且有金鑰才有供應商與按鈕；其他組合一律關閉.
+func TestSearchWiring(t *testing.T) {
+	const owners = "SENTINEL-owner-a,SENTINEL-owner-b,SENTINEL-owner-c"
+	tests := []struct {
+		name         string
+		ai           config.AIConfig
+		wantProvider bool
+		wantOffer    bool
+		wantUses     int
+		wantOwners   int
+	}{
+		{
+			"on",
+			config.AIConfig{AnthropicAPIKey: "SENTINEL-key", SearchEnabled: "true", SearchOwnerUserIDs: owners},
+			true, true, 2, 3,
+		},
+		{"key only", config.AIConfig{AnthropicAPIKey: "SENTINEL-key", SearchOwnerUserIDs: owners}, false, false, 0, 0},
+		{
+			"switch is 1",
+			config.AIConfig{AnthropicAPIKey: "SENTINEL-key", SearchEnabled: "1", SearchOwnerUserIDs: owners},
+			false, false, 0, 0,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			router := newAIRouter(&tc.ai)
+			if router == nil {
+				t.Fatal("router is nil although a key is set")
+			}
+			if got := slices.Contains(router.Configured(), ai.ProviderClaudeSearch); got != tc.wantProvider {
+				t.Errorf("claude-search configured = %v, want %v", got, tc.wantProvider)
+			}
+			a, err := build(&config.Config{AI: tc.ai}, unreachableDB(t), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			offer, uses, n := a.webhook.SearchWiring()
+			if offer != tc.wantOffer || uses != tc.wantUses || n != tc.wantOwners {
+				t.Errorf("SearchWiring = (%v, %d, %d), want (%v, %d, %d)", offer, uses, n, tc.wantOffer, tc.wantUses, tc.wantOwners)
+			}
+		})
+	}
+}

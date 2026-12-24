@@ -23,6 +23,11 @@ import (
 // handlePostback [F33-19] 處理 postback 事件. 沒有啟用修改功能、data 不是本系統的格式 → 靜默忽略（不回覆、不 panic）.
 // 不呼叫 saveUser（沒有新資料）；對話狀態只清掉改紀錄候選卡那一種 [F1225-85].
 func (h *WebhookHandler) handlePostback(ctx context.Context, event *models.Event) {
+	// [F1227-35] 上網查按鈕與修改紀錄功能無關，要在 editStore 判斷之前.
+	if nonce, ok := parseSearchPostback(event.Postback.Data); ok {
+		h.handleSearchPostback(ctx, event, nonce)
+		return
+	}
 	if h.editStore == nil {
 		return
 	}
