@@ -26,12 +26,16 @@ var (
 	// doingRe 「要跑」「會吃」是還沒做，「跑了兩個」在講量，都不是在選.
 	doingRe = regexp.MustCompile(`[要會会][跑走做練练動动吃喝去]|[跑走做練练動动吃喝]了?(?:兩|2)個`)
 	// notReachedRe 沒達到、或叫我們別記的說法；「差不多」本來就含「不」.
-	notReachedRe = regexp.MustCompile(`[不沒没未]|差[一1]?[點点]|別記|别记`)
+	notReachedRe = regexp.MustCompile(`[不沒没未勿]|差[一1]?[點点]|別記|别记`)
 	agreeRe      = regexp.MustCompile(`[沒没](?:錯|错|問題|问题)|不客氣|不好意思`)
 	// symbolRe 表情符號與標點，不帶內容.
 	symbolRe = regexp.MustCompile(`[\p{So}\p{Sk}\x{FE0F}\x{200D}^…:：;；「」()（）]`)
-	// refuseRe 表示不要或在問的符號，不能當成單純的選擇.
-	refuseRe = regexp.MustCompile(`[❌❎✖✗✘🚫🙅👎⛔?？]`)
+	// refuseRe 表示不要的符號；askRe 在問. 都不能當成單純的選擇.
+	refuseRe = regexp.MustCompile(`[❌❎✖✗✘✕🚫🙅👎⛔🛑✋🆖]`)
+	askRe    = regexp.MustCompile(`[?？❓❔]`)
+	// declineRe 叫我們不要記的說法；「不加辣」「不要香菜」「分別記」不是.
+	declineRe = regexp.MustCompile(`(?:^|[^分])[別别](?:[幫帮]我)?[記记]|(?:勿|不要|不用|先不)(?:[幫帮]我)?[記记]|取消|` +
+		`(?:^|[，,。\s])(?:先不要|不要|不用)[了喔啦]?(?:$|[，,。\s])`)
 	// pickNumberRe 整句本來就只是在報選項編號（2、記運動 2、1跟2）；「跑了2」不是.
 	pickNumberRe = regexp.MustCompile(`^(?:記成?|運動|一餐|更新|身體資料|我?選|我?要|第|就|請|幫我|是|[，,。])*` +
 		`([1-9])(?:(?:跟|和|、|,|，)([1-9]))?(?:個|项|項|號|吧|的|都要|都記|謝謝|[，,。])*$`)
@@ -60,7 +64,7 @@ func OnlyPicks(original, answer string, options []string, now time.Time, picked 
 	}
 	squeeze := func(t string) string { return strings.Join(strings.Fields(normalize(t)), "") }
 	said := symbolRe.ReplaceAllString(squeeze(answer), "")
-	if refuseRe.MatchString(answer) || doingRe.MatchString(said) {
+	if refuseRe.MatchString(answer) || askRe.MatchString(answer) || doingRe.MatchString(said) {
 		return false
 	}
 	if m := pickNumberRe.FindStringSubmatch(said); m != nil {
@@ -101,9 +105,14 @@ func ActivityDiffers(original, answer string) bool {
 	return false
 }
 
-// Negates 補充裡有否定（不是 40 分鐘、沒跑到）；「沒錯」「沒問題」不算.
+// Refuses 補充表示不要記（❌、別記、取消），或反過來在問（記第一個？）.
+func Refuses(answer string) bool {
+	return refuseRe.MatchString(answer) || askRe.MatchString(answer) || declineRe.MatchString(normalize(answer))
+}
+
+// Negates 補充裡有否定、拒絕或在問（不是 40 分鐘、沒跑到、40 分鐘？）；「沒錯」「沒問題」不算.
 func Negates(answer string) bool {
-	return notReachedRe.MatchString(agreeRe.ReplaceAllString(normalize(answer), ""))
+	return Refuses(answer) || notReachedRe.MatchString(agreeRe.ReplaceAllString(normalize(answer), ""))
 }
 
 // MentionsFuture 句中任何位置有還沒到的日子（明天、明早、下週…）.

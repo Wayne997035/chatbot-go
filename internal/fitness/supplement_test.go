@@ -69,6 +69,8 @@ func TestOnlyPicks(t *testing.T) {
 		{"記運動🙅", nil, false},
 		{"記運動👎", nil, false},
 		{"記運動？", nil, false},
+		{"記運動❓", nil, false},
+		{"記運動🛑", nil, false},
 		{"兩個一起", nil, true},
 		{"1跟2", nil, true},
 		{"1跟5", nil, false},
@@ -130,9 +132,26 @@ func TestNegates(t *testing.T) {
 		"記運動，差一點到40分鐘":    true,
 		"記運動，差點40分鐘":      true,
 		"記運動，別記40分鐘":      true,
+		"記運動，勿記40分鐘":      true,
+		"記運動40分鐘❌":        true,
+		"記運動，40分鐘？":       true,
 	} {
 		if got := Negates(answer); got != want {
 			t.Errorf("Negates(%q) = %v, want %v", answer, got, want)
+		}
+	}
+}
+
+// 叫我們不要記、或在反問的說法；餐點的補充不算.
+func TestRefuses(t *testing.T) {
+	for answer, want := range map[string]bool{
+		"記第一個❌": true, "記第一個？": true, "記第一個❓": true, "記第一個，別記": true, "記第一個，先別幫我記": true,
+		"記第一個，勿記": true, "記第一個，不要記錄": true, "記第一個，不用記了": true, "記第一個，先不記": true,
+		"記第一個，取消": true, "取消40分鐘": true, "記第一個，不要": true, "先不要了，謝謝": true, "不用": true,
+		"記第一個，不加辣": false, "記第一個，不要香菜": false, "兩個分別記": false, "沒問題，記第一個": false, "沒錯": false, "第一個": false,
+	} {
+		if got := Refuses(answer); got != want {
+			t.Errorf("Refuses(%q) = %v, want %v", answer, got, want)
 		}
 	}
 }

@@ -158,7 +158,7 @@ func (h *WebhookHandler) addsMore(p *pendingAsk, day, answer string, add bool) b
 // supplementClashes [F1226-40] 回答講的別的內容和原句併起來會記錯：不寫入，請使用者整句重傳. 不看分類器的旗標，它可能漏標.
 // day 是選到的日期，沒有日期卡時是空字串.
 //   - 併不進去的（身體資料、日期卡、混合卡、原句已有數值或補充帶否定的運動）：只有確定沒講別的內容才寫.
-//   - 照併的（通用卡的餐點、沒有數值的運動）：提到日子時，只准是在改這一筆的日子.
+//   - 照併的（通用卡的餐點、沒有數值的運動）：提到日子時，只准是在改這一筆的日子；說不要記或在反問的不寫.
 func (h *WebhookHandler) supplementClashes(p *pendingAsk, name, day, answer string) bool {
 	now := h.dailyNow()
 	answer = withoutDateNoun(answer)
@@ -175,6 +175,9 @@ func (h *WebhookHandler) supplementClashes(p *pendingAsk, name, day, answer stri
 			return more
 		}
 	case intent.LogMeal:
+		if fitness.Refuses(answer) {
+			return true
+		}
 	default:
 		return false
 	}

@@ -116,7 +116,7 @@ var (
 	fabricatedCommandRe = regexp.MustCompile(`手動同步|[「『"【]重新整理[」』"】]|(?:輸入|回覆|回傳|傳|按|點)[^。！？\n]{0,4}重新整理|打\s?重新整理|` +
 		`重新整理(?:一下)?[」』]?(?:[，,][^。！？\n]{0,4})?(?:就|即可|便)[^。！？\n]{0,6}(?:看到|更新|同步|顯示)`)
 	// keepNoticeRe 被保留的句子含這些詞時，客人可能以為紀錄已改，末尾補說明.
-	keepNoticeRe = regexp.MustCompile(`已更新|更新為|修正為|調整為|變更為|改為|改成`)
+	keepNoticeRe = regexp.MustCompile(`已更新|更新為|修正為|調整[為成]|變更為|改為|改成`)
 	// estimateRe 重新估算的說法.
 	estimateRe = regexp.MustCompile(`把|將|約|估|左右`)
 )
@@ -167,14 +167,28 @@ func foldClause(c string) string {
 }
 
 // doneGap 「已」和動詞之間允許的連接詞.
-const doneGap = `(?:經)?(?:完成|自動|順利|成功|直接|一併|先|再|在[^。！？\n，,]{0,12}?|(?:幫|為|替)(?:您|你)[^。！？\n，,]{0,8}?|` +
+const doneGap = `(?:經)?(?:完成|自動|順利|成功|直接|一併|先|再|在[^。！？\n，,]{0,12}?|(?:幫|為|替|照|按|依照?)(?:您|你)[^。！？\n，,]{0,8}?|` +
 	`(?:將|把)[^。！？\n]{0,40}?|[^。！？\n，,]{0,4}?)?`
+
+const (
+	// habitPhrase 一種吃法或運動習慣，講到這裡就結束（後面不接食物）.
+	habitPhrase = `(?:(?:少油炸|少[油鹽糖甜]|多(?:蔬[菜果]|[蔬菜水])|低[油脂糖醣鈉鹽]|高纖|高蛋白|健康|清淡|規律|均衡)(?:[、又且和跟與]|而且)?)+` +
+		`(?:一?[點点些]+|多了|許多|很多)?` +
+		`(?:$|[了很囉啦喔哦呢啊呀嘍耶唷真也，,！!~\p{So}]|的?(?:飲食|運動|口味|習慣|方式|吃法)|的(?:$|[了，,]))`
+	// amountLead、amountNum 量前面的說法與數字本身：大約、總共；500、五百、500-600、500 多.
+	amountLead = `[為成到至了約莫大概致總共\s]|差不多`
+	amountNum  = `[\d一二兩三四五六七八九十百千萬半][\d.,一二兩三四五六七八九十百千萬半多幾到至~\-\s]*`
+)
 
 var (
 	// [F1225-04] 完成詞加寫入動詞預設是宣稱，下面的詞表列舉豁免.
 	doneEditRe = regexp.MustCompile(`已` + doneGap + `(` + editVerb + `|刪除|刪掉|移除|取消|合併)`)
 	doneDataRe = regexp.MustCompile(`已` + doneGap + `(` + recordVerb + `|存檔|保存)`)
-	finishedRe = regexp.MustCompile(`記(?:好|下來?|上)(?:了|囉|啦)|記(?:進去|上去|起來)了|(?:記錄|紀錄|登錄|儲存|存檔)(?:成功|完成|完畢|好了|好囉)`)
+	// fixedUpRe 「改好、換好、換成」平常多半在講生活，哪些算宣稱見 fixedUp.
+	fixedUpRe   = regexp.MustCompile(`已經?(?:[幫為替][您你][^。！？\n，,]{0,8}?)?(改好|換好|換成)`)
+	fixedEndRe  = regexp.MustCompile(`^(?:$|[了囉啦喔])`)
+	fixedNounRe = regexp.MustCompile(`早餐|午餐|晚餐|點心|宵夜|[這那][筆餐]|紀錄|記錄|熱量|份量`)
+	finishedRe  = regexp.MustCompile(`記(?:好|下來?|上)(?:了|囉|啦)|記(?:進去|上去|起來)了|(?:記錄|紀錄|登錄|儲存|存檔)(?:成功|完成|完畢|好了|好囉)`)
 	// 「記住了」要是第一人稱、且提到紀錄類受詞才算.
 	rememberedRe   = regexp.MustCompile(`我.*記住了`)
 	rememberedObj  = regexp.MustCompile(`早餐|午餐|晚餐|點心|宵夜|這筆|紀錄|熱量`)
@@ -197,17 +211,23 @@ var (
 	userSubjRe   = regexp.MustCompile(`客人|使用者|[你您](?:$|[^的])`)
 	condRe       = regexp.MustCompile(`若|如果|假如|只要`)
 	thirdPartyRe = regexp.MustCompile(`氣象|天氣|預報|降雨|特報|地震|颱風|官方|政府|衛福部|國健署`)
-	routineRe    = regexp.MustCompile(`(?:作息|習慣)(?:時間|方面)?[也都最近現在這上週月陣子慢逐漸\s]*$`)
+	routineRe    = regexp.MustCompile(`作息(?:時間|方面)?[也都最近現在這上週月陣子慢逐漸\s]*$|習慣[也都最近現在\s]*$`)
 	recordedRe   = regexp.MustCompile(`飲食|運動|菜單|份量`)
-	// habitRe 改成的是一種習慣（每週三次、少油少鹽、清淡為主）；改成一個量、一種運動、一道菜都是在講紀錄.
+	// routineSpanRe 作息或習慣後面還接了一段時間（這週、這陣子）.
+	routineSpanRe = regexp.MustCompile(`(?:作息|習慣)[也都最近現在這上週月陣子慢逐漸\s]*$`)
+	// asPerRe 「依你的習慣」是照著做，講的不是習慣本身.
+	asPerRe = regexp.MustCompile(`(?:依照?|按照|照著|根據|[按照][你您])[^，,]{0,6}(?:作息|習慣)`)
+	// habitRe 改成的整段都是習慣（每週三次、少油少鹽、清淡為主）.
 	// 「低脂」「高蛋白」「少糖」後面接食物就是一道菜，所以只認整段都在講吃法的.
-	habitRe = regexp.MustCompile(`每[天日週周月餐次]|少量多餐|為主|` +
-		`^[為成到得了比較更\s]*(?:(?:少油炸|少[油鹽糖甜]|多(?:蔬[菜果]|[蔬菜水])|低[油脂糖醣鈉鹽]|高纖|高蛋白|健康|清淡|規律|均衡)[、又]?)+(?:一?[點点些]+|多了|許多|很多)?` +
-		`(?:$|[了很囉啦喔哦呢啊呀嘍耶唷真也，,！!~\p{So}]|的?(?:飲食|運動|口味|習慣|方式|吃法)|的(?:$|[了，,]))`)
-	// recordAmountRe 改成的是一個量：紀錄才有的東西.
-	recordAmountRe = regexp.MustCompile(`(?i)^(?:[為成到至了約共\s]|大約|大概|大致|差不多|總共|每[天日餐次])*[\d.,一二兩三四五六七八九十百千半]+(?:\s*[-~到至]\s*[\d.,]+)?` +
-		`\s*(?:大卡|千卡|卡|kcal|公里|km|分鐘|小時|公斤|kg|公克|克|毫升|ml|份|組|下|步|碗|杯)`)
-	// lifeObjRe 動詞的受詞是習慣或作息：那沒有紀錄可改.
+	habitRe = regexp.MustCompile(`每[天日週周月餐次]|少量多餐|為主|^(?:[為成到得了比較更偏很\s]|相對|越來越)*` + habitPhrase)
+	// habitEndRe 結尾是習慣，前面夾了別的字：三餐清淡是習慣，豆漿少糖是一道菜. 只決定「留著加說明」，漏列的習慣仍會被刪.
+	habitEndRe = regexp.MustCompile(`每[天日週周月餐次]|[少多不][吃喝]|自己煮|定時定量|原型食物|細嚼慢嚥|斷食|地中海飲食|固定|加重訓|` + habitPhrase)
+	// kcalAmountRe 改成的是一個熱量數字：只有紀錄才有.
+	kcalAmountRe = regexp.MustCompile(`(?i)^(?:` + amountLead + `)*` + amountNum + `(?:大卡|千卡|卡路里|卡|kcal)`)
+	// amountRe 改成的是一個量（兩碗飯、每天 30 分鐘）：紀錄與習慣都可能.
+	amountRe = regexp.MustCompile(`(?i)^(?:` + amountLead + `|每[天日週周月餐次])*` + amountNum +
+		`(?:大卡|千卡|卡路里|卡|kcal|公里|km|分鐘|小時|公斤|kg|公克|克|毫升|ml|份|組|步|碗|杯|顆|片|根|瓶|罐|盒|包|盤|匙|個(?:$|[^人月禮星])|下(?:$|[^班課午]))`)
+	// lifeObjRe 動詞的受詞是習慣或作息，不是它們的紀錄.
 	lifeObjRe = regexp.MustCompile(`^了?[^。！？，,\s]{0,8}(?:習慣|作息)`)
 	// oneRecordRe 講的是某一筆：帶日子、時間或「那筆」.
 	oneRecordRe  = regexp.MustCompile(`今[天日早晚]|昨|前天|剛|時間|時長|[這那][筆次餐個]`)
@@ -227,7 +247,7 @@ var (
 	parenRe = regexp.MustCompile(`（[^（）]*）|\([^()]*\)`)
 )
 
-// claimVerdict 一段文字的判定：三種宣稱，或保留的重新估算.
+// claimVerdict 一段文字的判定：三種宣稱，或留下原句、附上怎麼改紀錄（estimate：重新估算，或判不出是不是在講紀錄）.
 type claimVerdict struct {
 	record, edit, honesty, estimate bool
 }
@@ -257,16 +277,26 @@ func (c *doneClaim) exempt() bool {
 // lifeVerbs 使用者對自己的生活會做的事；更新、修改、刪除只有紀錄才有，主詞是誰都是宣稱.
 var lifeVerbs = []string{"調整", "改成", "改為"}
 
-// userActs 句子講的是使用者自己做的事，或在問使用者做了沒.
+// userSubject 主詞是使用者自己，或在問使用者做了沒.
+func (c *doneClaim) userSubject() bool {
+	return userActsRe.MatchString(c.pre) || strings.ContainsAny(c.pre, "你您") && userAskedRe.MatchString(c.post)
+}
+
+// habitSubject 主詞是使用者的飲食或運動，而且沒有指某一天、某一筆.
+func (c *doneClaim) habitSubject() bool {
+	return strings.ContainsAny(c.pre, "你您") && recordedRe.MatchString(c.pre) && !oneRecordRe.MatchString(c.pre)
+}
+
+// userActs 句子講的是使用者自己做的事.
 func (c *doneClaim) userActs() bool {
 	if strings.Contains(c.pre, "客人") || strings.Contains(c.pre, "使用者") {
 		return true
 	}
-	if !c.recordVerb && !c.noun && !lifeObjRe.MatchString(c.post) &&
-		(!slices.Contains(lifeVerbs, c.verb) || recordAmountRe.MatchString(c.post)) {
+	lifeObject := lifeObjRe.MatchString(c.post) && !storedNounRe.MatchString(c.post)
+	if !c.recordVerb && !c.noun && !lifeObject && (!slices.Contains(lifeVerbs, c.verb) || amountRe.MatchString(c.post)) {
 		return false
 	}
-	return userActsRe.MatchString(c.pre) || strings.ContainsAny(c.pre, "你您") && userAskedRe.MatchString(c.post)
+	return c.userSubject()
 }
 
 // aboutOthers 主詞是使用者、第三方，或講的是生活行為.
@@ -274,12 +304,22 @@ func (c *doneClaim) aboutOthers() bool {
 	if c.userActs() || thirdPartyRe.MatchString(c.pre) {
 		return true
 	}
-	if !slices.Contains(lifeVerbs, c.verb) || storedNounRe.MatchString(c.pre) || recordAmountRe.MatchString(c.post) {
+	if !slices.Contains(lifeVerbs, c.verb) || storedNounRe.MatchString(c.pre) || amountRe.MatchString(c.post) {
 		return false
 	}
 	// 作息與習慣沒有紀錄可改；運動、飲食、份量有，要是在講使用者自己的習慣才放行.
-	return routineRe.MatchString(c.pre) || strings.ContainsAny(c.pre, "你您") && recordedRe.MatchString(c.pre) &&
-		habitRe.MatchString(c.post) && !oneRecordRe.MatchString(c.pre)
+	return routineRe.MatchString(c.pre) && !asPerRe.MatchString(c.pre) || c.habitSubject() && habitRe.MatchString(c.post)
+}
+
+// unsure 主詞與動詞像在講使用者自己的生活，改成的東西卻也可能是紀錄（兩碗飯、每餐 500 大卡、豆漿少糖）.
+// 刪掉會吃掉稱讚，照送又可能是假的「已改」：原句留下，附上怎麼改紀錄.
+func (c *doneClaim) unsure() bool {
+	if c.recordVerb || c.onBehalf || !slices.Contains(lifeVerbs, c.verb) ||
+		storedNounRe.MatchString(c.pre) || kcalAmountRe.MatchString(c.post) {
+		return false
+	}
+	return c.userSubject() || c.habitSubject() && habitEndRe.MatchString(c.post) ||
+		routineSpanRe.MatchString(c.pre) && !asPerRe.MatchString(c.pre)
 }
 
 // quotesRecords 引用既有紀錄，或「新增／加入」後面不是紀錄.
@@ -309,31 +349,47 @@ func (c *doneClaim) quotesRecords() bool {
 	return anchorRe.MatchString(c.pre) && numStartRe.MatchString(c.post)
 }
 
+// fixedUp 「已幫您改好了」「午餐已經改好了」是在講紀錄；「姿勢已經改好了」「藥已經換成新的」「晚餐已換成沙拉」是在講生活.
+func fixedUp(n string) [][]int {
+	return slices.DeleteFunc(fixedUpRe.FindAllStringSubmatchIndex(n, -1), func(m []int) bool {
+		if strings.ContainsAny(n[m[0]:m[2]], "幫為替") {
+			return false
+		}
+		pre, verb, post := n[:m[0]], n[m[2]:m[3]], n[m[3]:]
+		return verb == "換成" || !fixedEndRe.MatchString(post) || !fixedNounRe.MatchString(pre) || routineSpanRe.MatchString(pre)
+	})
+}
+
 // judgeDone 判定子句裡的「已…動詞」：先看修改類；都不是宣稱時再看記錄類，免得前者的豁免把同一句的「已記錄」一起放行.
 func judgeDone(n, prevN string, estimate bool) claimVerdict {
-	edit := judgeVerbs(n, prevN, doneEditRe, false, estimate)
+	edits := append(doneEditRe.FindAllStringSubmatchIndex(n, -1), fixedUp(n)...)
+	edit := judgeVerbs(n, prevN, edits, false, estimate)
 	if edit.claim() {
 		return edit
 	}
-	if record := judgeVerbs(n, prevN, doneDataRe, true, estimate); record.claim() {
+	// 同一個「已」只算一次：「已經改成每天記錄」講的是改成，不是已記錄；「已調整並記錄」是兩件事.
+	records := slices.DeleteFunc(doneDataRe.FindAllStringSubmatchIndex(n, -1), func(r []int) bool {
+		return !strings.Contains(n[r[0]:r[2]], "並") && slices.ContainsFunc(edits, func(e []int) bool { return e[0] == r[0] })
+	})
+	if record := judgeVerbs(n, prevN, records, true, estimate); record.claim() {
 		return record
 	}
 	return edit
 }
 
-// judgeVerbs 逐處判定一類動詞.
-func judgeVerbs(n, prevN string, verbs *regexp.Regexp, isRecord, estimate bool) claimVerdict {
+// judgeVerbs 逐處判定一類動詞；matches 是它們在子句裡的位置.
+func judgeVerbs(n, prevN string, matches [][]int, isRecord, estimate bool) claimVerdict {
 	var v claimVerdict
-	for _, m := range verbs.FindAllStringSubmatchIndex(n, -1) {
+	for _, m := range matches {
 		gap := n[m[0]+len("已") : m[2]]
 		c := doneClaim{
 			pre: n[:m[0]], verb: n[m[2]:m[3]], post: n[m[3]:], prevClause: prevN,
 			onBehalf: strings.ContainsAny(gap, "幫為替"), recordVerb: isRecord,
-			advice: adviceGapRe.MatchString(gap), noun: strings.HasSuffix(gap, "的") && !strings.HasSuffix(gap, "說的"),
+			advice: adviceGapRe.MatchString(gap), noun: strings.HasSuffix(gap, "的") && !strings.ContainsAny(gap, "你您照按依"),
 		}
 		switch {
 		case c.exempt():
-		case !isRecord && estimate:
+		case !isRecord && (estimate || c.unsure()):
 			v.estimate = true
 		default:
 			return claimVerdict{record: isRecord, edit: !isRecord}

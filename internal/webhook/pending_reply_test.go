@@ -352,6 +352,13 @@ func TestPendingReplySupplementClash(t *testing.T) {
 		{"nearly_the_amount", "我剛剛去跑步了", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，差一點40分鐘"},
 		{"asked_not_to_record_the_amount", "我剛剛去跑步了", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，別記40分鐘"},
 		{"refused_with_a_symbol", "我最近瘦到 65公斤", bodyCard, prAnswer(intent.UpdateProfile, false, 1), "更新❌"},
+		{"workout_refused_with_a_symbol", "我剛剛去跑步了", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動40分鐘❌"},
+		{"meal_refused_with_a_symbol", "午餐吃了牛肉麵", runCard, prAnswer(intent.LogMeal, false, 1), "記第一個❌"},
+		{"meal_told_not_to_record", "午餐吃了牛肉麵", runCard, prAnswer(intent.LogMeal, false, 1), "記第一個，別記"},
+		{"meal_picked_then_declined", "午餐吃了牛肉麵", runCard, prAnswer(intent.LogMeal, false, 1), "記第一個，不要"},
+		{"meal_asked_back", "午餐吃了牛肉麵", runCard, prAnswer(intent.LogMeal, false, 1), "記第一個？"},
+		{"workout_amount_cancelled", "我剛剛去跑步了", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，取消40分鐘"},
+		{"workout_told_not_to_record_yet", "我剛剛去跑步了", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，先別幫我記40分鐘"},
 		{"meal_next_week_mentioned", "午餐吃了牛肉麵", runCard, prAnswer(intent.LogMeal, false, 1), "記第一個，下週還要去吃牛排"},
 		{"meal_other_day_other_food", "午餐吃了牛肉麵", runCard, prAnswer(intent.LogMeal, true, 1), "記第一個，昨天也吃了牛排"},
 		{"body_not_right", "我最近瘦到 65公斤", bodyCard, prAnswer(intent.UpdateProfile, true, 1), "更新，不對"},
@@ -435,7 +442,10 @@ func TestPendingReplySupplementClash(t *testing.T) {
 	})
 
 	t.Run("anything_else_said_about_a_meal_is_merged_even_when_not_flagged", func(t *testing.T) {
-		for original, answer := range map[string]string{"午餐吃了2碗飯": "記第一個，還有3顆水餃", "午餐吃了牛肉麵": "記第一個，沒吃完啦"} {
+		for original, answer := range map[string]string{
+			"午餐吃了2碗飯": "記第一個，還有3顆水餃", "午餐吃了牛肉麵": "記第一個，沒吃完啦",
+			"午餐吃了雞排飯": "記第一個，不加辣", "午餐吃了米粉湯": "記第一個，不要香菜",
+		} {
 			spy := aiT3eSpy(t, intent.LogMeal, true)
 			f := prCard(t, original, runCard, prAnswer(intent.LogMeal, false, 1))
 			prSend(t, f, answer)
