@@ -341,6 +341,59 @@ func ClearProfile(text string) (ProfileUpdate, bool) {
 	return u, u.hasField()
 }
 
+// reAnyNumber normalize 後的一段阿拉伯數字.
+var reAnyNumber = regexp.MustCompile(`\d+(?:\.\d+)?`)
+
+// unitOnlyLeads [F1225-73] 數字前面只能是句首或這些字（「瘦到」「現在」「我」）；「重」「量」不收，背包重量與總重量不是體重.
+const unitOnlyLeads = "到成是剩為在約我才"
+
+// unitOnlyBlockers [F1225-73] 句子裡有目標或否定的說法，數字不是現在的身體資料.
+var unitOnlyBlockers = []string{"想", "要", "沒", "不", "未", "別", "目標", "希望"}
+
+// UnitOnlyProfile [F1225-73] 整句只有一個數字加公斤／公分（「我最近瘦到 65公斤」）才回 ok；使用者按了「更新身體資料」之後才用.
+// 前一字與目標／否定字兩道是寫入前的保守限制，不用來決定訊息走哪條路；帶身體資料關鍵字的句子歸 ClearProfile.
+func UnitOnlyProfile(text string) (ProfileUpdate, bool) {
+	s := normalize(text)
+	found := reAnyNumber.FindAllStringIndex(s, -1)
+	if len(found) != 1 || !unitOnlyAllowed(text, s) || !unitOnlyLed(s[:found[0][0]]) {
+		return ProfileUpdate{}, false
+	}
+	v, err := strconv.ParseFloat(s[found[0][0]:found[0][1]], 64)
+	if err != nil {
+		return ProfileUpdate{}, false
+	}
+	u := unitValue(v, strings.TrimLeftFunc(s[found[0][1]:], unicode.IsSpace))
+	return u, u.hasField()
+}
+
+// unitOnlyAllowed 整句層級的否決：關鍵字、黏在一起的數字、問號、目標／否定字、重訓句；text 是原文，s 是 normalize 後.
+func unitOnlyAllowed(text, s string) bool {
+	return !containsAny(s, []string{"體重", "身高", "年齡", "性別"}) &&
+		!gluedNumeral.MatchString(text) && !hasQuestionMark(s) &&
+		!containsAny(s, unitOnlyBlockers) && !LooksLikeStrength(text)
+}
+
+// unitOnlyLed 數字前面（略過空白）是句首或 unitOnlyLeads 裡的字.
+func unitOnlyLed(before string) bool {
+	before = strings.TrimRightFunc(before, unicode.IsSpace)
+	if before == "" {
+		return true
+	}
+	r, _ := utf8.DecodeLastRuneInString(before)
+	return strings.ContainsRune(unitOnlyLeads, r)
+}
+
+// unitValue 依數字後面的單位決定欄位；沒有單位或超出範圍回零值.
+func unitValue(v float64, after string) ProfileUpdate {
+	switch {
+	case strings.HasPrefix(after, "公斤"), strings.HasPrefix(after, "kg"):
+		return ProfileUpdate{WeightKG: inRange(v, minWeight, maxWeight)}
+	case strings.HasPrefix(after, "公分"), strings.HasPrefix(after, "cm"):
+		return ProfileUpdate{HeightCM: inRange(v, minHeight, maxHeight)}
+	}
+	return ProfileUpdate{}
+}
+
 // SexKeywordRejected [F1208-95] 原文有性別關鍵字（reSexKeyword 命中）、但這則訊息不會寫入性別（ParseProfile 的 Sex 為空）；
 // AI 路徑的 validSex 也比對 ParseProfile，所以兩條路共用這個判斷。只有單獨男/女、沒有性別關鍵字的句子不算.
 func SexKeywordRejected(text string) bool {

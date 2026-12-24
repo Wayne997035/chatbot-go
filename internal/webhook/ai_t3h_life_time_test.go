@@ -119,7 +119,11 @@ func TestLifeTimeNotOverLimit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := aiT3hFixture(t, tc.off)
 			turn := aiT3bSend(t, f, "深蹲 60公斤 睡了8小時")
-			aiT3gExpectAsksSets(t, f, turn)
+			want := strengthSetsAskMessage
+			if !tc.off {
+				want = "「深蹲 60公斤 睡了8小時」" + strengthSetsAskMessage
+			}
+			aiT3gExpectAsksSets(t, f, turn, want)
 		})
 	}
 	t.Run("ai_off_weight_over_sleep_rejected", func(t *testing.T) {
@@ -130,7 +134,7 @@ func TestLifeTimeNotOverLimit(t *testing.T) {
 	})
 	t.Run("ai_off_weight_sleep_answer_records", func(t *testing.T) {
 		f := aiT3hFixture(t, true)
-		aiT3gExpectAsksSets(t, f, aiT3bSend(t, f, "深蹲 60公斤 睡了8小時"))
+		aiT3gExpectAsksSets(t, f, aiT3bSend(t, f, "深蹲 60公斤 睡了8小時"), strengthSetsAskMessage)
 		turn := aiT3bSend(t, f, "3組")
 		aiT3hExpectOneRecord(t, f, turn, fitness.StrengthActivityName, 3)
 		if got := aiT3hPending(t, f, turn); got != "" {
@@ -179,7 +183,7 @@ func TestLifeTimeNotOverLimit(t *testing.T) {
 	})
 	t.Run("ai_off_sets_answer_life_time_new_message", func(t *testing.T) {
 		f := aiT3hFixture(t, true)
-		aiT3gExpectAsksSets(t, f, aiT3bSend(t, f, "深蹲 60公斤"))
+		aiT3gExpectAsksSets(t, f, aiT3bSend(t, f, "深蹲 60公斤"), strengthSetsAskMessage)
 		turn, logs := aiT3fRun(t, f, "睡了8小時")
 		aiT3hExpectAnswered(t, f, turn, implausibleWorkoutMessage)
 		if got := aiT3hPending(t, f, turn); got != "" {

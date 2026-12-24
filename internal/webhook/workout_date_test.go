@@ -221,7 +221,7 @@ func TestWorkoutDayClarifyThenStrengthSets(t *testing.T) {
 			t.Fatalf("first reply = %q, want the date card", got)
 		}
 		f.tapButton("12/10")
-		if got := lastText(f); got != strengthSetsAskMessage {
+		if got := lastText(f); got != "「12/10 槓鈴 20公斤 空槓 10下」"+strengthSetsAskMessage {
 			t.Fatalf("after the pick reply = %q, want the sets question", got)
 		}
 		wantState(t, f, conversation.TypeStrengthSets)
@@ -236,7 +236,7 @@ func TestWorkoutDayClarifyThenStrengthSets(t *testing.T) {
 		f := newAiT3eFix(t, aiT3eHigh(intent.LogWorkout))
 		f.now = workoutDateNow
 		f.say(t, "上週深蹲 60公斤")
-		if got := lastText(f); got != strengthSetsAskMessage {
+		if got := lastText(f); got != "「上週深蹲 60公斤」"+strengthSetsAskMessage {
 			t.Fatalf("first reply = %q, want the sets question (no record signal, no card yet)", got)
 		}
 		f.tapButton("3組")

@@ -206,6 +206,8 @@ func TestLogWorkoutRoute(t *testing.T) {
 				off := aiT3bOffFixture(t, "")
 				gotOn := aiT3bSnapshot(t, on, aiT3bSend(t, on, text))
 				gotOff := aiT3bSnapshot(t, off, aiT3bSend(t, off, text))
+				// 只有回問組數的問句容許差在引號；引用的是入口轉過半形的原句.
+				gotOn.last = strings.Replace(gotOn.last, wpStrengthQuoted(foldFullwidthNumber(text)), strengthSetsAskMessage, 1)
 				if gotOn != gotOff {
 					t.Errorf("%s %q differs:\n  AI on : %+v\n  AI off: %+v", id, text, gotOn, gotOff)
 				}
@@ -542,8 +544,12 @@ func TestAlsoAskWorkout(t *testing.T) {
 					t.Errorf("workouts=%d state=%q qa=%d, want 0, %q, 0", len(f.workouts.Items), o.state, f.qa.count(), r.state)
 				}
 				msgs := aiT3bOneReplyOf(t, turn, 1)
-				if msgs[0].Text != aiT3bLastText(ref) {
-					t.Errorf("reply %q, want the plain follow-up %q", msgs[0].Text, aiT3bLastText(ref))
+				want := aiT3bLastText(ref)
+				if r.state == string(conversation.TypeStrengthSets) {
+					want = "「我今天深蹲60公斤 消耗多少」" + strengthSetsAskMessage // 引用的是這一案自己送出的整句
+				}
+				if msgs[0].Text != want {
+					t.Errorf("reply %q, want the plain follow-up %q", msgs[0].Text, want)
 				}
 			})
 		}
@@ -657,7 +663,7 @@ func TestAIMixedSportAsksBack(t *testing.T) {
 
 		g := aiT3bFixture(t, intent.LogWorkout, false, "")
 		turn = aiT3bSend(t, g, aiT3bCorpusText(t, "M12"))
-		aiT3gExpectAsksSets(t, g, turn)
+		aiT3gExpectAsksSets(t, g, turn, "「深蹲60公斤 體重 70」"+strengthSetsAskMessage)
 		wantNotCard(t, turn)
 	})
 	t.Run("backpack_recorded", func(t *testing.T) { // U7
