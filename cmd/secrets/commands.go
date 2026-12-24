@@ -693,7 +693,7 @@ func (s *encryptableSet) missingLines(values map[string]string) string {
 	}
 	msg := "missing lines for: " + strings.Join(all, ",")
 	if len(required) > 0 {
-		msg += "\ncopy the NAME=ENC(...) line from Render for: " + strings.Join(required, ",")
+		msg += "\ncopy the NAME=ENC(...) line from Render (or type NAME= if it is not set there) for: " + strings.Join(required, ",")
 	}
 	if len(optional) > 0 {
 		msg += "\nif these are not encrypted on Render, paste:\n" + strings.Join(optional, "=\n") + "="

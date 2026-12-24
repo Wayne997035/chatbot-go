@@ -544,11 +544,12 @@ func TestLoad_MalformedENCRejectedWithoutValue(t *testing.T) {
 
 // [F34-38] 真實 production.yaml：標記欄位的值都是 ${<Env>}、Path 都解析得到可設定的 string 欄位；
 // 看起來像機密的 ${...} 欄位都要有 secret 標記.
-var secretish = regexp.MustCompile(`(?i)(secret|token|passw(or)?d|passphrase|credential|dsn|webhook|uri|addr|user_id|(^|_)key$)`)
+var secretish = regexp.MustCompile(`(?i)(secret|token|passw(or)?d|passphrase|credential|dsn|webhook|uri|addr|user_id|(^|_)keys?(_|$))`)
 
 func TestSecretish_Names(t *testing.T) {
 	for name, want := range map[string]bool{
 		"signing_key": true, "private_key": true, "sentry_dsn": true, "credential": true, "webhook_url": true, "gemini_api_key": true,
+		"api_keys": true, "api_key_2": true, "auth_key_v2": true, "api_key_backup": true, "keyset": false,
 		"trusted_proxies": false, "qa_daily": false, "nvidia_models": false,
 	} {
 		if got := secretish.MatchString(name); got != want {

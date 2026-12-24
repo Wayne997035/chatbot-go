@@ -253,8 +253,8 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "        announceStatus(\"已儲存\");\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); });",
-        "replace": "        announceStatus(\"已儲存\");\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { showStatus(\"讀取失敗，請稍後再試\", true); });"
+        "find": "        announceStatus(\"已儲存\", false, ctrl.form);\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); });",
+        "replace": "        announceStatus(\"已儲存\", false, ctrl.form);\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { showStatus(\"讀取失敗，請稍後再試\", true); });"
       }
     ],
     "mustFail": [
@@ -269,8 +269,8 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "        announceStatus(\"已儲存\");\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); });",
-        "replace": "        announceStatus(\"已儲存\");\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { showStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); });"
+        "find": "        announceStatus(\"已儲存\", false, ctrl.form);\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); });",
+        "replace": "        announceStatus(\"已儲存\", false, ctrl.form);\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { showStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); });"
       }
     ],
     "mustFail": [
@@ -1245,8 +1245,8 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "        announceStatus(\"已儲存\");\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); });",
-        "replace": "        announceStatus(\"已儲存\");\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { showStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); statusEl.setAttribute(\"role\", \"alert\"); });"
+        "find": "        announceStatus(\"已儲存\", false, ctrl.form);\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); });",
+        "replace": "        announceStatus(\"已儲存\", false, ctrl.form);\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { showStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); statusEl.setAttribute(\"role\", \"alert\"); });"
       }
     ],
     "mustFail": [
@@ -1286,8 +1286,8 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "announceStatus(STALE_RECORD_TEXT, true);",
-        "replace": "announceStatus(STALE_RECORD_TEXT, true);\n          loadAll().catch(function () {});"
+        "find": "announceStatus(STALE_RECORD_TEXT, true, ctrl.form);",
+        "replace": "announceStatus(STALE_RECORD_TEXT, true, ctrl.form);\n          loadAll().catch(function () {});"
       }
     ],
     "mustFail": [
@@ -1302,8 +1302,8 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "announceStatus(\"這筆已經不存在，已重新載入\", true);",
-        "replace": "announceStatus(\"這筆已經不存在，已重新載入\", true);\n          loadAll().catch(function () {});"
+        "find": "announceStatus(\"這筆已經不存在，已重新載入\", true, ctrl.form);",
+        "replace": "announceStatus(\"這筆已經不存在，已重新載入\", true, ctrl.form);\n          loadAll().catch(function () {});"
       }
     ],
     "mustFail": [
@@ -1538,8 +1538,8 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "      .then(function () {\n        if (gen !== state.gen) return;\n        announceStatus(\"已儲存\");",
-        "replace": "      .then(function () {\n        announceStatus(\"已儲存\");"
+        "find": "      .then(function () {\n        if (gen !== state.gen) return;\n        announceStatus(\"已儲存\", false, ctrl.form);",
+        "replace": "      .then(function () {\n        announceStatus(\"已儲存\", false, ctrl.form);"
       }
     ],
     "mustFail": [
@@ -1734,7 +1734,7 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "if (!typing) statusEl.focus({ preventScroll: true });",
+        "find": "if (!typing && !elsewhere) statusEl.focus({ preventScroll: true });",
         "replace": "statusEl.focus({ preventScroll: true });"
       }
     ],

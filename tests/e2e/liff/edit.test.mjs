@@ -1056,6 +1056,62 @@ test("T52 a failed reload after a delete does not move the focus on a later redr
   });
 });
 
+// [F1226-34] A refused scale change answered at once: the select is still the active element but disabled, and is about to be redrawn.
+test("T53 a 409 on a scale change with the focus on the select focuses the status line [F1226-34]", async () => {
+  await withPage(async (page) => {
+    await page.openApp();
+    await page.click('.tab[data-tab="records"]');
+    await env.server.fail("/meals/", "PATCH", 409);
+    await markRows(page);
+    await page.eval(`(() => {
+      const select = document.querySelector("#meal-list li .scale select");
+      const real = Object.getOwnPropertyDescriptor(Document.prototype, "activeElement").get;
+      select.focus();
+      // The browser drops the focus of a disabled select a moment later; hold it as an answer without any delay would see it.
+      Object.defineProperty(document, "activeElement", { configurable: true, get() { return select.isConnected && select.disabled && real.call(document) === document.body ? select : real.call(document); } });
+    })()`);
+    await changeScale(page, "1.5");
+    await waitRedraw(page);
+    assert.equal(await page.eval("document.activeElement.id"), "status", `the focus must be on the status line, it is on <${await activeTagName(page)}>`);
+  });
+});
+
+test("T54 a refused save sent from an upper field shows its error inside the window [F1226-34]", async () => {
+  await withPage(async (page) => {
+    await page.openApp();
+    await page.click('.tab[data-tab="records"]');
+    for (const status of [500, 400]) {
+      if (!(await page.eval(`!!document.querySelector("#meal-list .edit-form")`))) await openForm(page, "meal-list");
+      await page.eval(`(() => { const i = document.querySelector("#meal-list .edit-form input"); window.scrollTo(0, 0); i.focus({ preventScroll: true }); })()`);
+      await env.server.clear();
+      await env.server.fail("/meals/", "PUT", status);
+      await page.eval(`document.querySelector("#meal-list .edit-form").requestSubmit()`);
+      await page.waitFor(`document.querySelector("#meal-list .edit-error").textContent.includes(${status === 400 ? '"請確認欄位範圍"' : '"請稍後再試"'})`, { describe: `the ${status} sentence` });
+      const box = await page.eval(`(() => { const r = document.querySelector("#meal-list .edit-error").getBoundingClientRect(); return { top: r.top, bottom: r.bottom, height: innerHeight }; })()`);
+      assert.ok(box.top >= 0 && box.bottom <= box.height, `${status}: the error is outside the window: ${JSON.stringify(box)}`);
+    }
+  });
+});
+
+test("T55 the answer to a save does not take the focus from a control outside the form [F1226-34]", async () => {
+  await withPage(async (page) => {
+    await page.openApp();
+    await page.click('.tab[data-tab="records"]');
+    await openForm(page, "meal-list");
+    await markRows(page);
+    await env.server.delay("/meals/", "PUT", { ms: 600 });
+    await page.eval(`(() => {
+      const form = document.querySelector("#meal-list .edit-form");
+      form.querySelector("input").focus();
+      form.requestSubmit();
+      document.getElementById("theme-toggle").focus();
+    })()`);
+    await page.waitFor(`document.getElementById("status").textContent === "已儲存"`, { describe: "status 已儲存" });
+    await waitRedraw(page);
+    assert.equal(await page.eval("document.activeElement.id"), "theme-toggle", "the focus was taken from the control the user moved to");
+  });
+});
+
 // [F1226-33] A workout saved with no duration shows 0 in the form and can be saved with only the calories changed.
 test("T48 a workout with 0 minutes can be saved after changing only the calories [F1226-33]", async () => {
   await withPage(async (page) => {

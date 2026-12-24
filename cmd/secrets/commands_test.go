@@ -1190,7 +1190,8 @@ func TestKeysetPrune_CoversUnlisted(t *testing.T) {
 
 	// [F1226-23] 缺行時印出的 `NAME=` 行原樣接到輸入後面就會通過；只印名字，不帶值.
 	for name, input := range map[string]string{
-		"paste one line": everyNameLines(t, f.enc, envProxies),
+		"paste one line":  everyNameLines(t, f.enc, envProxies),
+		"paste two lines": strings.Replace(everyNameLines(t, f.enc, envProxies), "AI_PROVIDER_ORDER=\n", "", 1), // 多行之間的分隔也要能貼回
 	} {
 		t.Run(name, func(t *testing.T) {
 			first := newHarness(f.k2)
@@ -1222,7 +1223,7 @@ func TestKeysetPrune_RequiredLineIsNotPasteable(t *testing.T) {
 		t.Fatalf("exit = %d, want %d", code, exitUsage)
 	}
 	got := h.stderr.String()
-	if !strings.Contains(got, "copy the NAME=ENC(...) line from Render for: ADMIN_TOKEN\n") || strings.Contains(got, "ADMIN_TOKEN=") {
+	if !strings.Contains(got, "copy the NAME=ENC(...) line from Render (or type NAME= if it is not set there) for: ADMIN_TOKEN\n") || strings.Contains(got, "ADMIN_TOKEN=") {
 		t.Errorf("stderr = %q, want a copy-from-Render hint and no paste line", got)
 	}
 }
