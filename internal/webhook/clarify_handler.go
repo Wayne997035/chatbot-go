@@ -200,6 +200,9 @@ func (h *WebhookHandler) answerIntentClarify(ctx context.Context, m *textMessage
 		return false
 	}
 	if cancelWords[m.text] {
+		if p.Kind == conversation.IntentClarifyPick {
+			h.dropCandidates(ctx, m.userID, p.Nonce)
+		}
 		_ = h.line.ReplyText(ctx, m.replyToken, clarifyCancelled)
 		return true
 	}

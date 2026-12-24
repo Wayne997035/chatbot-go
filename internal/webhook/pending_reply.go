@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"chatbot-go/internal/assistant/recordedit"
 	"chatbot-go/internal/conversation"
 	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/intent"
@@ -8,6 +9,7 @@ import (
 	"chatbot-go/internal/models"
 	"chatbot-go/internal/redact"
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -108,8 +110,19 @@ func (h *WebhookHandler) answerWithoutPick(ctx context.Context, m *textMessage, 
 	msg := pendingNotRecordedMessage
 	if p := m.pending.intent; p != nil && p.Kind == conversation.IntentClarifyPick {
 		msg = editCancelledMessage
+		h.dropCandidates(ctx, m.userID, p.Nonce)
 	}
 	_ = h.line.ReplyText(ctx, m.replyToken, msg)
+}
+
+// dropCandidates [F1225-85] 使用者說了不要：候選卡的暫存一併取走，舊按鈕再按只會回「已過期」.
+func (h *WebhookHandler) dropCandidates(ctx context.Context, userID, nonce string) {
+	if h.editStore == nil {
+		return
+	}
+	if _, err := h.editStore.Take(ctx, userID, nonce, h.dailyNow()); err != nil && !errors.Is(err, recordedit.ErrNotFound) {
+		slog.Error("drop declined candidates", "store", h.storeKind(), "error", redact.Error(err))
+	}
 }
 
 // runPicked [F1225-80] 執行選到的一項（i 從 0 起算）；超出選項範圍不執行任何事.

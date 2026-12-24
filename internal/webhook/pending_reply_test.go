@@ -426,14 +426,22 @@ func TestPendingReplyEditCandidates(t *testing.T) {
 		}
 	})
 
-	t.Run("no_pick", func(t *testing.T) {
-		f, cls, _ := prEditFix(t)
-		cls.res = *prAnswer(intent.EditRecord, false)
-		f.sayAs(t, "U1", "都不是啦")
-		if text(f) != editCancelledMessage {
-			t.Errorf("reply = %q, want %q", text(f), editCancelledMessage)
-		}
-	})
+	// 說了不要之後，那張卡的按鈕不能再叫出確認卡.
+	for answer, want := range map[string]string{"都不是啦": editCancelledMessage, "不用了": clarifyCancelled} {
+		t.Run("declined_"+answer, func(t *testing.T) {
+			f, cls, _ := prEditFix(t)
+			data, _ := f.quickReplies(t)[0]["data"].(string)
+			cls.res = *prAnswer(intent.EditRecord, false)
+			f.sayAs(t, "U1", answer)
+			if text(f) != want {
+				t.Errorf("reply = %q, want %q", text(f), want)
+			}
+			f.tapReply(t, "U1", data)
+			if text(f) != editExpiredMessage {
+				t.Errorf("tap after declining = %q, want %q", text(f), editExpiredMessage)
+			}
+		})
+	}
 
 	t.Run("two_picks", func(t *testing.T) {
 		f, cls, _ := prEditFix(t)
