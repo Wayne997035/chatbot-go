@@ -146,7 +146,7 @@ func TestParseDayFutureNoteNotClue(t *testing.T) {
 	runDayAtCases(t, []dayAtCase{
 		{name: "下週要比賽", text: "跑步 30分鐘 下週要比賽", wantStatus: DayNone},
 		{name: "今天 + 下個月要比賽", text: "今天跑步 30分鐘 下個月要比賽", wantOffset: 0, wantStatus: DayOK},
-		{name: "預計下週六日", text: "預計下週六日跑步 30分鐘", wantStatus: DayNone},
+		{name: "預計下週六日", text: "預計下週六日跑步 30分鐘", wantStatus: DayFuture},
 		{name: "樓下週邊", text: "樓下週邊跑步", wantStatus: DayNone},
 		{name: "比賽在下週三。", text: "今天跑步 30分鐘，比賽在下週三。", wantOffset: 0, wantStatus: DayOK},
 		{name: "比賽在下週末", text: "昨天跑步 30分鐘 比賽在下週末", wantOffset: -1, wantStatus: DayOK},
@@ -857,10 +857,10 @@ func TestParseDayMonthDayThenClock(t *testing.T) {
 	})
 }
 
-// [F1215-41] 沒有其他測試守的分支釘住現況：單獨「這週」記今天、讀不出數的「一二十天前」「十十天前」反問.
+// [F1215-41] 沒有其他測試守的分支釘住現況：單獨「這週」反問、讀不出數的「一二十天前」「十十天前」反問.
 func TestParseDayPinnedBranches(t *testing.T) {
 	runDayAtCases(t, []dayAtCase{
-		{name: "這週", text: "這週跑步 30分鐘", wantStatus: DayNone},
+		{name: "這週", text: "這週跑步 30分鐘", wantStatus: DayVague},
 		{name: "一二十天前", text: "一二十天前跑步", wantStatus: DayVague},
 		{name: "十十天前", text: "十十天前跑步", wantStatus: DayVague},
 	})

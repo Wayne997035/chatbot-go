@@ -74,8 +74,13 @@ func mealDonePart(text string, now time.Time) (string, bool) {
 		done = before
 	}
 	// 句中「下週X」附註（[F1215-52] 含明天切完的前段裡那個）：前面那段自己像一餐才切（「午餐吃了牛肉麵 下週再吃」）
-	if wb, ok := fitness.SplitAtWeekNote(done, now); ok && nutrition.HasMealContent(wb) {
-		done, cut = wb, true
+	if wb, ok := fitness.SplitAtWeekNote(done, now); ok {
+		switch {
+		case nutrition.HasMealContent(wb):
+			done, cut = wb, true
+		case fitness.NextPeriodThenEat(done): // [F1225-61] 「午餐 下週吃牛肉麵」：前段沒有餐點，吃的是下週那餐
+			return done, true
+		}
 	}
 	if before, ok := mealBeforeAsk(done); ok {
 		done = before

@@ -95,12 +95,20 @@ const (
 	dayC2Number = `[0-9零一二兩两三四五六七八九十百千幾几半些]*`
 	// nextPeriodHeadWords 「下週」「下個星期」「下個月」.
 	nextPeriodHeadWords = `下{1,2}(?:個月|個?` + dayWeekWord + `)`
+	// planLeadIn [F1225-60] 「下週」前面可以先講的發語 / 意圖詞（可疊用、可隔空白）；清單外的字開頭不算句首.
+	planLeadIn = `(?:(?:那|然後|然后|所以|我們?|我们|預計|预计|打算|準備|准备|想|要)\s*)*`
 	// nextPeriodRest [F1215-33] 下週之後可接的星期字，或「下個月10號」的「10號」.
 	nextPeriodRest = `(?:六日|[一二三四五六日天末])?(?:的?` + daySpace + `(?:\d{1,2}|` + dayZhDay + `)` + daySpace + `[號号日])?`
 )
 
-// nextPeriodHead 句首的「下週…」（含「下個星期三」）：整句是未來的事，例外見 planHead.
-var nextPeriodHead = regexp.MustCompile(`^\s*(?:我們?)?` + nextPeriodHeadWords)
+// nextPeriodHead 句首的「下週…」（含「下個星期三」、「預計下週」）：整句是未來的事，例外見 planHead.
+var nextPeriodHead = regexp.MustCompile(`^\s*` + planLeadIn + nextPeriodHeadWords)
+
+// nextPeriodEat [F1225-61] 「下週…」（含星期字）後面緊接（可隔空白）吃喝.
+var nextPeriodEat = regexp.MustCompile(nextPeriodHeadWords + nextPeriodRest + `[\s\x{3000}]*(?:要|想)?[吃喝]`)
+
+// NextPeriodThenEat [F1225-61] 句中有「下週吃…」「下週六想喝…」：記餐端搭配「前段沒有餐點」判成計畫.
+func NextPeriodThenEat(text string) bool { return nextPeriodEat.MatchString(text) }
 
 // plainDayWord [F1224-32] 直接說哪一天的日詞；N天前、M/D、上週X 不算.
 var plainDayWord = regexp.MustCompile(`^(?:今[天日]|昨[天日晚夜]|大?前[天日]|前晚)$`)
@@ -109,13 +117,17 @@ var plainDayWord = regexp.MustCompile(`^(?:今[天日]|昨[天日晚夜]|大?前
 var thisMorning = regexp.MustCompile(`今[早晨]`)
 
 // nextPeriodOnly [F1224-51] 日詞前面只有「下週（的）」.
-var nextPeriodOnly = regexp.MustCompile(`^\s*(?:我們?)?` + nextPeriodHeadWords + nextPeriodRest + `\s*的?\s*$`)
+var nextPeriodOnly = regexp.MustCompile(`^\s*` + planLeadIn + nextPeriodHeadWords + nextPeriodRest + `\s*的?\s*$`)
 
 // nextPeriodTail 整句以「下週…」收尾（第 1 組是下週片段）；只在句子沒有任何日期時才算未來（「今天跑步，比賽在下週三。」記今天）.
 // [F1215-33] 句尾「下個月10號」同算（與 reFutureNote 同一段字形）.
 var nextPeriodTail = regexp.MustCompile(`(` + nextPeriodHeadWords + nextPeriodRest + `)[\s\p{P}]*$`)
 
 var (
+	// [F1225-62] 「這週 / 本週 / 這個月」；後面接星期字的週別寫法由 scanWeekPhrases 先吃掉.
+	reThisPeriod = regexp.MustCompile(`[這这本][個个]?` + dayWeekWord + `|[這这][個个]?月|本月`)
+	// [F1225-62] 「第 3 次」是在數次數，不是在說哪一天.
+	reNthTime = regexp.MustCompile(`第[\s\x{3000}]*(?:\d+|[零一二兩两三四五六七八九十百]+)[\s\x{3000}]*[次趟回]`)
 	// [F1215-33] 「下個月10號」整段是附註（10號不另當線索）.
 	reFutureNote = regexp.MustCompile(nextPeriodHeadWords + nextPeriodRest)
 	// 閒聊排除（決策 59231199 ②）：E3 頻率、E4 餐號、E5 幾天幾夜；E1 份量 / E2 組數住在 slashUnitFollows 與 scanBadFormats.
@@ -333,6 +345,7 @@ func scanDays(text string, now time.Time) *dayScan {
 	s.scanWords(reDayBefore, fragStd, -2)
 	s.applyRangeRule()
 	s.scanClues()
+	s.scanThisPeriod()
 	sort.SliceStable(s.frags, func(i, j int) bool { return s.frags[i].start < s.frags[j].start })
 	return s
 }
@@ -1056,6 +1069,34 @@ func (s *dayScan) scanClues() {
 	}
 }
 
+// scanThisPeriod [F1225-62] 「這週 / 本週 / 這個月」沒說哪一天 → 線索（反問），今天排按鈕第一顆.
+// 句中已有標準日期、未來標記、句尾下週類或「第 N 次」時不加，結果照原本規則.
+func (s *dayScan) scanThisPeriod() {
+	if len(s.stdOffsets()) > 0 || s.hasFuture() || s.tail || reNthTime.MatchString(string(s.orig)) {
+		return
+	}
+	s.find(reThisPeriod, func(m []int) (int, rune) {
+		if !s.periodUnnamed(m[1]) {
+			return -1, 0
+		}
+		s.mentioned = append([]int{0}, s.mentioned...)
+		s.fracQty = false // 今天已經排第一顆，不用再為份量分數補「今天」
+		return s.clue(m[0], m[1])
+	})
+}
+
+// periodUnnamed 「這週 / 這個月」後一個字（看原文，work 上的字可能已被占位字蓋過）沒有把它變成別的詞：
+// 週期、週邊不是時間；週後面接星期字（這週三、這週末）照週別規則.
+func (s *dayScan) periodUnnamed(end int) bool {
+	if end >= len(s.orig) {
+		return true
+	}
+	if strings.ContainsRune("期邊边", s.orig[end]) {
+		return false
+	}
+	return s.orig[end-1] == '月' || !strings.ContainsRune("一二三四五六日天末", s.orig[end])
+}
+
 // stdOffsets 標準寫法片段的 offset（含太舊的），掃描順序.
 func (s *dayScan) stdOffsets() []int {
 	var out []int
@@ -1497,7 +1538,7 @@ func DayCandidatesAt(text string, now time.Time) []int {
 	}
 	out = s.mentionedFirst(out) // [F1215-37]
 	if s.fracQty {              // [F1215-42] 1/2 碗飯：那個分數多半是份量、日子是今天 → 「今天」排在句中日子後面
-		out = insertAfterHead(out, 0, len(s.mentioned))
+		out = insertAfterHead(out, 0, len(distinctInts(s.mentioned))) // [F1225-64] 同一天提兩次只算一顆
 	}
 	out = s.statedFirst(out) // [F1215-20]
 	if len(out) > 12 {

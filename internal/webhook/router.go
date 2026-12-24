@@ -180,7 +180,8 @@ func (h *WebhookHandler) handleTextMessage(ctx context.Context, userID, text, re
 	ctx = ai.EnsureBudget(ctx)
 	// [F1208-70] 全形數字與全形小數點先轉半形：AI 路徑、numberInText、第三人否決與退路看到同一份文字.
 	text = foldFullwidthNumber(strings.ReplaceAll(strings.TrimSpace(text), "臺", "台"))
-	ctx = withSexHint(ctx, text) // [F1208-95] 性別關鍵字被拒寫的旗標，入口設一次、回覆出口讀
+	ctx = withSexHint(ctx, text)                // [F1208-95] 性別關鍵字被拒寫的旗標，入口設一次、回覆出口讀
+	ctx = withRestNote(ctx, text, h.dailyNow()) // [F1225-63] 明天之後漏記的今天內容，同樣入口設一次.
 	// [F1215-66][F1215-73] 每則文字訊息一進來就取走「上一輪是查天氣」標記（含下面提前回覆的空白、超長訊息），只代表緊接在前的那一輪.
 	afterWeather := h.locations.TakeWeatherTurn(ctx, userID)
 
