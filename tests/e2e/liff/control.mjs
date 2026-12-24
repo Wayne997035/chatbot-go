@@ -87,7 +87,7 @@ function structuralProblems(report) {
 
 // The suite must keep at least these tests; deleting one must not turn the run green unnoticed.
 // [F37-15] MIN_TESTCASES is the real number of testcases in a plain run's JUnit report: adding a test means raising it here.
-const MIN_TESTCASES = 111;
+const MIN_TESTCASES = 119;
 const REQUIRED_PREFIXES = [
   "smoke:", "T01 ", "T02 ", "T03 ", "T04 ", "T05 ", "T06 ", "T07 ", "T08-quake-on ", "T08-weather-off ", "T08-weather-regions ",
   "T09 ", "T09b ", "T10 ", "T11 ", "T12 ", "hygiene:",
