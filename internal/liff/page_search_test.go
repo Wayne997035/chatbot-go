@@ -65,3 +65,14 @@ func TestConsentShowsSearchLimit(t *testing.T) {
 		}
 	}
 }
+
+// 上網查會短期存下的兩樣東西也要列在暫存清單.
+func TestConsentListsSearchStorage(t *testing.T) {
+	_, rest, _ := strings.Cut(renderPage(t), "<li>短期暫存（自動失效）：")
+	item, _, _ := strings.Cut(rest, "</li>")
+	for _, want := range []string{"等你按「上網查這題」的那一句問題 5 分鐘", "已顯示過上網查說明的註記 30 天"} {
+		if !strings.Contains(item, want) {
+			t.Errorf("short-term storage item misses %q: %q", want, item)
+		}
+	}
+}
