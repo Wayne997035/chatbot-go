@@ -102,7 +102,10 @@ func TestRouterMinParamsUnknownSizeAllowed(t *testing.T) {
 
 // [F1209-21] 一家的候選全被濾掉：不呼叫、留下一行原因、換下一家；全部被濾的也可能發生在已試過別的模型之後.
 func TestRouterAllCandidatesBelowFloorMovesToNextProvider(t *testing.T) {
-	const line = "groq: 沒有達 20B 以上的可用模型，換下一家"
+	const (
+		line        = "groq: 沒有達 20B 以上的可用模型，換下一家"
+		noOtherLine = "groq: 沒有其他達 20B 以上、可再試的模型，換下一家"
+	)
 	t.Run("only small models", func(t *testing.T) {
 		groq := &fakeProvider{name: "groq", models: textModels("allam-2-7b"), script: floorOK}
 		gemini := &fakeProvider{name: "gemini", models: textModels("g"), script: floorOK}
@@ -133,8 +136,22 @@ func TestRouterAllCandidatesBelowFloorMovesToNextProvider(t *testing.T) {
 		if !reflect.DeepEqual(groq.calls, []string{"openai/gpt-oss-20b"}) || res.Provider != "gemini" {
 			t.Fatalf("groq.calls = %v, result %+v", groq.calls, res)
 		}
-		if countLine(res.Errors, line) != 1 || len(res.Errors) != 2 {
-			t.Errorf("errors = %q, want the failed attempt plus one floor line", res.Errors)
+		if countLine(res.Errors, noOtherLine) != 1 || len(res.Errors) != 2 {
+			t.Errorf("errors = %q, want the failed attempt plus %q", res.Errors, noOtherLine)
+		}
+	})
+	t.Run("floored after a rate limited attempt", func(t *testing.T) {
+		groq := &fakeProvider{
+			name: "groq", models: textModels("openai/gpt-oss-20b", "allam-2-7b"),
+			script: []fakeReply{limitedReply},
+		}
+		gemini := &fakeProvider{name: "gemini", models: textModels("g"), script: floorOK}
+		r, _ := newTestRouter(&Settings{TextOrder: []string{"groq", "gemini"}}, groq, gemini)
+
+		res := r.Complete(context.Background(), &Request{Prompt: "p", MinParamsB: 20})
+
+		if res.Provider != "gemini" || countLine(res.Errors, noOtherLine) != 1 || countLine(res.Errors, line) != 0 {
+			t.Errorf("result %+v, want gemini after exactly one %q", res, noOtherLine)
 		}
 	})
 }
