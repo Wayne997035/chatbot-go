@@ -56,3 +56,12 @@ func TestProviderNamesDedupe(t *testing.T) {
 		})
 	}
 }
+
+// 告知寫的次數要等於實際生效的上限；沒有設定時是預設的 20 次.
+func TestConsentShowsSearchLimit(t *testing.T) {
+	for n, want := range map[int64]string{0: "每人每天最多 20 次。", -1: "每人每天最多 20 次。", 30: "每人每天最多 30 次。"} {
+		if body := renderPage(t, WithSearchDaily(n)); !strings.Contains(body, want) || strings.Count(body, "每人每天最多") != 1 {
+			t.Errorf("WithSearchDaily(%d): the notice must say %q", n, want)
+		}
+	}
+}
