@@ -181,7 +181,8 @@ func build(cfg *config.Config, db *mongo.Database, redisClient *redis.Client) (*
 		Alert:   alert.NewAlertHandler(repos.AlertSub),
 	}
 	if cfg.LIFF.Enabled() {
-		page, static, err := liff.Page(cfg.LIFF.ID, liff.WithAIRouter(aiRouter))
+		page, static, err := liff.Page(cfg.LIFF.ID, liff.WithAIRouter(aiRouter),
+			liff.WithSearchDaily(cfg.Limits.Settings().SearchDaily))
 		if err != nil {
 			return nil, fmt.Errorf("load LIFF page: %w", err)
 		}

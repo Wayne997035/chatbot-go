@@ -38,6 +38,20 @@ type PageOption func(*pageData)
 type pageData struct {
 	LIFFID      string
 	AIProviders []string
+	// SearchDaily 告知寫的上網查每人每日次數.
+	SearchDaily int64
+}
+
+// defaultSearchDaily 沒有設定時的上網查每人每日次數；和 webhook 的預設上限相同.
+const defaultSearchDaily = 20
+
+// WithSearchDaily 告知要寫實際生效的上網查每人每日次數；n 不是正數時維持預設.
+func WithSearchDaily(n int64) PageOption {
+	return func(d *pageData) {
+		if n > 0 {
+			d.SearchDaily = n
+		}
+	}
 }
 
 // WithAIProviders 帶入目前有設金鑰的 AI 供應商代號（router.Configured()）；渲染時轉成顯示名稱，未知代號丟棄.
@@ -67,7 +81,7 @@ func Page(liffID string, opts ...PageOption) (page, static echo.HandlerFunc, err
 	if err != nil {
 		return nil, nil, err
 	}
-	data := &pageData{LIFFID: liffID}
+	data := &pageData{LIFFID: liffID, SearchDaily: defaultSearchDaily}
 	for _, opt := range opts {
 		opt(data)
 	}

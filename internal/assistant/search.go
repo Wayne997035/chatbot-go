@@ -32,6 +32,12 @@ const (
 	searchHistoryNote   = "（上一則是上網查的回覆）"
 )
 
+// urlLabel 網域的一節；urlTail 網址其餘的字. 全形英數和半形一樣會被當成網址看.
+const (
+	urlLabel = `[A-Za-z0-9Ａ-Ｚａ-ｚ０-９-]`
+	urlTail  = `[!-~／．Ａ-Ｚａ-ｚ０-９]*`
+)
+
 // systemPromptSearch 上網查的系統指示.
 const systemPromptSearch = "用繁體中文，三到六句直接回答。" +
 	"只根據搜尋到的網頁回答，查不到就說查不到。" +
@@ -42,8 +48,15 @@ const systemPromptSearch = "用繁體中文，三到六句直接回答。" +
 var (
 	// markdownLinkRe [字](網址)；只留下「字」.
 	markdownLinkRe = regexp.MustCompile(`\[([^\[\]\n]*)\]\([!-'*-~](?:[^\s()]|\([^\s()]*\))*(?:\s+"[^"\n]*")?\)`)
-	// bareURLRe http(s):// 與 www. 開頭者，或沒有協定但後面接路徑的網域；到第一個空白或非 ASCII 字元為止.
-	bareURLRe = regexp.MustCompile(`(?:(?i:https?://|www\.)|(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}/)[!-~]*`)
+	// urlRe 文字裡會被點開的寫法：任何協定、www.、常見網域結尾、帶路徑／埠／查詢的網域、IP；到第一個空白或中文為止.
+	urlRe = regexp.MustCompile(`(?i:[a-z][a-z0-9+-]{1,20})[:：][/／]{2}(?:(?:[\p{Han}A-Za-z0-9-]+\.)+\p{Han}{2,3}(?:/[\p{Han}!-~]*)?|` + urlTail + `)|` +
+		`(?:\b(?i:www)|[ｗＷ]{3})[.．]` + urlTail + `|` +
+		`(?:` + urlLabel + `+[.．])+(?i:com|net|org|edu|gov|info|biz|xyz|top|app|dev|shop|site|online|club|vip|link|io|co|cc|tv|me|tw|cn|hk|jp)\b` +
+		`(?:[.]?[/／?#:：]` + urlTail + `)?|` +
+		`(?:` + urlLabel + `+[.．])+(?:[A-Za-z]{2,}|xn--[A-Za-z0-9-]+|[ａ-ｚＡ-Ｚ]{2,})[.]?(?:[/／]|[:：]\d{2,5}|\?\w+=|#\w)` + urlTail + `|` +
+		`(?:[/／]{2})?(?:\b\d{1,3}(?:\.\d{1,3}){3}\b|\[[0-9A-Fa-f:.]*::[0-9A-Fa-f:.]*\])(?::\d+)?(?:/` + urlTail + `)?`)
+	// fileNameRe 「Node.js/Express」「config.yaml/json」是檔名與技術名稱，不是網域.
+	fileNameRe = regexp.MustCompile(`^(?:[A-Za-z0-9-]+\.)+(?:js|json|ya?ml|txt|csv|pdf|html)/`)
 )
 
 // SearchReply 一次上網查的回覆.
@@ -101,8 +114,13 @@ func (a *Assistant) Search(ctx context.Context, userID, question string, maxUses
 // stripURLs [F1227-21] 移除所有網址；因此變空的行一併去掉.
 func stripURLs(s string) string {
 	var kept []string
-	for _, line := range strings.Split(s, "\n") {
-		stripped := bareURLRe.ReplaceAllString(markdownLinkRe.ReplaceAllString(line, "$1"), "")
+	for _, line := range strings.Split(dropHidden(s), "\n") {
+		stripped := urlRe.ReplaceAllStringFunc(markdownLinkRe.ReplaceAllString(line, "$1"), func(m string) string {
+			if fileNameRe.MatchString(m) {
+				return m
+			}
+			return ""
+		})
 		if stripped != line {
 			stripped = strings.TrimRight(stripped, " ")
 			if strings.TrimSpace(stripped) == "" {
@@ -112,6 +130,20 @@ func stripURLs(s string) string {
 		kept = append(kept, stripped)
 	}
 	return strings.TrimSpace(strings.Join(kept, "\n"))
+}
+
+// dropHidden 去掉看不見的字（換行與 Tab 除外）：留著的話，網址會被切開而認不出來，送出後又接回去；改變文字方向的字會讓網址看起來像別的.
+func dropHidden(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t':
+			return r
+		case unicode.IsControl(r), strings.ContainsRune("\u00ad\u200b\u2028\u2029\u2060\ufeff", r),
+			unicode.Is(unicode.Bidi_Control, r):
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // searchSources [F1227-21] 合格的引用排成「編號. 標題 / 網址」，同一 host + path 只留第一筆.
@@ -138,24 +170,21 @@ func sourceURL(raw string) (*url.URL, bool) {
 	if err != nil || u.Scheme != "https" || u.User != nil || utf8.RuneCountInString(raw) > maxSourceURLRunes {
 		return nil, false
 	}
+	if strings.ContainsFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) }) {
+		return nil, false
+	}
+	// 127.1、0x7f.0.0.1 也是 IP 的寫法：網域的最後一節一定有英文字母開頭.
 	host := u.Hostname()
-	if _, err := netip.ParseAddr(host); err == nil || !strings.Contains(host, ".") {
+	dot := strings.LastIndexByte(host, '.')
+	if _, err := netip.ParseAddr(host); err == nil || dot < 0 || !strings.ContainsFunc(host[dot+1:], unicode.IsLetter) {
 		return nil, false
 	}
 	return u, true
 }
 
-// sourceTitle [F1227-21] 標題先移除網址，再清掉換行與控制字元並截短；沒剩東西用 host.
+// sourceTitle [F1227-21] 標題併成一行、移除網址後截短；沒剩東西用 host.
 func sourceTitle(title, host string) string {
-	title = strings.Map(func(r rune) rune {
-		switch {
-		case r == '\n' || r == '\t':
-			return ' '
-		case unicode.IsControl(r) || r == '\u2028' || r == '\u2029':
-			return -1
-		}
-		return r
-	}, stripURLs(title))
+	title = stripURLs(strings.NewReplacer("\n", " ", "\t", " ").Replace(title))
 	if utf8.RuneCountInString(title) > maxTitleRunes {
 		title = string([]rune(title)[:maxTitleRunes])
 	}
