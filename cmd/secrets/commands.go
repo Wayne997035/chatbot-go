@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 )
@@ -52,9 +53,14 @@ type deps struct {
 	IsTerminal func() bool
 	// Decrypt 為 nil 時用 crypto.DecryptValue；測試注入 spy 以證明 decrypt 在非終端機時根本沒被呼叫.
 	Decrypt func(enc, keysetBase64, fieldPath string) (string, bool, error)
-	Stdin   io.Reader
-	Stdout  io.Writer
-	Stderr  io.Writer
+	// ReadConfig 為 nil 時讀 configs/production.yaml.
+	ReadConfig func() ([]byte, error)
+	Stdin      io.Reader
+	Stdout     io.Writer
+	Stderr     io.Writer
+
+	// params 是本次執行讀到的可加密參數；第一次查詢時載入.
+	params *encryptableSet
 }
 
 func (d *deps) decrypt(enc, keysetBase64, fieldPath string) (plain string, legacy bool, err error) {
@@ -114,13 +120,69 @@ func runKeyset(args []string, d *deps) int {
 
 func idString(id uint32) string { return strconv.FormatUint(uint64(id), 10) }
 
-func fieldByEnv(name string) (config.SecretField, bool) {
-	for _, sf := range config.SecretFields {
+// productionConfig 是查可加密參數用的設定檔；固定讀 production.
+const productionConfig = "configs/production.yaml"
+
+var (
+	errCannotReadConfig = errors.New("cannot read " + productionConfig)
+	errUnknownEnv       = errors.New("unknown env name")
+)
+
+// encryptableSet 是設定檔上可加密的參數，與不可加密者的原因.
+type encryptableSet struct {
+	fields   []config.SecretField
+	rejected map[string]string
+}
+
+// encryptable [F1226-21] 讀設定檔並列出可加密的參數；讀不到或解析失敗一律回錯，不退回必須加密清單.
+func (d *deps) encryptable() (*encryptableSet, error) {
+	if d.params != nil {
+		return d.params, nil
+	}
+	read := d.ReadConfig
+	if read == nil {
+		read = func() ([]byte, error) { return os.ReadFile(productionConfig) }
+	}
+	data, err := read()
+	if err != nil {
+		return nil, errCannotReadConfig
+	}
+	fields, rejected, err := config.EncryptableFields(data)
+	if err != nil {
+		return nil, errCannotReadConfig
+	}
+	d.params = &encryptableSet{fields: fields, rejected: rejected}
+	return d.params, nil
+}
+
+// fieldByEnv [F1226-24] 依環境變數名查可加密的參數.
+func (d *deps) fieldByEnv(name string) (config.SecretField, error) {
+	set, err := d.encryptable()
+	if err != nil {
+		return config.SecretField{}, err
+	}
+	for _, sf := range set.fields {
 		if sf.Env == name {
-			return sf, true
+			return sf, nil
 		}
 	}
-	return config.SecretField{}, false
+	if reason, ok := set.rejected[name]; ok {
+		return config.SecretField{}, fmt.Errorf("%s: %s", name, reason)
+	}
+	return config.SecretField{}, errUnknownEnv
+}
+
+// failField 把查參數的錯誤印成一行. 查無名稱只印呼叫端給的固定文字（不回顯輸入）；
+// 不可加密的名字來自設定檔本身，可以印.
+func (d *deps) failField(err error, cmd, unknown string, code int) int {
+	switch {
+	case errors.Is(err, errUnknownEnv):
+		return d.fail(code, "%s", unknown)
+	case errors.Is(err, errCannotReadConfig):
+		return d.fail(exitFail, "%s: %v", cmd, err)
+	default:
+		return d.fail(code, "%s: %v", cmd, err)
+	}
 }
 
 // reasonOf 把 crypto 的錯誤收斂成四類原因；不轉印 crypto 的原始字串.
@@ -258,16 +320,16 @@ func cmdKeysetRotate(args []string, d *deps) int {
 
 // ---- encrypt ----
 
-// cmdEncrypt [F34-42] 每欄以 SecretFields 的 Path 當 AAD；明文只經隱藏輸入，不回顯.
+// cmdEncrypt [F34-42] 每欄以它的 yaml 路徑當 AAD；明文只經隱藏輸入，不回顯.
 func cmdEncrypt(args []string, d *deps) int {
 	if len(args) != 1 {
 		return d.fail(exitUsage, "%s", usageText)
 	}
 	fields := config.SecretFields
 	if args[0] != "--all" {
-		sf, ok := fieldByEnv(args[0])
-		if !ok {
-			return d.fail(exitUsage, "encrypt: unknown env name")
+		sf, err := d.fieldByEnv(args[0])
+		if err != nil {
+			return d.failField(err, "encrypt", "encrypt: unknown env name", exitUsage)
 		}
 		fields = []config.SecretField{sf}
 	}
@@ -357,9 +419,10 @@ func (d *deps) reencryptLine(ks string, lineNo int, line string) (res string, ch
 	if !ok {
 		return "", false, d.fail(exitFail, "reencrypt: line %d: bad format", lineNo)
 	}
-	sf, known := fieldByEnv(name)
-	if !known {
-		return "", false, d.fail(exitFail, "reencrypt: line %d: unknown env", lineNo)
+	sf, err := d.fieldByEnv(name)
+	if err != nil {
+		unknown := fmt.Sprintf("reencrypt: line %d: unknown env", lineNo)
+		return "", false, d.failField(err, "reencrypt", unknown, exitFail)
 	}
 	if value == "" {
 		return line, false, exitOK
@@ -392,9 +455,9 @@ func cmdDecrypt(args []string, d *deps) int {
 	if len(args) != 1 {
 		return d.fail(exitUsage, "%s", usageText)
 	}
-	sf, ok := fieldByEnv(args[0])
-	if !ok {
-		return d.fail(exitUsage, "decrypt: unknown env name")
+	sf, err := d.fieldByEnv(args[0])
+	if err != nil {
+		return d.failField(err, "decrypt", "decrypt: unknown env name", exitUsage)
 	}
 	if !d.IsTerminal() {
 		return d.fail(exitFail, "decrypt %s: need a terminal", sf.Env)
@@ -427,16 +490,16 @@ func cmdDecrypt(args []string, d *deps) int {
 // ---- status / prune 共用：stdin 的 `NAME=ENC(...)` 或 `NAME=` ----
 
 // parseSecretInput 把 stdin 行解成 env → 值（空字串 = 明示未設）；未知名、重複、缺 `=` 回 exitUsage，非 ENC 的非空值回 exitFail.
-func (d *deps) parseSecretInput(lines []string) (values map[string]string, code int) {
-	values = make(map[string]string, len(config.SecretFields))
+func (d *deps) parseSecretInput(cmd string, lines []string) (values map[string]string, code int) {
+	values = make(map[string]string, len(lines))
 	for i, line := range lines {
 		name, value, ok := parseEnvLine(line)
 		if !ok {
 			return nil, d.fail(exitUsage, "line %d: bad format", i+1)
 		}
-		sf, known := fieldByEnv(name)
-		if !known {
-			return nil, d.fail(exitUsage, "line %d: unknown env", i+1)
+		sf, err := d.fieldByEnv(name)
+		if err != nil {
+			return nil, d.failField(err, cmd, fmt.Sprintf("line %d: unknown env", i+1), exitUsage)
 		}
 		if _, dup := values[sf.Env]; dup {
 			return nil, d.fail(exitUsage, "%s: duplicate line", sf.Env)
@@ -468,13 +531,18 @@ func cmdKeysetStatus(args []string, d *deps) int {
 	if err != nil {
 		return d.fail(exitFail, "keyset status: %v", err)
 	}
-	values, code := d.parseSecretInput(input)
+	values, code := d.parseSecretInput("keyset status", input)
 	if code != exitOK {
 		return code
 	}
+	// 沒有任何行時不讀設定檔；有行的話上面已載入成功.
+	var fields []config.SecretField
+	if len(values) > 0 {
+		fields = d.params.fields
+	}
 	used := make(map[uint32]int, len(infos))
 	rows := make([]string, 0, len(values))
-	for _, sf := range config.SecretFields {
+	for _, sf := range fields {
 		value, present := values[sf.Env]
 		if !present {
 			continue
@@ -530,7 +598,7 @@ func pruneTargets(infos []crypto.KeyInfo, keyFlag string) ([]uint32, error) {
 	return ids, nil
 }
 
-// cmdKeysetPrune [F34-45] 移除舊金鑰前先證明 11 行全部不依賴它們、且 K3 實解每一行；任何一項不過 → 剪貼簿不動、stdout 空.
+// cmdKeysetPrune [F34-45] 移除舊金鑰前先證明每個可加密參數的行都不依賴它們、且 K3 實解每一行；任何一項不過 → 剪貼簿不動、stdout 空.
 // [F34-48] 輪替生命週期的第五步；前一步 reencrypt 沒做完時，這裡必須拒絕（TestRotationLifecycle_EndToEnd 守）.
 func cmdKeysetPrune(args []string, d *deps) int {
 	fs := flag.NewFlagSet("keyset prune", flag.ContinueOnError)
@@ -551,7 +619,7 @@ func cmdKeysetPrune(args []string, d *deps) int {
 	if err != nil {
 		return d.fail(exitUsage, "keyset prune: %v", err)
 	}
-	values, code := d.pruneInput()
+	fields, values, code := d.pruneInput()
 	if code != exitOK {
 		return code
 	}
@@ -559,7 +627,7 @@ func cmdKeysetPrune(args []string, d *deps) int {
 	if err != nil { // [F34-45] 不存在的 id 或 primary 由 PruneKeySet 拒絕，cmd 必須照單全收.
 		return d.fail(exitFail, "keyset prune: cannot remove key %s (missing or primary)", joinIDs(remove))
 	}
-	if code := d.pruneCheck(pruned, values, remove); code != exitOK {
+	if code := d.pruneCheck(pruned, fields, values, remove); code != exitOK {
 		return code
 	}
 	if err := d.Clip.Copy(pruned); err != nil {
@@ -570,36 +638,40 @@ func cmdKeysetPrune(args []string, d *deps) int {
 	return d.clearClipboard()
 }
 
-// pruneInput 讀 stdin 並要求 SecretFields 的每個 env 各出現一次（缺名 → exit 2）.
-func (d *deps) pruneInput() (values map[string]string, code int) {
+// pruneInput [F1226-23] 讀 stdin 並要求每個可加密參數各出現一次（缺名 → exit 2）.
+func (d *deps) pruneInput() (fields []config.SecretField, values map[string]string, code int) {
 	input, err := d.readLines()
 	if err != nil {
-		return nil, d.fail(exitFail, "keyset prune: %v", err)
+		return nil, nil, d.fail(exitFail, "keyset prune: %v", err)
 	}
-	values, code = d.parseSecretInput(input)
+	values, code = d.parseSecretInput("keyset prune", input)
 	if code != exitOK {
-		return nil, code
+		return nil, nil, code
+	}
+	set, err := d.encryptable()
+	if err != nil {
+		return nil, nil, d.fail(exitFail, "keyset prune: %v", err)
 	}
 	var missing []string
-	for _, sf := range config.SecretFields {
+	for _, sf := range set.fields {
 		if _, ok := values[sf.Env]; !ok {
 			missing = append(missing, sf.Env)
 		}
 	}
 	if len(missing) > 0 {
-		return nil, d.fail(exitUsage, "keyset prune: missing lines for: %s", strings.Join(missing, ","))
+		return nil, nil, d.fail(exitUsage, "keyset prune: missing lines for: %s", strings.Join(missing, ","))
 	}
-	return values, exitOK
+	return set.fields, values, exitOK
 }
 
 // pruneCheck 先看密文前綴有無依賴被移除的 key，再以 K3 實解每個非空行.
-func (d *deps) pruneCheck(pruned string, values map[string]string, remove []uint32) int {
+func (d *deps) pruneCheck(pruned string, fields []config.SecretField, values map[string]string, remove []uint32) int {
 	removed := make(map[uint32]bool, len(remove))
 	for _, id := range remove {
 		removed[id] = true
 	}
 	blocked := false
-	for _, sf := range config.SecretFields {
+	for _, sf := range fields {
 		value := values[sf.Env]
 		if value == "" {
 			continue
@@ -612,7 +684,7 @@ func (d *deps) pruneCheck(pruned string, values map[string]string, remove []uint
 	if blocked {
 		return exitFail
 	}
-	for _, sf := range config.SecretFields {
+	for _, sf := range fields {
 		value := values[sf.Env]
 		if value == "" {
 			continue
