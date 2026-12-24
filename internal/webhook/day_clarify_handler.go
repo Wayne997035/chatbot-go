@@ -131,32 +131,67 @@ func (h *WebhookHandler) dispatchDayClarified(ctx context.Context, m *textMessag
 // routeDayClarified 重派本身（重用 routeIntent）；回 false = route 拒絕、沒有回覆.
 func (h *WebhookHandler) routeDayClarified(ctx context.Context, m *textMessage, p *conversation.PendingDayClarify, reply string) bool {
 	clarified := *m
-	clarified.text = joinClarifiedDate(p.Intent, p.Text, reply, h.dailyNow())
+	text, ok := joinClarifiedDate(p.Intent, p.Text, reply, h.dailyNow())
+	if !ok {
+		msg := dayConflictMessage
+		if p.Intent == intent.LogMeal {
+			msg = mealDayConflictMessage
+		}
+		_ = h.line.ReplyText(ctx, m.replyToken, msg)
+		return true
+	}
+	clarified.text = text
 	clarified.state = nil
 	clarified.clarified = true
 	d := intent.Decision{Intent: p.Intent, Confidence: intent.ConfidenceHigh, Args: map[string]string{}}
 	return h.routeIntent(ctx, &clarified, &d)
 }
 
-// joinClarifiedDate 把選到的日期接回原句. 卡片問的是做過的那天，句中「明天…」之後是還沒做的事，先切掉再接
-// （「上週跑步30分鐘 明天跑步1小時」只記 30 分鐘）；打字回答帶的「（補充：…）」留著.
-// 前段自己記得起來、後段又沒有講到別的過去日子才切，其餘照整句接.
-func joinClarifiedDate(name, text, reply string, now time.Time) string {
+// joinClarifiedDate 把選到的日期接回原句；回 false = 做過的事和之後的計畫混在一起、分不出哪些該記，要請使用者分開傳.
+// 句中「明天…」那一段（到下一個空白或標點）是還沒做的事：
+//   - 後面沒有另一件事 → 從「明天」切掉（「上週跑步30分鐘 明天跑步1小時」只記 30 分鐘）.
+//   - 前面沒東西可記、「明天」那段也沒有量，後面才是做過的事 → 整句接（「前幾天 明天要比賽 跑步30分鐘」）.
+//   - 其餘不猜（「…雞腿飯 晚餐因為明天健檢只喝了粥」）.
+//
+// 打字回答帶的「（補充：…）」留著.
+func joinClarifiedDate(name, text, reply string, now time.Time) (string, bool) {
 	body, extra, hasExtra := strings.Cut(text, "（補充：")
-	if before, found, _ := fitness.SplitAtFuture(body, now); found {
-		joined := fitness.ReplaceDateWords(before, now, reply)
-		done := fitness.HasRecordSignal(before)
-		if name == intent.LogMeal {
-			// 「前幾天午餐 明天吃牛肉麵」沒說前幾天吃了什麼，也不能拿明天那餐去記
-			done = nutrition.HasMealContent(strings.Replace(joined, reply, "", 1)) || nutrition.MentionsMeal(before)
-		}
-		_, later := fitness.ParseDayAt(strings.TrimPrefix(body, before), now)
-		if done && later == fitness.DayFuture {
-			if hasExtra {
-				joined += "（補充：" + extra
-			}
-			return joined
-		}
+	before, found, _ := fitness.SplitAtFuture(body, now)
+	if !found {
+		return fitness.ReplaceDateWords(text, now, reply), true
 	}
-	return fitness.ReplaceDateWords(text, now, reply)
+	plan, rest := cutPlanClause(strings.TrimPrefix(body, before))
+	joined := fitness.ReplaceDateWords(before, now, reply)
+	hasRecord := func(part string) bool { return fitness.HasRecordSignal(part) }
+	ownRecord := func(part string) bool { return fitness.HasRecordSignal(part) && fitness.Parse(part).Activity != nil }
+	done := hasRecord(before)
+	if name == intent.LogMeal {
+		hasRecord, ownRecord = nutrition.MentionsMeal, nutrition.MentionsMeal
+		done = nutrition.MentionsMeal(before) || nutrition.HasMealContent(strings.Replace(joined, reply, "", 1))
+	}
+	switch {
+	case ownRecord(rest) && !done && !hasRecord(plan):
+		return fitness.ReplaceDateWords(text, now, reply), true
+	case ownRecord(rest), partOfDoneClause(body, before, plan) && hasRecord(plan+rest):
+		return "", false
+	}
+	if hasExtra {
+		joined += "（補充：" + extra
+	}
+	return joined, true
+}
+
+// cutPlanClause 從「明天…」開頭的後段取出計畫那一段（到下一個空白或標點）與其餘.
+func cutPlanClause(later string) (plan, rest string) {
+	notWord := func(r rune) bool { return unicode.IsSpace(r) || unicode.IsPunct(r) }
+	later = strings.TrimLeftFunc(later, notWord)
+	if i := strings.IndexFunc(later, notWord); i >= 0 {
+		return later[:i], later[i:]
+	}
+	return later, ""
+}
+
+// partOfDoneClause 「明天」緊接在別的字後面（因為明天、為了明天），或那段裡有「所以」這類轉折：同一段可能也講了做過的事.
+func partOfDoneClause(body, before, plan string) bool {
+	return strings.HasPrefix(strings.TrimPrefix(body, before), plan) || strings.Contains(plan, "所以") || strings.Contains(plan, "因此")
 }

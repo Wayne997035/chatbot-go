@@ -167,7 +167,8 @@ var (
 	reMonthWordDay = regexp.MustCompile(`上[個个]?月` + daySpace + `的?` + daySpace + `(\d{1,2}|` + dayZhDay + `)` + daySpace + `[號号日]`)
 	reWeekPhrase   = regexp.MustCompile(`(?:(上上|上|[這这本])[個个]?)?` + dayWeekWord + dayWeekdaySuffix + `?`)
 	// [F1215-01] S11 明天 後天.
-	reFutureWord = regexp.MustCompile(`明天|明日|明早|明晚|[後后]天`)
+	reFutureWord   = regexp.MustCompile(`明天|明日|[後后]天`)
+	reTomorrowPart = regexp.MustCompile(`明(?:早|晚|午|上午|中午|下午)`)
 	// [F1215-01] S1 今天.
 	reToday = regexp.MustCompile(`今天|今日`)
 	// [F1215-01] S2 昨天.
@@ -340,6 +341,7 @@ func scanDays(text string, now time.Time) *dayScan {
 	s.scanWeekPhrases()
 	s.scanWeekDigits()
 	s.scanWords(reFutureWord, fragFuture, 0)
+	s.scanTomorrowPart()
 	s.scanClueAgo()
 	s.scanWords(reToday, fragStd, 0)
 	s.scanWords(reYesterday, fragStd, -1)
@@ -363,11 +365,6 @@ func maskDayCompounds(rs []rune) []rune {
 			}
 			out[i], out[i+1] = fillMask, fillMask
 			i++
-		case "說明", "说明", "證明", "证明", "聲明", "声明", "清明", "黎明", "照明", "文明", "註明", "注明", "表明", "分明": // 「說明晚餐」「清明早上」不是明晚、明早
-			if i+2 < len(out) && strings.ContainsRune("早晚", out[i+2]) {
-				out[i], out[i+1] = fillMask, fillMask
-				i++
-			}
 		case "以前": // 「以前三天」「以前上週」是線索，其餘（以前常跑步）不是
 			if !reAfterYiqian.MatchString(string(out[i+2:])) {
 				out[i], out[i+1] = fillMask, fillMask
@@ -570,6 +567,17 @@ func (s *dayScan) scanDayWordsBig() {
 	s.find(reOddDayWords, func(m []int) (int, rune) { return s.clue(m[0], m[1]) }) // [F1215-30] 大大前天、前前天
 	s.scanWords(reBigBefore, fragStd, -3)                                          // [F1215-01] S4
 	s.scanWords(reBigAfter, fragFuture, 0)
+}
+
+// scanTomorrowPart 明早、明晚、明下午 → 未來. 前一字是漢字時多半是「小明早上」「陽明早上」「說明晚餐」這種詞尾，只有人稱與虛字後面才算.
+func (s *dayScan) scanTomorrowPart() {
+	s.find(reTomorrowPart, func(m []int) (int, rune) {
+		if prev := s.at(m[0] - 1); unicode.Is(unicode.Han, prev) && !strings.ContainsRune("我你妳他她們们那就等在到但約约", prev) {
+			return -1, 0
+		}
+		s.add(fragFuture, m[0], m[1], 0)
+		return m[1], fillStd
+	})
 }
 
 // scanWords 日期字（今天、昨天、前天、明天…）：每個命中換成 kind 片段.

@@ -286,12 +286,20 @@ func TestDayClarifyJoinDropsPlans(t *testing.T) {
 		{intent.LogWorkout, "上週跑步30分鐘 明天跑步1小時（補充：應該是40分鐘）", "12/12 跑步30分鐘（補充：應該是40分鐘）"},
 		{intent.LogWorkout, "前幾天 明天要比賽 跑步30分鐘", "12/12 要比賽 跑步30分鐘"},
 		{intent.LogWorkout, "明天跑步 前幾天 30分鐘", "12/12 跑步 30分鐘"},
-		{intent.LogWorkout, "上週跑步30分鐘 明天休息 前幾天跑步1小時", "12/12 跑步30分鐘 休息 跑步1小時"},
+		{intent.LogWorkout, "上週跑步30分鐘 明天休息 前幾天跑步1小時", ""},
+		{intent.LogWorkout, "上週跑步30分鐘 明早要出差所以晚上先游泳500公尺", ""},
+		{intent.LogWorkout, "前幾天跑步30分鐘 為了明天比賽又做深蹲60公斤5下", ""},
+		{intent.LogWorkout, "上週跑步30分鐘 怕明天下雨", "12/12 跑步30分鐘 怕"},
+		{intent.LogWorkout, "前幾天跑步，明天跑30分鐘", "12/12 跑步"},
+		{intent.LogWorkout, "上週有重訓 明天深蹲60公斤 5下 3組", "12/12 有重訓"},
+		{intent.LogMeal, "前幾天午餐吃了雞腿飯 怕明天胖 晚餐只吃了沙拉", ""},
+		{intent.LogMeal, "前幾天午餐吃了雞腿飯 晚餐因為明天健檢只喝了粥", ""},
+		{intent.LogMeal, "前幾天 明天要出國 午餐吃牛肉麵", "12/12 要出國 午餐吃牛肉麵"},
 		{intent.LogMeal, "前幾天午餐吃雞腿飯 明天吃牛肉麵", "12/12 午餐吃雞腿飯"},
 		{intent.LogMeal, "前幾天午餐 明天吃牛肉麵", "12/12 午餐"},
 	} {
-		if got := joinClarifiedDate(tt.intent, tt.text, "12/12", now); got != tt.want {
-			t.Errorf("join(%q) = %q, want %q", tt.text, got, tt.want)
+		if got, ok := joinClarifiedDate(tt.intent, tt.text, "12/12", now); got != tt.want || ok != (tt.want != "") {
+			t.Errorf("join(%q) = %q %v, want %q", tt.text, got, ok, tt.want)
 		}
 	}
 
@@ -308,6 +316,26 @@ func TestDayClarifyJoinDropsPlans(t *testing.T) {
 				t.Errorf("workouts = %+v, want one 30-minute workout on 12/12", f.workouts.Items)
 			}
 		})
+	}
+}
+
+// TestDayClarifyMixedPlanAsksToSplit 做過的事和之後的計畫分不開時，按了日期也不寫，請使用者分開傳.
+func TestDayClarifyMixedPlanAsksToSplit(t *testing.T) {
+	for _, tt := range []struct{ intent, text, want string }{
+		{intent.LogWorkout, "上週跑步30分鐘 明早要出差所以晚上先游泳500公尺", dayConflictMessage},
+		{intent.LogMeal, "前幾天午餐吃了雞腿飯 晚餐因為明天健檢只喝了粥", mealDayConflictMessage},
+	} {
+		f := newAiT3eFix(t, aiT3eHigh(tt.intent))
+		f.now = time.Date(2026, 12, 14, 12, 0, 0, 0, nutrition.Taipei)
+		f.say(t, tt.text)
+		if dayCardCount(f.api) != 1 {
+			t.Fatalf("premise: %q must open a card, reply %q", tt.text, lastReplyText(t, f.api))
+		}
+		f.tapButton("12/12")
+		if got := lastReplyText(t, f.api); got != tt.want {
+			t.Errorf("reply to %q = %q, want %q", tt.text, got, tt.want)
+		}
+		aiT3eWantNoWrites(t, f)
 	}
 }
 
