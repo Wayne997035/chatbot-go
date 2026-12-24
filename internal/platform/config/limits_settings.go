@@ -31,6 +31,10 @@ type LimitsConfig struct {
 	StrengthDaily            string `yaml:"strength_daily"`
 	StrengthAITimeoutSeconds string `yaml:"strength_ai_timeout_seconds"`
 	IntentTimeoutSeconds     string `yaml:"intent_timeout_seconds"`
+	// [F1227-14] 上網查的每日上限：一般人、站主、全站.
+	SearchDaily      string `yaml:"search_daily"`
+	SearchOwnerDaily string `yaml:"search_owner_daily"`
+	SearchTotalDaily string `yaml:"search_total_daily"`
 }
 
 // LimitsSettings [F1203-24] 有型別的上限設定；零值 = 未設或無效，由消費端補預設.
@@ -38,6 +42,7 @@ type LimitsSettings struct {
 	QADaily, PhotoDaily, IntentDaily, MealTextDaily, RecordEditDaily, StrengthDaily int64
 	StrengthAITimeout                                                               time.Duration
 	IntentTimeout                                                                   time.Duration
+	SearchDaily, SearchOwnerDaily, SearchTotalDaily                                 int64
 }
 
 // limitsField [F1203-24] 一個欄位：yaml key、欄位指標、合法範圍.
@@ -66,6 +71,9 @@ func limitsFields() []limitsField {
 			"intent_timeout_seconds", func(l *LimitsConfig) *string { return &l.IntentTimeoutSeconds },
 			minIntentTimeoutSeconds, maxIntentTimeoutSeconds,
 		},
+		daily("search_daily", func(l *LimitsConfig) *string { return &l.SearchDaily }),
+		daily("search_owner_daily", func(l *LimitsConfig) *string { return &l.SearchOwnerDaily }),
+		daily("search_total_daily", func(l *LimitsConfig) *string { return &l.SearchTotalDaily }),
 	}
 }
 
@@ -114,5 +122,8 @@ func (c *LimitsConfig) Settings() LimitsSettings {
 		StrengthDaily:     n(c.StrengthDaily, minDailyLimit, maxDailyLimit),
 		StrengthAITimeout: time.Duration(n(c.StrengthAITimeoutSeconds, minStrengthAITimeoutSeconds, maxStrengthAITimeoutSeconds)) * time.Second,
 		IntentTimeout:     time.Duration(intentTimeout) * time.Second,
+		SearchDaily:       n(c.SearchDaily, minDailyLimit, maxDailyLimit),
+		SearchOwnerDaily:  n(c.SearchOwnerDaily, minDailyLimit, maxDailyLimit),
+		SearchTotalDaily:  n(c.SearchTotalDaily, minDailyLimit, maxDailyLimit),
 	}
 }

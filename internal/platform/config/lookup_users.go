@@ -60,15 +60,20 @@ func validUserIDText(s string) bool {
 	return true
 }
 
-// sanitizeLookupUsers [F1209-12a] 在 sanitizeAI 之後驗證白名單：把清單正規化回字串，
-// 被丟棄的項目與形狀不符的項目各只 warn 數量（userId 屬於使用者，不進 log）.
+// sanitizeLookupUsers [F1209-12a] 在 sanitizeAI 之後驗證兩份 userId 清單（查紀錄白名單、[F1227-15] 上網查站主）.
 func sanitizeLookupUsers(c *Config) {
-	ids, dropped, oddShape := splitUserIDs(c.AI.LookupUserIDs)
+	sanitizeUserIDList("ai.lookup_user_ids", &c.AI.LookupUserIDs)
+	sanitizeUserIDList("ai.search_owner_user_ids", &c.AI.SearchOwnerUserIDs)
+}
+
+// sanitizeUserIDList 把清單正規化回字串，被丟棄的項目與形狀不符的項目各只 warn 數量（userId 屬於使用者，不進 log）.
+func sanitizeUserIDList(field string, value *string) {
+	ids, dropped, oddShape := splitUserIDs(*value)
 	if dropped > 0 {
-		slog.Warn("invalid AI lookup user ids dropped", "field", "ai.lookup_user_ids", "dropped", dropped)
+		slog.Warn("invalid AI user ids dropped", "field", field, "dropped", dropped)
 	}
 	if oddShape > 0 {
-		slog.Warn("AI lookup user ids not in the usual LINE userId shape, kept", "field", "ai.lookup_user_ids", "count", oddShape)
+		slog.Warn("AI user ids not in the usual LINE userId shape, kept", "field", field, "count", oddShape)
 	}
-	c.AI.LookupUserIDs = strings.Join(ids, ",")
+	*value = strings.Join(ids, ",")
 }

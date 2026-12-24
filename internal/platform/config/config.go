@@ -119,6 +119,35 @@ type AIConfig struct {
 	// 空 = 沒有人能用（fail-closed）. 值只在 Render 環境變數，不進 repo / log；解析見 SplitUserIDs.
 	// [F1210-01] 是使用者的 LINE userId，必須加密.
 	LookupUserIDs string `yaml:"lookup_user_ids" secret:"AI_LOOKUP_USER_IDS"`
+	// [F1227-12] 上網查（付費）：只有 SearchEnabled 是 true 且有 Claude 金鑰才開，見 SearchOn.
+	SearchEnabled string `yaml:"search_enabled"`
+	// SearchModel 上網查用的模型.
+	SearchModel string `yaml:"search_model"`
+	// [F1227-16] SearchMaxUses 一次回答最多查幾次，見 SearchUses.
+	SearchMaxUses string `yaml:"search_max_uses"`
+	// [F1227-15] SearchOwnerUserIDs 站主的 LINE userId（每日上限較高），格式同 LookupUserIDs；是使用者識別碼，必須加密.
+	SearchOwnerUserIDs string `yaml:"search_owner_user_ids" secret:"AI_SEARCH_OWNER_USER_IDS"`
+}
+
+// [F1227-16] 一次回答最多查詢次數的範圍與預設.
+const (
+	minSearchUses     = 1
+	maxSearchUses     = 5
+	defaultSearchUses = 2
+)
+
+// SearchOn [F1227-12] 上網查是否開啟：開關是 true（不分大小寫）且有 Claude 金鑰.
+func (c *AIConfig) SearchOn() bool {
+	return strings.EqualFold(strings.TrimSpace(c.SearchEnabled), "true") && c.AnthropicAPIKey != ""
+}
+
+// SearchUses [F1227-16] 一次回答最多查詢次數；空、非整數、超出範圍一律用預設.
+func (c *AIConfig) SearchUses() int {
+	n, reason := parseLimit(c.SearchMaxUses, minSearchUses, maxSearchUses)
+	if c.SearchMaxUses == "" || reason != "" {
+		return defaultSearchUses
+	}
+	return n
 }
 
 // defaultQAProviderOrder 自由問答預設先用 Claude，失敗再換免費供應商.

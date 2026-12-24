@@ -69,6 +69,13 @@ ai:
   rate_limit_wait_seconds: ${AI_RATE_LIMIT_WAIT_SECONDS}
   # [F1209-12] 可用「AI 自己查紀錄」的 LINE userId，逗號分隔、保留大小寫；留空 = 沒有人能用
   lookup_user_ids: ${AI_LOOKUP_USER_IDS}
+  # [F1227-12] 上網查（付費）：search_enabled 是 true 且有 Claude 金鑰才開；留空 = 關閉
+  search_enabled: ${AI_SEARCH_ENABLED}
+  search_model: ${AI_SEARCH_MODEL}
+  # 一次回答最多查幾次（1-5），留空 = 2
+  search_max_uses: ${AI_SEARCH_MAX_USES}
+  # 站主的 LINE userId（每日上限較高），格式同上，必須加密
+  search_owner_user_ids: ${AI_SEARCH_OWNER_USER_IDS}
 
 limits:
   # [F1203-24] 每日上限（每人每台灣日，整數 1-10000）與重訓 AI 逾時（整數秒 5-40）；全部留空 = 程式預設
@@ -81,6 +88,10 @@ limits:
   strength_daily: ${LIMIT_STRENGTH_DAILY}
   strength_ai_timeout_seconds: ${LIMIT_STRENGTH_AI_TIMEOUT_SECONDS}
   intent_timeout_seconds: ${LIMIT_INTENT_TIMEOUT_SECONDS}
+  # [F1227-14] 上網查每日上限（整數 1-10000）：一般人預設 20、站主預設 50、全站預設 100
+  search_daily: ${LIMIT_SEARCH_DAILY}
+  search_owner_daily: ${LIMIT_SEARCH_OWNER_DAILY}
+  search_total_daily: ${LIMIT_SEARCH_TOTAL_DAILY}
 
 liff:
   # LIFF 統計頁；兩個都設才啟用（LIFF 要建在 LINE Login channel，且與 Messaging API channel 同一個 Provider）

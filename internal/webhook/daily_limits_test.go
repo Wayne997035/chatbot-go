@@ -29,6 +29,37 @@ func limitCases() []limitCase {
 	}
 }
 
+// [F1227-14] 上網查三個上限：一般人 20、站主 50、全站 100；零值與負值回預設，設定值經 WithLimits 生效.
+func TestSearchLimits(t *testing.T) {
+	cases := []limitCase{
+		{"search", DailyLimits.search, func(l *DailyLimits, v int64) { l.Search = v }, 20},
+		{"searchOwner", DailyLimits.searchOwner, func(l *DailyLimits, v int64) { l.SearchOwner = v }, 50},
+		{"searchTotal", DailyLimits.searchTotal, func(l *DailyLimits, v int64) { l.SearchTotal = v }, 100},
+	}
+	for _, g := range cases {
+		t.Run(g.name, func(t *testing.T) {
+			for _, unset := range []int64{0, -3} {
+				l := DailyLimits{}
+				g.set(&l, unset)
+				if got := g.get(l); got != g.want {
+					t.Errorf("default for %d = %d, want %d", unset, got, g.want)
+				}
+			}
+			set := DailyLimits{}
+			g.set(&set, 7)
+			h := (&WebhookHandler{}).WithLimits(set)
+			if got := g.get(h.limits); got != 7 {
+				t.Errorf("configured = %d, want 7", got)
+			}
+		})
+	}
+	// 三個欄位互不相干：只設一般人上限，站主與全站仍是預設.
+	only := DailyLimits{Search: 3}
+	if only.search() != 3 || only.searchOwner() != 50 || only.searchTotal() != 100 {
+		t.Errorf("limits = %d/%d/%d, want 3/50/100", only.search(), only.searchOwner(), only.searchTotal())
+	}
+}
+
 // [F1203-24] 零值（與負值）= 預設，逐項等於 50/30/300/60/40/20（意圖判斷 [F1204-08] 由 60 改 300，決策 2c44f4c4）.
 func TestDailyLimitsDefaults(t *testing.T) {
 	for _, g := range limitCases() {
