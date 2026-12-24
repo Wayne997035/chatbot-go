@@ -35,7 +35,7 @@ const (
 // urlLabel 網域的一節；urlTail 網址其餘的字. 全形英數和半形一樣會被當成網址看.
 const (
 	urlLabel = `[A-Za-z0-9Ａ-Ｚａ-ｚ０-９-]`
-	urlTail  = `[!-~／．Ａ-Ｚａ-ｚ０-９]*`
+	urlTail  = `[\x21-\x7E／．Ａ-Ｚａ-ｚ０-９]*`
 )
 
 // systemPromptSearch 上網查的系統指示.

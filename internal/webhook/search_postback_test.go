@@ -192,14 +192,14 @@ func (f *searchFixture) buttonData(t *testing.T) string {
 	return ""
 }
 
-func (f *searchFixture) ask(userID, question string) {
-	f.h.answer(context.Background(), userID, question, "tok", false)
+func (f *searchFixture) ask(question string) {
+	f.h.answer(context.Background(), "U1", question, "tok", false)
 }
 
 // offer 問一題並回傳按鈕的 data.
 func (f *searchFixture) offer(t *testing.T) string {
 	t.Helper()
-	f.ask("U1", searchQ)
+	f.ask(searchQ)
 	data := f.buttonData(t)
 	if data == "" {
 		t.Fatalf("no search button: %s", f.api.lastReply(t))
@@ -254,7 +254,7 @@ func TestSearchButtonOffered(t *testing.T) {
 // [F1227-33] 問天氣不出按鈕、不附首次說明、不寫暫存.
 func TestSearchNotOfferedForWeather(t *testing.T) {
 	f := newSearchFixture(t)
-	f.ask("U1", "明天會下雨嗎")
+	f.ask("明天會下雨嗎")
 	text := f.text(t)
 	if !strings.Contains(text, "十月開打") {
 		t.Fatalf("not answered by the model: %s", text)
@@ -503,7 +503,7 @@ func TestSearchFirstNotice(t *testing.T) {
 	})
 	t.Run("no button keeps the first time", func(t *testing.T) {
 		f := newSearchFixture(t)
-		f.ask("U1", "明天會下雨嗎")
+		f.ask("明天會下雨嗎")
 		if text := f.text(t); strings.Contains(text, searchNoteHead) || f.mr.Exists(searchToldKey) {
 			t.Errorf("notice without a button: %q", text)
 		}
@@ -512,7 +512,7 @@ func TestSearchFirstNotice(t *testing.T) {
 	t.Run("failed delivery shows it again", func(t *testing.T) {
 		f := newSearchFixture(t)
 		f.line.failReply = true
-		f.ask("U1", searchQ)
+		f.ask(searchQ)
 		f.wantNoSearchKeys(t)
 		f.line.failReply = false
 		hasNotice(t, f, "20")
