@@ -347,6 +347,9 @@ var reAnyNumber = regexp.MustCompile(`\d+(?:\.\d+)?`)
 // unitOnlyLeads [F1225-73] 數字前面只能是句首或這些字（「瘦到」「現在」「我」）；「重」「量」不收，背包重量與總重量不是體重.
 const unitOnlyLeads = "到成是剩為在約我才"
 
+// unitOnlyLinks 只是接在主詞後面的字：再往前也要通過同一道判斷，「我現在是 65公斤」算，「行李是 30公斤」不算.
+const unitOnlyLinks = "是為約才"
+
 // unitOnlyBlockers [F1225-73] 句子裡有目標或否定的說法，數字不是現在的身體資料.
 var unitOnlyBlockers = []string{"想", "要", "沒", "不", "未", "別", "目標", "希望"}
 
@@ -379,7 +382,10 @@ func unitOnlyLed(before string) bool {
 	if before == "" {
 		return true
 	}
-	r, _ := utf8.DecodeLastRuneInString(before)
+	r, size := utf8.DecodeLastRuneInString(before)
+	if strings.ContainsRune(unitOnlyLinks, r) {
+		return unitOnlyLed(before[:len(before)-size])
+	}
 	return strings.ContainsRune(unitOnlyLeads, r)
 }
 
