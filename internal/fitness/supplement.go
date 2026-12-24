@@ -20,11 +20,11 @@ var (
 	saidValueRe = regexp.MustCompile(`\d+(?:\.\d+)?(?:個小時|小時|分鐘|分|秒|公里|公斤|kg|km|組|下|歲|公分|大卡)?`)
 	// pickWordsRe 只是在選、沒有講別的內容的字.
 	pickWordsRe = regexp.MustCompile(`沒錯|没错|沒問題|没问题|謝謝|谢谢|謝啦|感謝|麻煩|拜託|應該|大概|可能|可以|就行|` +
-		`選項|全部|[一1]起|兩個|2個|後者|前者|最[早晚後]|[上下]面|中間|那次|[那這][一1][天個]|(?:記|幫我|麻煩|選)[一1]下|分開|分别|分別|` +
+		`選項|全部|[一1]起|兩個|2個|後者|前者|才對|感恩|那筆|那[一1]?餐|最[早晚後]|[上下]面|中間|那次|[那這][一1][天個]|(?:記|幫我|麻煩|選)[一1]下|分開|分别|分別|` +
 		`記下來|記錄|紀錄|運動|身體資料|更新|(?i:ok)|第\d+[個项項天張]?|[1-9]號|選[1-9]|` +
 		`[就是只那這個天的吧啦喔哦耶呀啊嗯好請幫我你給記成選要對都跑做練動吃了，。、！!～~,.\s]`)
-	// aboutToRe 「要跑」「會吃」是還沒做，不是在選.
-	aboutToRe = regexp.MustCompile(`[要會会][跑走做練练動动吃喝去]`)
+	// doingRe 「要跑」「會吃」是還沒做，「跑了兩個」在講量，都不是在選.
+	doingRe = regexp.MustCompile(`[要會会][跑走做練练動动吃喝去]|[跑走做練练動动吃喝]了?(?:兩|2)個`)
 	// pickNumberRe 整句本來就只是在報選項編號（2、記運動 2、1跟2）；「跑了2」不是.
 	pickNumberRe = regexp.MustCompile(`^(?:記成?|運動|一餐|更新|身體資料|我?選|我?要|第|就|請|幫我|是|[，,。])*` +
 		`([1-9])(?:(?:跟|和|、|,|，)([1-9]))?(?:個|项|項|號|吧|的|都要|都記|謝謝|[，,。])*$`)
@@ -59,7 +59,7 @@ func OnlyPicks(original, answer string, options []string, now time.Time, picked 
 	}
 	squeeze := func(t string) string { return strings.Join(strings.Fields(normalize(t)), "") }
 	said := squeeze(answer)
-	if aboutToRe.MatchString(said) {
+	if doingRe.MatchString(said) {
 		return false
 	}
 	if m := pickNumberRe.FindStringSubmatch(said); m != nil {

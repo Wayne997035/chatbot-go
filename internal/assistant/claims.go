@@ -198,9 +198,10 @@ var (
 	condRe       = regexp.MustCompile(`若|如果|假如|只要`)
 	thirdPartyRe = regexp.MustCompile(`氣象|天氣|預報|降雨|特報|地震|颱風|官方|政府|衛福部|國健署`)
 	behaviorRe   = regexp.MustCompile(`飲食|作息|運動|習慣|菜單|份量`)
-	// oneRecordRe 講的是某一筆：帶日子、時間或「那筆」；oneAmountRe 改成的是一個量（40 分鐘、兩份）. 都不是在講生活習慣.
+	// habitRe 改成的是一種習慣（每週三次、少油少鹽、清淡為主）或在稱讚；改成一個量、一種運動、一道菜都是在講紀錄.
+	habitRe = regexp.MustCompile(`每[天日週周月餐次]|[少多低高無]|清淡|規律|均衡|健康|為主|很好|很棒|不錯`)
+	// oneRecordRe 講的是某一筆：帶日子、時間或「那筆」.
 	oneRecordRe  = regexp.MustCompile(`今[天日早晚]|昨|前天|剛|時間|時長|[這那][筆次餐個]`)
-	oneAmountRe  = regexp.MustCompile(`^[為成到至了約\s]*[\d一二兩三四五六七八九十半]`)
 	storedNounRe = regexp.MustCompile(`紀錄|記錄|資料|統計|數據`)
 	countQuoteRe = regexp.MustCompile(`^了?\s*\d+\s*[餐次天]`)
 	kcalQuoteRe  = regexp.MustCompile(`^了?\s*[\d,.]+\s*(?:大卡|kcal)`)
@@ -256,7 +257,7 @@ func (c *doneClaim) aboutOthers() bool {
 		return true
 	}
 	return behaviorRe.MatchString(c.pre) && !storedNounRe.MatchString(c.pre) && slices.Contains([]string{"調整", "改成", "改為"}, c.verb) &&
-		!oneRecordRe.MatchString(c.pre) && !oneAmountRe.MatchString(c.post)
+		habitRe.MatchString(c.post) && !oneRecordRe.MatchString(c.pre)
 }
 
 // quotesRecords 引用既有紀錄，或「新增／加入」後面不是紀錄.
