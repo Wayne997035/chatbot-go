@@ -72,6 +72,16 @@ test("cdp: waitFor rejects when one poll never returns [F40-12]", async () => {
   }
 });
 
+test("cdp: a poll cut off right after it started is an ordinary timeout", async () => {
+  const started = Date.now();
+  const err = await rejection(
+    waitFor(() => (Date.now() - started < 300 ? 0 : new Promise(() => {})), { timeout: 400, interval: 5, describe: "late poll" }),
+    900,
+    "waitFor did not return within timeout+500ms",
+  );
+  assert.match(err.message, /timed out after 400ms waiting for late poll; last value: 0/);
+});
+
 test("cdp: waitFor keeps polling falsy and throwing polls [F40-12]", async () => {
   let calls = 0;
   assert.equal(
