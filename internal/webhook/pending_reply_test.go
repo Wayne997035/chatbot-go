@@ -328,6 +328,7 @@ func TestPendingReplySupplementClash(t *testing.T) {
 		{"day_card_corrected_day", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2), "第二個，不對，是昨天跑的"},
 		{"day_card_other_day_same_kind", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2), "第二個，昨天也跑了1小時"},
 		{"day_card_sets_plan", "上週深蹲 5組10下", workout, prAnswer(intent.LogWorkout, true, 2), "第二個，明天再做8組"},
+		{"day_card_other_day_not_flagged", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, false, 2), "第二個，是昨天跑的"},
 		{"mixed_card_corrected_day", prMixed, workout, prAnswer(intent.LogWorkout, true, 1), "第一個，是昨天跑的"},
 		{"mixed_card_old_value_then_new", prMixed, workout, prAnswer(intent.LogWorkout, true, 1), "第一個，不是30分鐘是45分鐘"},
 		{"one_digit", "跑步 8公里", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，打錯了是3"},
