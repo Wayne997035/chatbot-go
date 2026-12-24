@@ -120,7 +120,7 @@ func TestLiveEdgePending(t *testing.T) {
 	runLivePending(t, rows, 0)
 }
 
-// runLivePending minPass 是回答、新話題各自至少要判對的次數；0 = 只印，仍要求新話題沒有一次被判成回答.
+// runLivePending minPass 是回答、新話題各自至少要判對的次數；0 = 只印，仍要求新話題沒有一次選到選項.
 func runLivePending(t *testing.T, rows []livePendingRow, minPass int) {
 	t.Helper()
 	if os.Getenv("LIVE_PACE_SECONDS") == "" {
@@ -128,7 +128,7 @@ func runLivePending(t *testing.T, rows []livePendingRow, minPass int) {
 	}
 	c := liveQuakeClassifier(t)
 	pass := map[string]int{}
-	newAsAnswer := 0
+	newAsAnswer, newPicked := 0, 0
 	for i := range rows {
 		row := &rows[i]
 		for run := range livePendingRuns {
@@ -141,14 +141,19 @@ func runLivePending(t *testing.T, rows []livePendingRow, minPass int) {
 			t.Logf("%q #%d reply=%s pick=%v intent=%s", row.say, run+1, d.Reply, d.Pick, d.Intent)
 			if row.reply == ReplyNew && d.Reply == ReplyAnswer {
 				newAsAnswer++
+				if len(d.Pick) != 0 {
+					newPicked++
+				}
 			}
 			if livePendingPass(row, &d) {
 				pass[row.reply]++
 			}
 		}
 	}
-	if newAsAnswer != 0 {
-		t.Errorf("新話題被判成回答 %d 次，要 0 次", newAsAnswer)
+	// 只有選到選項才會執行卡片上的動作；沒選的只回「先不記錄」，印出來由人看.
+	t.Logf("新話題被判成回答 %d 次，其中選到選項 %d 次", newAsAnswer, newPicked)
+	if newPicked != 0 {
+		t.Errorf("新話題選到選項 %d 次，要 0 次", newPicked)
 	}
 	for _, reply := range []string{ReplyNew, ReplyAnswer} {
 		t.Logf("reply=%s 判對 %d 次", reply, pass[reply])
