@@ -1450,7 +1450,11 @@ func (s *dayScan) planHead(text string) bool {
 
 // planWithAmount 句首「下週…」那段自己就有量（下週比賽10公里 我昨天跑步30分鐘）：整句記會把下週的量也記成做完.
 func (s *dayScan) planWithAmount() bool {
-	return nextPeriodHead.MatchString(string(s.orig)) && HasRecordSignal(string(s.orig[:s.recordStart()]))
+	if !nextPeriodHead.MatchString(string(s.orig)) {
+		return false
+	}
+	head := string(s.orig[:s.recordStart()])
+	return HasRecordSignal(head) || strengthWeightRe.MatchString(normalize(head)) // 只寫重量的也算（下週挑戰硬舉100公斤 昨天深蹲5組）
 }
 
 // ParseDayAt [F1214-15] 以 now 當今天決定一句話的日期（台北日界）.

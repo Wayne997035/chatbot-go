@@ -48,6 +48,7 @@ func TestParseDay(t *testing.T) {
 		{"a name before 下午", "跟小明下午跑步30分鐘", 0, DayNone},
 		{"a name before 早午餐", "昨天聰明早午餐吃蛋餅", -1, DayOK},
 		{"simplified next month's distance, then yesterday", "下个月比賽10公里 昨天跑步30分鐘", 0, DayConflict},
+		{"next week's weight, then yesterday", "下週挑戰硬舉100公斤 昨天深蹲5組", 0, DayConflict},
 		{"our plan for next week, then yesterday", "我們下週跑10公里 昨天跑步30分鐘", 0, DayConflict},
 		{"expected next week, then yesterday", "預計下週跑10公里 昨天跑步30分鐘", 0, DayConflict},
 		{"tomorrow afternoon after a subject", "我明下午跑步30分鐘", 0, DayFuture},
