@@ -677,8 +677,8 @@ func TestMealWithBodyGuard(t *testing.T) {
 		if err := json.Unmarshal(raw, &rows); err != nil {
 			t.Fatalf("parse corpus: %v", err)
 		}
-		if len(rows) != 210 { // [F1215-67] 加 AW1、AW2；[F1221-18] 加 WK1–WK14；再加 MX1–MX4；[F1223-14] 加 EQ1–EQ10、MX5–MX7
-			t.Fatalf("corpus rows = %d, want 210", len(rows))
+		if len(rows) != 211 { // [F1215-67] 加 AW1、AW2；[F1221-18] 加 WK1–WK14；再加 MX1–MX4；[F1223-14] 加 EQ1–EQ10、MX5–MX7；[F1224-42] 加 EQ11
+			t.Fatalf("corpus rows = %d, want 211", len(rows))
 		}
 		h := &WebhookHandler{}
 		var hits []string

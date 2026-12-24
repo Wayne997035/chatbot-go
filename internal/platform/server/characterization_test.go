@@ -535,34 +535,44 @@ func TestCharacterizeMethodNotAllowedAllowHeader(t *testing.T) {
 	}
 }
 
+// runtimeRunLines 最後一個 FROM 之後的 RUN 指令，一行一個、空白收成一格.
+// 先接回續行（行尾的反斜線），指令不分大小寫，後面接空白或 Tab 都算；升級與安裝拆成兩個 RUN 也算對，只看先後.
+func runtimeRunLines(dockerfile string) string {
+	stage := ""
+	for _, l := range strings.Split(strings.ReplaceAll(dockerfile, "\\\n", " "), "\n") {
+		words := strings.Fields(l)
+		if len(words) == 0 {
+			continue
+		}
+		switch strings.ToUpper(words[0]) {
+		case "FROM":
+			stage = ""
+		case "RUN":
+			stage += strings.Join(words[1:], " ") + "\n"
+		}
+	}
+	return stage
+}
+
+func TestRuntimeRunLines(t *testing.T) {
+	const file = "FROM a\nRUN apk add early\nFROM b\n\nRUN\tapk add tabbed\nrun apk  upgrade \\\n  --no-cache\nCOPY x y\n"
+	if got, want := runtimeRunLines(file), "apk add tabbed\napk upgrade --no-cache\n"; got != want {
+		t.Errorf("runtimeRunLines = %q, want %q", got, want)
+	}
+}
+
 // [F1203-28] 上線映像（Dockerfile 最後一個 FROM 之後）的 RUN apk add 之前要先 apk upgrade --no-cache，否則映像會帶著未修正的基底套件.
 func TestRuntimeImageUpgradesBasePackages(t *testing.T) {
 	raw, err := os.ReadFile("../../../build/Dockerfile")
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := strings.Split(string(raw), "\n")
-	last := -1
-	for i, l := range lines {
-		if strings.HasPrefix(l, "FROM ") {
-			last = i
-		}
+	stage := runtimeRunLines(string(raw))
+	upgrade, add := strings.Index(stage, "apk upgrade --no-cache"), strings.Index(stage, "apk add")
+	if add < 0 {
+		t.Fatalf("runtime stage has no apk add: %q", stage)
 	}
-	if last < 0 {
-		t.Fatal("Dockerfile has no FROM line")
-	}
-	var addLines []string
-	for _, l := range lines[last+1:] {
-		if strings.HasPrefix(strings.TrimSpace(l), "RUN") && strings.Contains(l, "apk add") {
-			addLines = append(addLines, l)
-		}
-	}
-	if len(addLines) != 1 {
-		t.Fatalf("runtime stage has %d RUN lines with apk add, want exactly 1: %q", len(addLines), addLines)
-	}
-	run := addLines[0]
-	upgrade, add := strings.Index(run, "apk upgrade --no-cache"), strings.Index(run, "apk add")
 	if upgrade < 0 || upgrade > add {
-		t.Errorf("執行階段要先 apk upgrade 再 apk add(F1203-28): %q", run)
+		t.Errorf("執行階段要先 apk upgrade 再 apk add(F1203-28): %q", stage)
 	}
 }

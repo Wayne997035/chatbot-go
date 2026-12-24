@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -19,6 +20,9 @@ type APIError struct {
 	Status     int
 	Message    string
 	RetryAfter time.Duration
+	// Type、Code 供應商的錯誤類型（未過濾的原值）；進 log 前一律經 errorFields. [F1224-06]
+	Type string
+	Code string
 }
 
 func (e *APIError) Error() string {
@@ -120,6 +124,24 @@ func retryWait(err error) (time.Duration, bool) {
 
 const maxErrorRunes = 160
 
+// errorTokenPattern [F1224-06] 錯誤類型欄位的白名單：只有英文字母與 _ . -、最長 64 字；回顯的使用者文字（中文、空白、數字）過不了.
+var errorTokenPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z_.-]{0,63}$`)
+
+// errorFields [F1224-06] 組出 " type=… code=…"；缺欄不印，不符白名單印 invalid、不帶原值.
+func errorFields(e *APIError) string {
+	var out strings.Builder
+	for _, f := range []struct{ name, value string }{{"type", e.Type}, {"code", e.Code}} {
+		if f.value == "" {
+			continue
+		}
+		if !errorTokenPattern.MatchString(f.value) {
+			f.value = "invalid"
+		}
+		out.WriteString(" " + f.name + "=" + f.value)
+	}
+	return out.String()
+}
+
 // shortError 產生一行已遮蔽的失敗原因.
 func shortError(label, model string, err error) string {
 	prefix := fmt.Sprintf("%s(%s)", label, model)
@@ -128,9 +150,14 @@ func shortError(label, model string, err error) string {
 		return prefix + ": 逾時無回應"
 	}
 	// [F24-97] APIError.Message 是供應商回應本文，可能回顯 prompt；摘要只留 HTTP 狀態碼.
+	// [F1224-06] 只有 400 另附過白名單的 type / code，才分得出是哪一種請求錯誤.
 	var apiErr *APIError
 	if errors.As(err, &apiErr) {
-		return prefix + fmt.Sprintf(" %d", apiErr.Status)
+		status := prefix + fmt.Sprintf(" %d", apiErr.Status)
+		if apiErr.Status == http.StatusBadRequest {
+			status += errorFields(apiErr)
+		}
+		return status
 	}
 	text := []rune(redact.Error(err))
 	if len(text) > maxErrorRunes {

@@ -295,6 +295,8 @@ func TestWorkoutNextPeriodE2E(t *testing.T) {
 		{pathRule, "今天跑步 30分鐘，比賽在下週三。", "2026-12-14"},
 		{pathRule, "昨天跑步 30分鐘，比賽在下週三！", "2026-12-13"},
 		{pathStrength, "今天深蹲 60公斤 5下 3組，比賽在下週末", "2026-12-14"},
+		{pathRule, "下週的比賽 我今天跑步30分鐘", "2026-12-14"},            // [F1224-32]
+		{pathStrength, "下週的比賽 我昨天深蹲 60公斤 5下 3組", "2026-12-13"}, // [F1224-32]
 	}
 	for _, tt := range tests {
 		t.Run(tt.text, func(t *testing.T) {

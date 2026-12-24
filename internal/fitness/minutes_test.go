@@ -23,7 +23,7 @@ func TestFinalMinutes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := FinalMinutes(tt.res, tt.est); got != tt.want {
+			if got := FinalMinutes(&tt.res, tt.est); got != tt.want {
 				t.Errorf("FinalMinutes() = %v, want %v", got, tt.want)
 			}
 		})
@@ -36,7 +36,7 @@ func TestFinalMinutesWithRealEstimate(t *testing.T) {
 	if !ok {
 		t.Fatal("estimate must succeed")
 	}
-	if got := FinalMinutes(StrengthResult{}, est); got != 3.0 {
+	if got := FinalMinutes(&StrengthResult{}, est); got != 3.0 {
 		t.Errorf("FinalMinutes() = %v, want 3.0", got)
 	}
 }

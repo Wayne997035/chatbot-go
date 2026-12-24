@@ -25,11 +25,11 @@ var corpusIntentNames = []string{
 	"weather_warning_on", "weather_warning_off", "quake_on", "quake_off", "quake_query",
 }
 
-// corpusWantIDs 規格「驗收語料表」的 id 全集（210 列）：A1–A15、strength 語料 C01–C57、weight-profile 52 列改名 W01–W52（W32 拆 -a -b）、
+// corpusWantIDs 規格「驗收語料表」的 id 全集（211 列）：A1–A15、strength 語料 C01–C57、weight-profile 52 列改名 W01–W52（W32 拆 -a -b）、
 // 多輪 M01–M20、D1–D17（D1、D13、D14、D15 拆句加後綴）、W53–W58（PR #50 後續件3/件4 追加的六列，接在清單尾端）[F1208-26][F1208-30]、
 // AW1–AW2（上一輪剛查過天氣的追問，帶 AfterWeather 旗標送分類器）[F1215-67]、
 // WK1–WK14（一週天氣分析的日期範圍句與反例，today = 2026-12-21）[F1221-18]、MX1–MX4（同一句有做完的也有以後的、以後的運動、做完又順便問）、
-// EQ1–EQ10（地震與海嘯查詢及反例）、MX5–MX7（又做又問）[F1223-14].
+// EQ1–EQ10（地震與海嘯查詢及反例）、MX5–MX7（又做又問）[F1223-14]、EQ11（剛搖完問有沒有）[F1224-42].
 // 寫死在這裡，corpus.json 的 id 序列必須與它逐列相等.
 const corpusWantIDs = `A1 A2 A3 A4 A5 A6 A7 A8 A9 A10 A11 A12 A13 A14 A15
 C01 C02 C03 C04 C05 C06 C07 C08 C09 C10 C11 C12 C13 C14 C15 C16 C17 C18 C19 C20
@@ -44,11 +44,12 @@ W53 W54 W55 W56 W57 W58
 AW1 AW2
 WK1 WK2 WK3 WK4 WK5 WK6 WK7 WK8 WK9 WK10 WK11 WK12 WK13 WK14
 MX1 MX2 MX3 MX4
-EQ1 EQ2 EQ3 EQ4 EQ5 EQ6 EQ7 EQ8 EQ9 EQ10 MX5 MX6 MX7`
+EQ1 EQ2 EQ3 EQ4 EQ5 EQ6 EQ7 EQ8 EQ9 EQ10 MX5 MX6 MX7
+EQ11`
 
 const (
-	corpusWantRows    = 210
-	corpusWantBaseIDs = 200
+	corpusWantRows    = 211
+	corpusWantBaseIDs = 201
 )
 
 // corpusEmptyIntentIDs want_intent 允許為空的列：固定指令不經分類器（D9、D15）、規格只寫「低信心 → 反問卡」未指名意圖（W52）.
@@ -269,6 +270,7 @@ func TestCorpusQuakeRows(t *testing.T) {
 		{"MX5", "今天跑步30分鐘 再跑10公里會不會太多", both, "log_workout", "", "true", "log_workout high;只記30分鐘,再回答問題"},
 		{"MX6", "今天吃了一個漢堡 再吃一個會不會太多", both, "log_meal", "", "true", "log_meal high;只記一個,再回答問題"},
 		{"MX7", "今天跑步了 30分鐘可以燃脂嗎", both, "log_workout", "", "true", "log_workout high;記30分鐘,再回答問題"},
+		{"EQ11", "有地震嗎", "s1224 GTD e7d1d3e5", "quake_query", "", "false", none}, // [F1224-42]
 	}
 	byID := map[string]map[string]string{}
 	for _, row := range loadCorpusRows(t) {

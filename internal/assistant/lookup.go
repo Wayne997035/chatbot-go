@@ -474,6 +474,15 @@ func weekLines(stats []fitness.DayStat) []string {
 
 // mealLine 例：12/08（週二）08:00 早餐：蛋餅 250 大卡、豆漿 80 大卡（合計 330 大卡）.
 func mealLine(m *meal.Meal) string {
+	line := dayTime(m.EatenAt) + " " + nutrition.MealType(m.MealType).LabelAt(m.EatenAt) + "：" + strings.Join(itemDescs(m), "、")
+	if m.Total.Calories > 0 {
+		line += fmt.Sprintf("（合計 %.0f 大卡）", m.Total.Calories)
+	}
+	return line
+}
+
+// itemDescs 一餐每個品項的「清洗後品名 熱量」；至少回一項（沒有品項時是占位字）.
+func itemDescs(m *meal.Meal) []string {
 	names := make([]string, 0, len(m.Items))
 	for i := range m.Items {
 		name := cleanRecordText(m.Items[i].Name)
@@ -488,15 +497,17 @@ func mealLine(m *meal.Meal) string {
 	if len(names) == 0 {
 		names = append(names, noItemName)
 	}
-	line := dayTime(m.EatenAt) + " " + nutrition.MealType(m.MealType).LabelAt(m.EatenAt) + "：" + strings.Join(names, "、")
-	if m.Total.Calories > 0 {
-		line += fmt.Sprintf("（合計 %.0f 大卡）", m.Total.Calories)
-	}
-	return line
+	return names
 }
 
-// workoutLine 運動名稱與動作名先清理再交給 DescribeWithDetails（重訓動作明細要帶）；不改到原紀錄.
+// workoutLine 運動名稱與動作名先清理再交給 DescribeWithDetails（重訓動作明細要帶）.
 func workoutLine(w *workout.Workout) string {
+	c := cleanWorkout(w)
+	return dayTime(w.DoneAt) + " " + fitness.DescribeWithDetails(&c)
+}
+
+// cleanWorkout [F1224-23] 運動名稱與動作名清洗後的複本；不改到原紀錄.
+func cleanWorkout(w *workout.Workout) workout.Workout {
 	c := *w
 	c.Activity = cleanRecordText(w.Activity)
 	if len(w.Details) > 0 {
@@ -505,7 +516,7 @@ func workoutLine(w *workout.Workout) string {
 			c.Details[i].Name = cleanRecordText(c.Details[i].Name)
 		}
 	}
-	return dayTime(w.DoneAt) + " " + fitness.DescribeWithDetails(&c)
+	return c
 }
 
 // recordBrackets [F1209-36] 紀錄文字裡的【】與全形括號換掉：【區塊】與「共 0 筆…（已查）」聲明只能由程式產生，品名不能逐字長成它們.

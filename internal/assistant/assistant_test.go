@@ -134,7 +134,7 @@ func TestAnswerUsesTheUsersOwnData(t *testing.T) {
 	}
 	for _, want := range []string{
 		"現在：2026-11-02（週一）20:00", "體重 70.0 公斤", "基礎代謝＋日常約 1979 大卡",
-		"今天：攝取 820 大卡（1 餐：雞腿便當）", "運動消耗 343 大卡（跑步 30 分鐘・5 公里）", "維持體重約需 2322 大卡",
+		"今天：攝取 820 大卡（1 餐），", "第 1 餐 下午茶 16:00：雞腿便當（合計 820 大卡）", "運動消耗 343 大卡（跑步 30 分鐘・5 公里）", "維持體重約需 2322 大卡",
 		"近 7 天：有飲食紀錄 2 天、平均每天攝取 1310 大卡", "台北市信義區", "【問題】\n今天還能吃多少？",
 	} {
 		if !strings.Contains(req.Prompt, want) {
@@ -844,16 +844,16 @@ func TestRecordClaimFilterKeepsDataQuotes(t *testing.T) {
 // TestTodayLineGivesComputedNetSoTheModelDoesNotRecount [F32-42] 正式環境實例：攝取 500、運動 314、基礎代謝＋日常 1869，
 // 模型拿「維持體重約需 2183」再扣一次運動算成赤字 1997；正確是 500 − 1869 − 314 = −1683（赤字 1683）.
 func TestTodayLineGivesComputedNetSoTheModelDoesNotRecount(t *testing.T) {
-	got := todayLine(&fitness.DayStat{Intake: 500, Meals: 1, Burned: 314}, "", "", 1869)
+	got := todayLine(&fitness.DayStat{Intake: 500, Meals: 1, Burned: 314}, "", 1869)
 	for _, want := range []string{"維持體重約需 2183 大卡", "今日淨值 -1683 大卡（熱量赤字 1683 大卡", "不要再加減"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("todayLine missing %q: %s", want, got)
 		}
 	}
-	if surplus := todayLine(&fitness.DayStat{Intake: 2500, Meals: 3}, "", "", 1869); !strings.Contains(surplus, "今日淨值 631 大卡（熱量盈餘 631 大卡") {
+	if surplus := todayLine(&fitness.DayStat{Intake: 2500, Meals: 3}, "", 1869); !strings.Contains(surplus, "今日淨值 631 大卡（熱量盈餘 631 大卡") {
 		t.Errorf("surplus day: %s", surplus)
 	}
-	if noBase := todayLine(&fitness.DayStat{Intake: 500, Meals: 1, Burned: 314}, "", "", 0); strings.Contains(noBase, "淨值") {
+	if noBase := todayLine(&fitness.DayStat{Intake: 500, Meals: 1, Burned: 314}, "", 0); strings.Contains(noBase, "淨值") {
 		t.Errorf("without a profile there is no base, so no net may be stated: %s", noBase)
 	}
 	if !strings.Contains(systemPrompt, "不要自己加減重算") {
@@ -890,7 +890,7 @@ func TestTodayLineWithoutMealsStatesNoNet(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := todayLine(&tt.day, "", tt.workout, tt.base)
+			got := todayLine(&tt.day, tt.workout, tt.base)
 			for _, want := range tt.want {
 				if !strings.Contains(got, want) {
 					t.Errorf("todayLine missing %q: %s", want, got)
@@ -904,7 +904,7 @@ func TestTodayLineWithoutMealsStatesNoNet(t *testing.T) {
 		})
 	}
 	// 對照：有記飲食（Meals>0）時字串維持原樣，仍給淨值.
-	if got := todayLine(&fitness.DayStat{Intake: 500, Meals: 1, Burned: 57}, "", "", 1869); !strings.Contains(got, "攝取 500 大卡（1 餐") || !strings.Contains(got, "今日淨值 -1426 大卡（熱量赤字 1426 大卡") {
+	if got := todayLine(&fitness.DayStat{Intake: 500, Meals: 1, Burned: 57}, "", 1869); !strings.Contains(got, "攝取 500 大卡（1 餐") || !strings.Contains(got, "今日淨值 -1426 大卡（熱量赤字 1426 大卡") {
 		t.Errorf("with a meal the line keeps the intake and the net: %s", got)
 	}
 }
@@ -930,8 +930,10 @@ func TestTodayFoodsCarryRecordedCalories(t *testing.T) {
 		{EatenAt: since.Add(4 * time.Hour), Items: []meal.FoodItem{{Name: "韓國海鮮麻婆豆腐燴飯", Nutrients: meal.Nutrients{Calories: 500}}, {Name: "舊資料品項"}}},
 		{EatenAt: since.Add(-time.Hour), Items: []meal.FoodItem{{Name: "昨天的宵夜", Nutrients: meal.Nutrients{Calories: 300}}}},
 	}
-	if got, want := todayFoods(meals, since), "黑麥酸種麵包 120 大卡、韓國海鮮麻婆豆腐燴飯 500 大卡、舊資料品項"; got != want {
-		t.Errorf("todayFoods = %q, want %q", got, want)
+	want := "\n今天各餐（依用餐時間先後，第幾餐以這裡的編號為準）：\n" +
+		"第 1 餐 早餐 09:00：黑麥酸種麵包 120 大卡\n第 2 餐 午餐 12:00：韓國海鮮麻婆豆腐燴飯 500 大卡、舊資料品項"
+	if got := todayMealsBlock(meals, since); got != want {
+		t.Errorf("todayMealsBlock = %q, want %q", got, want)
 	}
 	// 加總數字照程式算的值；但使用者要求重新分析時必須真的重估那一份，不可用「以紀錄為準」帶過（11/16 客訴）.
 	for _, want := range []string{"這類加總數字一律照「使用者資料」寫的值引用", "你必須自己重新估算那一份", "不要說「以紀錄為準」"} {

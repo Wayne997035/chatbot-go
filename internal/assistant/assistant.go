@@ -899,8 +899,8 @@ func (a *Assistant) statsLines(ctx context.Context, userID string, now time.Time
 		return "", rec, nil
 	}
 	stats := fitness.Summarize(days, meals, workouts)
-	today := todayLine(&stats[len(stats)-1], todayFoods(meals, todayStart), todayWorkouts(workouts, todayStart), base)
-	return today + pastFoods(meals, todayStart) + weekLine(stats), rec, nil
+	today := todayLine(&stats[len(stats)-1], todayWorkouts(workouts, todayStart), base)
+	return today + todayMealsBlock(meals, todayStart) + pastFoods(meals, todayStart) + weekLine(stats), rec, nil
 }
 
 // pastFoodsLimit 前幾天的紀錄最多列幾餐；pastItemNames 每餐最多列幾個品名（控制 prompt 長度）.
@@ -926,11 +926,14 @@ func pastFoods(meals []meal.Meal, before time.Time) string {
 	for _, m := range past {
 		names := make([]string, 0, len(m.Items))
 		for j := range m.Items {
-			names = append(names, m.Items[j].Name)
+			// [F1224-20] 品名先清洗，清完為空的略過.
+			if name := cleanRecordText(m.Items[j].Name); name != "" {
+				names = append(names, name)
+			}
 		}
 		label := strings.Join(first(names, pastItemNames), "＋")
 		if label == "" {
-			label = "（沒有品名）"
+			label = noItemName
 		}
 		day := m.EatenAt.In(nutrition.Taipei).Format("01/02")
 		if m.Total.Calories > 0 {
@@ -942,8 +945,8 @@ func pastFoods(meals []meal.Meal, before time.Time) string {
 	return "\n前幾天的紀錄（新到舊）：" + strings.Join(first(descs, pastFoodsLimit), "、")
 }
 
-// todayLine 今天的攝取與消耗；foods、workouts 為今天的明細（可為空）.
-func todayLine(day *fitness.DayStat, foods, workouts string, base float64) string {
+// todayLine 今天的攝取與消耗；workouts 為今天的運動明細（可為空），餐點明細在 todayMealsBlock.
+func todayLine(day *fitness.DayStat, workouts string, base float64) string {
 	var sb strings.Builder
 	if day.Meals == 0 {
 		// [F1203-42] 今天沒有任何飲食紀錄：那是「沒記」不是「吃 0 大卡」。不印攝取 0 與淨值，否則模型照值引用成
@@ -958,11 +961,8 @@ func todayLine(day *fitness.DayStat, foods, workouts string, base float64) strin
 		}
 		return sb.String()
 	}
-	fmt.Fprintf(&sb, "今天：攝取 %.0f 大卡（%d 餐", day.Intake, day.Meals)
-	if foods != "" {
-		sb.WriteString("：" + foods)
-	}
-	fmt.Fprintf(&sb, "），運動消耗 %.0f 大卡", day.Burned)
+	// [F1224-21] 總計行只留餐數.
+	fmt.Fprintf(&sb, "今天：攝取 %.0f 大卡（%d 餐），運動消耗 %.0f 大卡", day.Intake, day.Meals, day.Burned)
 	if workouts != "" {
 		sb.WriteString("（" + workouts + "）")
 	}
@@ -1006,30 +1006,12 @@ func weekLine(stats []fitness.DayStat) string {
 	return line + fmt.Sprintf("，運動 %d 次共消耗 %.0f 大卡", sessions, burned)
 }
 
-func todayFoods(meals []meal.Meal, since time.Time) string {
-	var names []string
-	for i := range meals {
-		if meals[i].EatenAt.Before(since) {
-			continue
-		}
-		for j := range meals[i].Items {
-			// [F32-42] 附上已記錄的熱量：只給品名時模型會自己重估（正式環境把記錄 500 大卡的燴飯說成 380）.
-			item := &meals[i].Items[j]
-			if item.Calories <= 0 { // 沒有品項熱量的舊資料只給品名，不寫成 0 大卡誤導模型.
-				names = append(names, item.Name)
-				continue
-			}
-			names = append(names, fmt.Sprintf("%s %.0f 大卡", item.Name, item.Calories))
-		}
-	}
-	return strings.Join(first(names, 12), "、")
-}
-
 func todayWorkouts(workouts []workout.Workout, since time.Time) string {
 	var descs []string
 	for i := range workouts {
 		if !workouts[i].DoneAt.Before(since) {
-			descs = append(descs, fitness.DescribeWithDetails(&workouts[i])) // [F1203-09] 帶出重訓動作明細.
+			c := cleanWorkout(&workouts[i])                        // [F1224-23] 先清洗.
+			descs = append(descs, fitness.DescribeWithDetails(&c)) // [F1203-09] 帶出重訓動作明細.
 		}
 	}
 	return strings.Join(first(descs, 6), "、")

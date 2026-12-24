@@ -244,6 +244,17 @@ func TestClassify(t *testing.T) {
 	}
 }
 
+// [F1224-05] 分類請求的嘗試規則不變：不替後面的供應商留次數、單次上限 2.5 秒.
+func TestClassifyRequestKeepsAttemptPolicy(t *testing.T) {
+	f := &fakeCompleter{answer: decisionJSON("none", "low", false, `{}`)}
+	if _, err := New(f).Classify(context.Background(), "嗯", Hints{}); err != nil {
+		t.Fatalf("Classify: %v", err)
+	}
+	if req := f.reqs[0]; req.ReserveLater || req.AttemptTimeout != 2500*time.Millisecond {
+		t.Errorf("ReserveLater = %v AttemptTimeout = %v, want false and 2.5s", req.ReserveLater, req.AttemptTimeout)
+	}
+}
+
 // [F1204-04] 封閉旗標 LastTurnOfferedEdit 只加一句固定文字進使用者訊息，旗標為假時不出現；使用者原文不因旗標而改.
 func TestClassifyHints(t *testing.T) {
 	f := &fakeCompleter{answer: decisionJSON("edit_record", "high", false, `{}`)}

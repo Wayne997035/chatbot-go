@@ -413,7 +413,7 @@ func (h *WebhookHandler) applyStrengthResult(
 		est = &e
 	}
 	// [F1203-41] 最終分鐘的決策抽到 fitness.FinalMinutes（評測共用）.
-	duration := fitness.FinalMinutes(*res, e)
+	duration := fitness.FinalMinutes(res, e)
 	return h.recordStrength(ctx, m.userID, m.replyToken, res, duration, est, dayOffset), true
 }
 
