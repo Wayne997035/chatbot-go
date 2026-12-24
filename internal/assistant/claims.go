@@ -197,9 +197,10 @@ var (
 	userSubjRe   = regexp.MustCompile(`客人|使用者|[你您](?:$|[^的])`)
 	condRe       = regexp.MustCompile(`若|如果|假如|只要`)
 	thirdPartyRe = regexp.MustCompile(`氣象|天氣|預報|降雨|特報|地震|颱風|官方|政府|衛福部|國健署`)
-	behaviorRe   = regexp.MustCompile(`飲食|作息|運動|習慣|菜單|份量`)
-	// habitRe 改成的是一種習慣（每週三次、少油少鹽、清淡為主）或在稱讚；改成一個量、一種運動、一道菜都是在講紀錄.
-	habitRe = regexp.MustCompile(`每[天日週周月餐次]|[少多低高無]|清淡|規律|均衡|健康|為主|很好|很棒|不錯`)
+	routineRe    = regexp.MustCompile(`作息|習慣`)
+	recordedRe   = regexp.MustCompile(`飲食|運動|菜單|份量`)
+	// habitRe 改成的是一種習慣（每週三次、少油少鹽、清淡為主）；改成一個量、一種運動、一道菜都是在講紀錄.
+	habitRe = regexp.MustCompile(`每[天日週周月餐次]|少[油鹽糖甜量]|低[油脂糖醣鈉]|高[纖蛋]|多[蔬動]|清淡|規律|均衡|健康|為主`)
 	// oneRecordRe 講的是某一筆：帶日子、時間或「那筆」.
 	oneRecordRe  = regexp.MustCompile(`今[天日早晚]|昨|前天|剛|時間|時長|[這那][筆次餐個]`)
 	storedNounRe = regexp.MustCompile(`紀錄|記錄|資料|統計|數據`)
@@ -256,7 +257,11 @@ func (c *doneClaim) aboutOthers() bool {
 	if c.userActs() || thirdPartyRe.MatchString(c.pre) {
 		return true
 	}
-	return behaviorRe.MatchString(c.pre) && !storedNounRe.MatchString(c.pre) && slices.Contains([]string{"調整", "改成", "改為"}, c.verb) &&
+	if !slices.Contains([]string{"調整", "改成", "改為"}, c.verb) || storedNounRe.MatchString(c.pre) {
+		return false
+	}
+	// 作息與習慣沒有紀錄可改；運動、飲食、份量有，要是在講使用者自己的習慣才放行.
+	return routineRe.MatchString(c.pre) || strings.ContainsAny(c.pre, "你您") && recordedRe.MatchString(c.pre) &&
 		habitRe.MatchString(c.post) && !oneRecordRe.MatchString(c.pre)
 }
 
