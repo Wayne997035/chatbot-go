@@ -1187,6 +1187,33 @@ func TestKeysetPrune_CoversUnlisted(t *testing.T) {
 			}
 		})
 	}
+
+	// [F1226-23] 缺行時印出的 `NAME=` 行原樣接到輸入後面就會通過；只印名字，不帶值.
+	given := envProxies + "=" + current + "\n"
+	for name, input := range map[string]string{
+		"paste one line":   everyNameLines(t, f.enc, envProxies),
+		"paste every line": given,
+	} {
+		t.Run(name, func(t *testing.T) {
+			first := newHarness(f.k2)
+			if code := first.run(input, "keyset", "prune"); code != exitUsage {
+				t.Fatalf("exit = %d, want %d", code, exitUsage)
+			}
+			_, pasted, found := strings.Cut(first.stderr.String(), "\nif these are not encrypted on Render, paste:\n")
+			if !found {
+				t.Fatalf("stderr = %q, want lines to paste", first.stderr.String())
+			}
+			for _, line := range strings.Split(strings.TrimSuffix(pasted, "\n"), "\n") {
+				if !strings.HasSuffix(line, "=") || strings.Count(line, "=") != 1 {
+					t.Fatalf("paste line %q, want `NAME=`", line)
+				}
+			}
+			again := newHarness(f.k2)
+			if code := again.run(input+pasted, "keyset", "prune"); code != exitOK {
+				t.Fatalf("exit after pasting = %d, stderr = %q", code, again.stderr.String())
+			}
+		})
+	}
 }
 
 // [F1226-24] status / reencrypt / decrypt 認得沒標記的參數.

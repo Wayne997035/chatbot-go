@@ -659,7 +659,9 @@ func (d *deps) pruneInput() (fields []config.SecretField, values map[string]stri
 		}
 	}
 	if len(missing) > 0 {
-		return nil, nil, d.fail(exitUsage, "keyset prune: missing lines for: %s", strings.Join(missing, ","))
+		// 後面附可直接貼回 stdin 的行；只有名字與等號，不帶值.
+		return nil, nil, d.fail(exitUsage, "keyset prune: missing lines for: %s\nif these are not encrypted on Render, paste:\n%s=",
+			strings.Join(missing, ","), strings.Join(missing, "=\n"))
 	}
 	return set.fields, values, exitOK
 }
