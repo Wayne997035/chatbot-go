@@ -4,6 +4,7 @@ import (
 	"chatbot-go/internal/assistant/recordedit"
 	"chatbot-go/internal/conversation"
 	"chatbot-go/internal/intent"
+	"chatbot-go/internal/models"
 	"chatbot-go/internal/nutrition"
 	"context"
 	"errors"
@@ -314,6 +315,20 @@ func TestPendingReplyMixedCard(t *testing.T) {
 		}
 		return f
 	}
+
+	t.Run("erasure_blocks_state", func(t *testing.T) {
+		fake := newHookRedis()
+		f := newAiT3eFix(t, aiT3eHigh(intent.LogWorkout))
+		f.h.convManager = conversation.NewManager(fake.client(t))
+		markErased(t, f.h.erased, context.Background(), "U1")
+		f.h.handleTextMessage(sentMinuteAgo(), "U1", prMixed, "tok")
+		if got := f.api.lastReply(t); !strings.Contains(replyTextOf(t, got), erasedMessage) {
+			t.Errorf("reply = %s, want erasedMessage", got)
+		}
+		if n := fake.convSets(); n != 0 {
+			t.Errorf("SET conv:* count = %d, want 0", n)
+		}
+	})
 
 	t.Run("second_option", func(t *testing.T) {
 		f := card(t, prAnswer(intent.UpdateProfile, true, 2))
@@ -685,4 +700,23 @@ func TestCardsQuoteTheSentence(t *testing.T) {
 			t.Errorf("card = %q, want the unchanged question", got)
 		}
 	})
+}
+
+// TestQuoteFirst [F1225-80] 引號只加一次；第一則不是文字就插一則，總數不超過一次回覆的上限.
+func TestQuoteFirst(t *testing.T) {
+	const q = "「跑步30分鐘」"
+	first := func(msgs []any) string {
+		m, _ := msgs[0].(models.TextMessage)
+		return m.Text
+	}
+	if got := first(quoteFirst([]any{models.NewText("已記錄")}, q)); got != q+"\n已記錄" {
+		t.Errorf("plain = %q", got)
+	}
+	if got := first(quoteFirst([]any{models.NewText(q + "\n幾分鐘？")}, q)); got != q+"\n幾分鐘？" {
+		t.Errorf("already quoted = %q, want it unchanged", got)
+	}
+	full := make([]any, alsoAskMaxMessages)
+	if got := quoteFirst(full, q); len(got) != alsoAskMaxMessages || first(got) != q {
+		t.Errorf("non-text first: len=%d first=%q", len(got), first(got))
+	}
 }
