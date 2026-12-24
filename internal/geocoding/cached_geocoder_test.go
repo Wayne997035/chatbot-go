@@ -440,7 +440,7 @@ func newLimitedGateGeocoder(t *testing.T, hold <-chan struct{}) (*CachedGeocoder
 
 // [F40-01] One user flooding distinct uncached names must not starve another user of the shared limiter.
 // u1 sends 12 distinct lookups (10s ctx); u2 sends one at +150ms and must succeed within 3s.
-// Bound is 3s not 2s: attacker slot at t~1s then victim slot at t~2s (derived from rate.go semantics, ~1.85s), 2s would flake.
+// Bound is 3s not 2s: attacker slot at t~1s then victim slot at t~2s (derived from golang.org/x/time/rate semantics, ~1.85s), 2s would flake.
 func TestGateBurstDoesNotStarveOtherUser(t *testing.T) {
 	g, _ := newLimitedGateGeocoder(t, nil)
 	base := runtime.NumGoroutine()
