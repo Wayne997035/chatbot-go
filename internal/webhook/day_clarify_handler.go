@@ -131,9 +131,31 @@ func (h *WebhookHandler) dispatchDayClarified(ctx context.Context, m *textMessag
 // routeDayClarified 重派本身（重用 routeIntent）；回 false = route 拒絕、沒有回覆.
 func (h *WebhookHandler) routeDayClarified(ctx context.Context, m *textMessage, p *conversation.PendingDayClarify, reply string) bool {
 	clarified := *m
-	clarified.text = fitness.ReplaceDateWords(p.Text, h.dailyNow(), reply)
+	clarified.text = joinClarifiedDate(p.Intent, p.Text, reply, h.dailyNow())
 	clarified.state = nil
 	clarified.clarified = true
 	d := intent.Decision{Intent: p.Intent, Confidence: intent.ConfidenceHigh, Args: map[string]string{}}
 	return h.routeIntent(ctx, &clarified, &d)
+}
+
+// joinClarifiedDate 把選到的日期接回原句. 卡片問的是做過的那天，句中「明天…」之後是還沒做的事，先切掉再接
+// （「上週跑步30分鐘 明天跑步1小時」只記 30 分鐘）；打字回答帶的「（補充：…）」留著.
+// 前段自己記得起來、後段又沒有講到別的過去日子才切，其餘照整句接.
+func joinClarifiedDate(name, text, reply string, now time.Time) string {
+	body, extra, hasExtra := strings.Cut(text, "（補充：")
+	if before, found, _ := fitness.SplitAtFuture(body, now); found {
+		joined := fitness.ReplaceDateWords(before, now, reply)
+		done := fitness.HasRecordSignal(before)
+		if name == intent.LogMeal {
+			done = nutrition.HasMealContent(strings.Replace(joined, reply, "", 1))
+		}
+		_, later := fitness.ParseDayAt(strings.TrimPrefix(body, before), now)
+		if done && later == fitness.DayFuture {
+			if hasExtra {
+				joined += "（補充：" + extra
+			}
+			return joined
+		}
+	}
+	return fitness.ReplaceDateWords(text, now, reply)
 }

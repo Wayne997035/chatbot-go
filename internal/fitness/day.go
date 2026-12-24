@@ -167,7 +167,7 @@ var (
 	reMonthWordDay = regexp.MustCompile(`上[個个]?月` + daySpace + `的?` + daySpace + `(\d{1,2}|` + dayZhDay + `)` + daySpace + `[號号日]`)
 	reWeekPhrase   = regexp.MustCompile(`(?:(上上|上|[這这本])[個个]?)?` + dayWeekWord + dayWeekdaySuffix + `?`)
 	// [F1215-01] S11 明天 後天.
-	reFutureWord = regexp.MustCompile(`明天|明日|[後后]天`)
+	reFutureWord = regexp.MustCompile(`明天|明日|明早|明晚|[後后]天`)
 	// [F1215-01] S1 今天.
 	reToday = regexp.MustCompile(`今天|今日`)
 	// [F1215-01] S2 昨天.
@@ -362,6 +362,11 @@ func maskDayCompounds(rs []rune) []rune {
 			}
 			out[i], out[i+1] = fillMask, fillMask
 			i++
+		case "說明", "说明", "證明", "证明", "聲明", "声明", "清明", "黎明", "照明", "文明", "註明", "注明", "表明", "分明": // 「說明晚餐」「清明早上」不是明晚、明早
+			if i+2 < len(out) && strings.ContainsRune("早晚", out[i+2]) {
+				out[i], out[i+1] = fillMask, fillMask
+				i++
+			}
 		case "以前": // 「以前三天」「以前上週」是線索，其餘（以前常跑步）不是
 			if !reAfterYiqian.MatchString(string(out[i+2:])) {
 				out[i], out[i+1] = fillMask, fillMask

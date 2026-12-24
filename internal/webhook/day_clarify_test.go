@@ -277,6 +277,40 @@ func lastReplyText(t *testing.T, api *lineAPI) string {
 	return text
 }
 
+// TestDayClarifyJoinDropsPlans 接回日期時切掉「明天…」那段；前段記不起來，或後段另有過去的日子，就照整句接.
+func TestDayClarifyJoinDropsPlans(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, nutrition.Taipei)
+	for _, tt := range []struct{ intent, text, want string }{
+		{intent.LogWorkout, "上週跑步30分鐘 明天跑步1小時", "12/12 跑步30分鐘"},
+		{intent.LogWorkout, "前幾天跑步30分鐘，明天休息", "12/12 跑步30分鐘"},
+		{intent.LogWorkout, "上週跑步30分鐘 明天跑步1小時（補充：應該是40分鐘）", "12/12 跑步30分鐘（補充：應該是40分鐘）"},
+		{intent.LogWorkout, "前幾天 明天要比賽 跑步30分鐘", "12/12 要比賽 跑步30分鐘"},
+		{intent.LogWorkout, "明天跑步 前幾天 30分鐘", "12/12 跑步 30分鐘"},
+		{intent.LogWorkout, "上週跑步30分鐘 明天休息 前幾天跑步1小時", "12/12 跑步30分鐘 休息 跑步1小時"},
+		{intent.LogMeal, "前幾天午餐吃雞腿飯 明天吃牛肉麵", "12/12 午餐吃雞腿飯"},
+		{intent.LogMeal, "前幾天午餐 明天吃牛肉麵", "12/12 午餐 吃牛肉麵"},
+	} {
+		if got := joinClarifiedDate(tt.intent, tt.text, "12/12", now); got != tt.want {
+			t.Errorf("join(%q) = %q, want %q", tt.text, got, tt.want)
+		}
+	}
+
+	for _, text := range []string{"前幾天跑步30分鐘 明天跑步1小時", "上週跑步30分鐘 明天跑步1小時", "上週跑步30分鐘 下週跑步1小時", "前幾天跑步30分鐘 明早跑1小時"} {
+		t.Run(text, func(t *testing.T) {
+			f := newAiT3eFix(t, aiT3eHigh(intent.LogWorkout))
+			f.now = now
+			f.say(t, text)
+			if dayCardCount(f.api) != 1 {
+				t.Fatalf("premise: want one card, reply %q", lastReplyText(t, f.api))
+			}
+			f.tapButton("12/12")
+			if len(f.workouts.Items) != 1 || taipeiDay(&f.workouts.Items[0]) != "2026-12-12" || int(f.workouts.Items[0].DurationMin) != 30 {
+				t.Errorf("workouts = %+v, want one 30-minute workout on 12/12", f.workouts.Items)
+			}
+		})
+	}
+}
+
 // [F1215-10] 反問卡迴圈（SE1214-R3-01）：按了日期按鈕，那筆記到按下的那天、全程只出一張卡、不回「一次只能記一天」「未來」固定句.
 // 運動 / 飲食 / 重訓各一組；每句的原句都含日期線索，接回句由 fitness.ReplaceDateWords 產生.
 func TestDayClarifyPickNeverReasks(t *testing.T) {
