@@ -30,7 +30,7 @@ func TestLimitsMapping(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := limitsOf(tc.in); got != tc.want {
+			if got := *limitsOf(tc.in); got != tc.want {
 				t.Errorf("limitsOf = %+v, want %+v", got, tc.want)
 			}
 		})

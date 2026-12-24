@@ -197,9 +197,9 @@ func (f *searchFixture) ask(userID, question string) {
 }
 
 // offer 問一題並回傳按鈕的 data.
-func (f *searchFixture) offer(t *testing.T, userID string) string {
+func (f *searchFixture) offer(t *testing.T) string {
 	t.Helper()
-	f.ask(userID, searchQ)
+	f.ask("U1", searchQ)
 	data := f.buttonData(t)
 	if data == "" {
 		t.Fatalf("no search button: %s", f.api.lastReply(t))
@@ -207,10 +207,10 @@ func (f *searchFixture) offer(t *testing.T, userID string) string {
 	return data
 }
 
-func (f *searchFixture) press(ctx context.Context, userID, data string) {
+func (f *searchFixture) press(ctx context.Context, data string) {
 	f.h.handleEventSafely(ctx, &models.Event{
 		Type: "postback", ReplyToken: "tok", Timestamp: time.Now().Add(-time.Minute).UnixMilli(),
-		Source: models.Source{Type: "user", UserID: userID}, Postback: models.Postback{Data: data},
+		Source: models.Source{Type: "user", UserID: "U1"}, Postback: models.Postback{Data: data},
 	})
 }
 
@@ -289,8 +289,8 @@ func TestSearchPostbackWithoutEditStore(t *testing.T) {
 	if f.h.editStore != nil {
 		t.Fatal("fixture must not enable record edit")
 	}
-	data := f.offer(t, "U1")
-	f.press(context.Background(), "U1", data)
+	data := f.offer(t)
+	f.press(context.Background(), data)
 	if text := f.text(t); f.ai.calls != 1 || !strings.Contains(text, searchFound) {
 		t.Errorf("calls = %d, reply = %q", f.ai.calls, text)
 	}
@@ -299,9 +299,9 @@ func TestSearchPostbackWithoutEditStore(t *testing.T) {
 // [F1227-35] 同一顆按兩次只查一次.
 func TestSearchButtonSingleUse(t *testing.T) {
 	f := newSearchFixture(t)
-	data := f.offer(t, "U1")
-	f.press(context.Background(), "U1", data)
-	f.press(context.Background(), "U1", data)
+	data := f.offer(t)
+	f.press(context.Background(), data)
+	f.press(context.Background(), data)
 	const want = "這個按鈕已經用過或過期了；剛按過的話請等一下結果，否則請再問一次。"
 	if text := f.text(t); f.ai.calls != 1 || text != want {
 		t.Errorf("calls = %d, second reply = %q", f.ai.calls, text)
@@ -313,12 +313,12 @@ func TestSearchPostbackDisabled(t *testing.T) {
 	f := newSearchFixture(t, func(c *SearchConfig) { c.Enabled = false })
 	newSearchStore(f.rdb).put(context.Background(), "U1", searchNonceA, searchQ, f.now)
 
-	f.press(context.Background(), "U1", "ws1:"+searchNonceA)
+	f.press(context.Background(), "ws1:"+searchNonceA)
 	if text := f.text(t); f.ai.calls != 0 || text != "上網查目前沒有開放。" {
 		t.Errorf("calls = %d, reply = %q", f.ai.calls, text)
 	}
 	before := len(f.api.replies)
-	f.press(context.Background(), "U1", "ws1:short")
+	f.press(context.Background(), "ws1:short")
 	if len(f.api.replies) != before || f.ai.calls != 0 {
 		t.Errorf("malformed data must be ignored: %s", f.api.lastReply(t))
 	}
@@ -327,9 +327,9 @@ func TestSearchPostbackDisabled(t *testing.T) {
 // [F1227-36] 個人超限不加全站.
 func TestSearchUserLimitBeforeTotal(t *testing.T) {
 	f := newSearchFixture(t)
-	data := f.offer(t, "U1")
+	data := f.offer(t)
 	_ = f.mr.Set(searchUserCount, "20")
-	f.press(context.Background(), "U1", data)
+	f.press(context.Background(), data)
 	if text := f.text(t); f.ai.calls != 0 || text != "今天的上網查已達 20 次上限，明天再來喔！" {
 		t.Errorf("calls = %d, reply = %q", f.ai.calls, text)
 	}
@@ -348,9 +348,9 @@ func TestSearchOwnerLimit(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newSearchFixture(t, func(c *SearchConfig) { c.OwnerUserIDs = []string{"U1"} })
-			data := f.offer(t, "U1")
+			data := f.offer(t)
 			_ = f.mr.Set(searchUserCount, tt.used)
-			f.press(context.Background(), "U1", data)
+			f.press(context.Background(), data)
 			if text := f.text(t); f.ai.calls != tt.wantCalls || !strings.Contains(text, tt.want) {
 				t.Errorf("calls = %d, reply = %q", f.ai.calls, text)
 			}
@@ -382,9 +382,9 @@ func TestSearchTotalLimit(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newSearchFixture(t)
-			data := f.offer(t, "U1")
+			data := f.offer(t)
 			tt.arrange(t, f)
-			f.press(context.Background(), "U1", data)
+			f.press(context.Background(), data)
 			if text := f.text(t); f.ai.calls != tt.wantCalls || !strings.Contains(text, tt.want) {
 				t.Errorf("calls = %d, reply = %q", f.ai.calls, text)
 			}
@@ -412,10 +412,10 @@ func TestSearchCounting(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newSearchFixture(t)
-			data := f.offer(t, "U1")
+			data := f.offer(t)
 			f.now = f.now.Add(tt.wait)
 			f.ai.failSearch = tt.fail
-			f.press(context.Background(), "U1", data)
+			f.press(context.Background(), data)
 			if text := f.text(t); f.ai.calls != tt.wantCalls || !strings.Contains(text, tt.want) {
 				t.Errorf("calls = %d, reply = %q", f.ai.calls, text)
 			}
@@ -432,9 +432,9 @@ func TestSearchCounting(t *testing.T) {
 func TestSearchCountsByPressDay(t *testing.T) {
 	f := newSearchFixture(t)
 	f.now = time.Date(2026, 12, 24, 15, 59, 0, 0, time.UTC) // 台灣 23:59
-	data := f.offer(t, "U1")
+	data := f.offer(t)
 	f.now = f.now.Add(2 * time.Minute) // 台灣 00:01
-	f.press(context.Background(), "U1", data)
+	f.press(context.Background(), data)
 	f.wantCount(t, "search:count:U1:20261225", "1")
 	f.wantCount(t, "search:total:all:20261225", "1")
 	f.wantCount(t, searchUserCount, "")
@@ -456,11 +456,11 @@ func TestSearchNoTimeNotCharged(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newSearchFixture(t)
-			data := f.offer(t, "U1")
+			data := f.offer(t)
 			f.line.loading = nil
 			ctx, cancel := context.WithTimeout(context.Background(), tt.remaining)
 			defer cancel()
-			f.press(ctx, "U1", data)
+			f.press(ctx, data)
 			if text := f.text(t); f.ai.calls != tt.wantCalls || !strings.Contains(text, tt.want) {
 				t.Errorf("calls = %d, reply = %q", f.ai.calls, text)
 			}
@@ -484,7 +484,7 @@ func TestSearchFirstNotice(t *testing.T) {
 	notice := func(n string) string { return searchNoteHead + "，每天最多 " + n + " 次。" }
 	hasNotice := func(t *testing.T, f *searchFixture, n string) {
 		t.Helper()
-		f.offer(t, "U1")
+		f.offer(t)
 		if text := f.text(t); !strings.HasSuffix(text, "\n\n"+notice(n)) {
 			t.Errorf("reply has no notice for %s: %q", n, text)
 		}
@@ -492,7 +492,7 @@ func TestSearchFirstNotice(t *testing.T) {
 	t.Run("only the first button", func(t *testing.T) {
 		f := newSearchFixture(t)
 		hasNotice(t, f, "20")
-		f.offer(t, "U1")
+		f.offer(t)
 		if text := f.text(t); strings.Contains(text, searchNoteHead) {
 			t.Errorf("second reply repeats the notice: %q", text)
 		}
@@ -552,9 +552,9 @@ func TestSearchErasureClearsKeys(t *testing.T) {
 // [F1227-39] 查詢中刪除資料：不送答案、歷史空.
 func TestSearchErasureDuringCall(t *testing.T) {
 	f := newSearchFixture(t)
-	data := f.offer(t, "U1")
+	data := f.offer(t)
 	f.ai.onSearch = func() { markErased(t, f.h.erased, context.Background(), "U1") }
-	f.press(context.Background(), "U1", data)
+	f.press(context.Background(), data)
 	if text := f.text(t); f.ai.calls != 1 || text != erasedMessage {
 		t.Errorf("calls = %d, reply = %q", f.ai.calls, text)
 	}
@@ -580,9 +580,9 @@ func TestSearchReplyPlainNoWrites(t *testing.T) {
 	for _, found := range []string{"午餐吃了牛肉麵", "跑步 30分鐘", "要改的話回「改」"} {
 		t.Run(found, func(t *testing.T) {
 			f := newSearchFixture(t)
-			data := f.offer(t, "U1")
+			data := f.offer(t)
 			f.ai.found = found
-			f.press(context.Background(), "U1", data)
+			f.press(context.Background(), data)
 			text, items := f.message(t)
 			if !strings.HasPrefix(text, found) || len(items) != 0 {
 				t.Errorf("text = %q, quick replies = %v", text, items)

@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"strings"
@@ -43,12 +44,7 @@ func NewClaudeSearch(apiKey, model string, opts ...option.RequestOption) Provide
 	if apiKey == "" {
 		return nil
 	}
-	if model == "" {
-		model = DefaultClaudeSearchModel
-	}
-	// 重試交給路由，SDK 不自己重試；每次重試都會再付一次搜尋費.
-	opts = append([]option.RequestOption{option.WithAPIKey(apiKey), option.WithMaxRetries(0)}, opts...)
-	return &claudeSearch{client: anthropic.NewClient(opts...), model: model}
+	return &claudeSearch{client: newClaudeClient(apiKey, opts), model: cmp.Or(model, DefaultClaudeSearchModel)}
 }
 
 // Name [F1227-04] 供應商代號.

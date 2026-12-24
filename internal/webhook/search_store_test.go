@@ -36,9 +36,9 @@ func newRedisSearchStore(t *testing.T) (*searchStore, *miniredis.Miniredis) {
 }
 
 // wantTake [F1227-34] 取一次並比對結果；want 空字串 = 應該找不到.
-func wantTake(t *testing.T, s *searchStore, userID, nonce string, now time.Time, want, label string) {
+func wantTake(ctx context.Context, t *testing.T, s *searchStore, userID, nonce string, now time.Time, want, label string) {
 	t.Helper()
-	q, found, err := s.take(context.Background(), userID, nonce, now)
+	q, found, err := s.take(ctx, userID, nonce, now)
 	if err != nil || q != want || found != (want != "") {
 		t.Errorf("%s: take = %q, %v, %v; want %q, %v, nil", label, q, found, err, want, want != "")
 	}
@@ -58,19 +58,19 @@ func TestSearchStoreSingleUse(t *testing.T) {
 		t.Run(b.name, func(t *testing.T) {
 			s := b.make(t)
 			s.put(ctx, searchUser, searchNonceA, searchQ, searchNow)
-			wantTake(t, s, searchOther, searchNonceA, searchNow, "", "other user")
-			wantTake(t, s, searchUser, searchNonceX, searchNow, "", "wrong nonce")
-			wantTake(t, s, searchUser, "short", searchNow, "", "malformed nonce")
-			wantTake(t, s, searchUser, searchNonceA, searchNow.Add(5*time.Minute-time.Second), searchQ, "first take")
-			wantTake(t, s, searchUser, searchNonceA, searchNow, "", "second take")
+			wantTake(ctx, t, s, searchOther, searchNonceA, searchNow, "", "other user")
+			wantTake(ctx, t, s, searchUser, searchNonceX, searchNow, "", "wrong nonce")
+			wantTake(ctx, t, s, searchUser, "short", searchNow, "", "malformed nonce")
+			wantTake(ctx, t, s, searchUser, searchNonceA, searchNow.Add(5*time.Minute-time.Second), searchQ, "first take")
+			wantTake(ctx, t, s, searchUser, searchNonceA, searchNow, "", "second take")
 
 			s.put(ctx, searchUser, searchNonceA, searchQ, searchNow)
-			wantTake(t, s, searchUser, searchNonceA, searchNow.Add(5*time.Minute), "", "expired")
+			wantTake(ctx, t, s, searchUser, searchNonceA, searchNow.Add(5*time.Minute), "", "expired")
 
 			s.put(ctx, searchUser, searchNonceA, searchQ, searchNow)
 			s.put(ctx, searchUser, searchNonceB, searchQ2, searchNow)
-			wantTake(t, s, searchUser, searchNonceA, searchNow, "", "replaced item")
-			wantTake(t, s, searchUser, searchNonceB, searchNow, searchQ2, "newest item")
+			wantTake(ctx, t, s, searchUser, searchNonceA, searchNow, "", "replaced item")
+			wantTake(ctx, t, s, searchUser, searchNonceB, searchNow, searchQ2, "newest item")
 		})
 		t.Run(b.name+" concurrent", func(t *testing.T) { testSearchConcurrentTake(t, b.make(t)) })
 	}
@@ -129,23 +129,23 @@ func TestSearchStoreRedisDownFallsBack(t *testing.T) {
 	s.put(ctx, searchUser, searchNonceA, searchQ, searchNow)
 	mr.SetError("SENTINEL-down")
 	s.put(ctx, searchUser, searchNonceB, searchQ2, searchNow)
-	wantTake(t, s, searchUser, searchNonceB, searchNow, searchQ2, "taken while down")
+	wantTake(ctx, t, s, searchUser, searchNonceB, searchNow, searchQ2, "taken while down")
 	if q, found, err := s.take(ctx, searchUser, searchNonceB, searchNow); err == nil || found || q != "" {
 		t.Errorf("redis down, no local item: take = %q, %v, %v; want error", q, found, err)
 	}
 
 	s.put(ctx, searchUser, searchNonceB, searchQ2, searchNow)
 	mr.SetError("")
-	wantTake(t, s, searchUser, searchNonceB, searchNow, searchQ2, "taken after recovery")
-	wantTake(t, s, searchUser, searchNonceB, searchNow, "", "second take after recovery")
-	wantTake(t, s, searchUser, searchNonceA, searchNow, "", "stale redis item after local take")
+	wantTake(ctx, t, s, searchUser, searchNonceB, searchNow, searchQ2, "taken after recovery")
+	wantTake(ctx, t, s, searchUser, searchNonceB, searchNow, "", "second take after recovery")
+	wantTake(ctx, t, s, searchUser, searchNonceA, searchNow, "", "stale redis item after local take")
 
 	mr.SetError("SENTINEL-down")
 	s.put(ctx, searchUser, searchNonceA, searchQ, searchNow)
 	mr.SetError("")
 	s.put(ctx, searchUser, searchNonceB, searchQ2, searchNow)
-	wantTake(t, s, searchUser, searchNonceA, searchNow, "", "local item replaced by redis write")
-	wantTake(t, s, searchUser, searchNonceB, searchNow, searchQ2, "redis item after local one")
+	wantTake(ctx, t, s, searchUser, searchNonceA, searchNow, "", "local item replaced by redis write")
+	wantTake(ctx, t, s, searchUser, searchNonceB, searchNow, searchQ2, "redis item after local one")
 
 	out := logs.String()
 	if !strings.Contains(out, "WARN") {
@@ -239,11 +239,11 @@ func TestSearchStoreForget(t *testing.T) {
 			s.firstTime(ctx, u)
 		}
 		forget(t, s)
-		wantTake(t, s, searchUser, searchNonceA, searchNow, "", "local pending after forget")
+		wantTake(ctx, t, s, searchUser, searchNonceA, searchNow, "", "local pending after forget")
 		if !s.firstTime(ctx, searchUser) {
 			t.Error("local told after forget: firstTime = false, want true")
 		}
-		wantTake(t, s, searchOther, searchNonceA, searchNow, searchQ, "other user's pending")
+		wantTake(ctx, t, s, searchOther, searchNonceA, searchNow, searchQ, "other user's pending")
 		if s.firstTime(ctx, searchOther) {
 			t.Error("other user's told: firstTime = true, want false")
 		}
@@ -256,7 +256,7 @@ func TestSearchStoreForget(t *testing.T) {
 			t.Error("redis down: forget = nil, want error")
 		}
 		mr.SetError("")
-		wantTake(t, s, searchUser, searchNonceA, searchNow, "", "local pending after failed forget")
+		wantTake(ctx, t, s, searchUser, searchNonceA, searchNow, "", "local pending after failed forget")
 	})
 	t.Run("nil store", func(t *testing.T) {
 		var s *searchStore

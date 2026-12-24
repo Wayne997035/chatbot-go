@@ -312,9 +312,9 @@ func newWeekCompleter(r *ai.Router) weather.WeekCompleter {
 }
 
 // limitsOf [F1203-24] 把設定檔的 limits 區段映射成 webhook.DailyLimits（九個上限一一對應）；0 值交給 webhook 補預設.
-func limitsOf(c *config.LimitsConfig) webhook.DailyLimits {
+func limitsOf(c *config.LimitsConfig) *webhook.DailyLimits {
 	s := c.Settings()
-	return webhook.DailyLimits{
+	return &webhook.DailyLimits{
 		Question: s.QADaily, Photo: s.PhotoDaily, Intent: s.IntentDaily, MealText: s.MealTextDaily,
 		RecordEdit: s.RecordEditDaily, Strength: s.StrengthDaily, IntentTimeout: s.IntentTimeout,
 		Search: s.SearchDaily, SearchOwner: s.SearchOwnerDaily, SearchTotal: s.SearchTotalDaily, // [F1227-41]

@@ -47,11 +47,12 @@ const systemPromptSearch = "用繁體中文，三到六句直接回答。" +
 
 var (
 	// markdownLinkRe [字](網址)；只留下「字」.
-	markdownLinkRe = regexp.MustCompile(`\[([^\[\]\n]*)\]\([!-'*-~](?:[^\s()]|\([^\s()]*\))*(?:\s+"[^"\n]*")?\)`)
+	markdownLinkRe = regexp.MustCompile(`\[([^\[\]\n]*)\]\([\x21-\x27\x2A-\x7E](?:[^\s()]|\([^\s()]*\))*(?:\s+"[^"\n]*")?\)`)
 	// urlRe 文字裡會被點開的寫法：任何協定、www.、常見網域結尾、帶路徑／埠／查詢的網域、IP；到第一個空白或中文為止.
-	urlRe = regexp.MustCompile(`(?i:[a-z][a-z0-9+-]{1,20})[:：][/／]{2}(?:(?:[\p{Han}A-Za-z0-9-]+\.)+\p{Han}{2,3}(?:/[\p{Han}!-~]*)?|` + urlTail + `)|` +
+	urlRe = regexp.MustCompile(`(?i:[a-z][a-z0-9+-]{1,20})[:：][/／]{2}(?:(?:[\p{Han}A-Za-z0-9-]+\.)+\p{Han}{2,3}(?:/[\p{Han}\x21-\x7E]*)?|` + urlTail + `)|` +
 		`(?:\b(?i:www)|[ｗＷ]{3})[.．]` + urlTail + `|` +
-		`(?:` + urlLabel + `+[.．])+(?i:com|net|org|edu|gov|info|biz|xyz|top|app|dev|shop|site|online|club|vip|link|io|co|cc|tv|me|tw|cn|hk|jp)\b` +
+		`(?:` + urlLabel + `+[.．])+` +
+		`(?i:com|net|org|edu|gov|info|biz|xyz|top|app|dev|shop|site|online|club|vip|link|io|co|cc|tv|me|tw|cn|hk|jp)\b` +
 		`(?:[.]?[/／?#:：]` + urlTail + `)?|` +
 		`(?:` + urlLabel + `+[.．])+(?:[A-Za-z]{2,}|xn--[A-Za-z0-9-]+|[ａ-ｚＡ-Ｚ]{2,})[.]?(?:[/／]|[:：]\d{2,5}|\?\w+=|#\w)` + urlTail + `|` +
 		`(?:[/／]{2})?(?:\b\d{1,3}(?:\.\d{1,3}){3}\b|\[[0-9A-Fa-f:.]*::[0-9A-Fa-f:.]*\])(?::\d+)?(?:/` + urlTail + `)?`)

@@ -215,7 +215,7 @@ func TestAIStageTimeout(t *testing.T) {
 
 	t.Run("no_stage_time_keeps_daily_count_estimate", func(t *testing.T) {
 		f, probe := aiT2b2MealProbe(t, noodleText)
-		f.h.WithLimits(DailyLimits{MealText: 1})
+		f.h.WithLimits(&DailyLimits{MealText: 1})
 		ctx, _ := aiT2b2Parent(t, 5*time.Second)
 		if _, ok := f.h.estimateText(withAIStage(ctx), "U1", mealText, "tok", true); ok {
 			t.Fatal("staged estimate with no time must fail")
@@ -239,7 +239,7 @@ func TestAIStageTimeout(t *testing.T) {
 
 	t.Run("strength_no_stage_time_keeps_daily_count", func(t *testing.T) {
 		f, probe := aiT2b2StrengthProbe(t, strengthSampleAnswer)
-		f.h.WithLimits(DailyLimits{Strength: 1})
+		f.h.WithLimits(&DailyLimits{Strength: 1})
 		ctx, _ := aiT2b2Parent(t, 5*time.Second)
 		if _, ok, state := f.h.parseStrength(withAIStage(ctx), strengthMsg); ok || state != aiBudget {
 			t.Fatalf("staged parse with no time ok=%v state=%q, want false/%q", ok, state, aiBudget)

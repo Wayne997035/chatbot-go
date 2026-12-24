@@ -12,7 +12,7 @@ import (
 
 type limitCase struct {
 	name string
-	get  func(DailyLimits) int64
+	get  func(*DailyLimits) int64
 	set  func(*DailyLimits, int64)
 	want int64
 }
@@ -20,35 +20,35 @@ type limitCase struct {
 // limitCases 六個上限方法與它們的預設（舊常數）.
 func limitCases() []limitCase {
 	return []limitCase{
-		{"question", DailyLimits.question, func(l *DailyLimits, v int64) { l.Question = v }, 50},
-		{"photo", DailyLimits.photo, func(l *DailyLimits, v int64) { l.Photo = v }, 30},
-		{"intent", DailyLimits.intent, func(l *DailyLimits, v int64) { l.Intent = v }, 300},
-		{"mealText", DailyLimits.mealText, func(l *DailyLimits, v int64) { l.MealText = v }, 60},
-		{"recordEdit", DailyLimits.recordEdit, func(l *DailyLimits, v int64) { l.RecordEdit = v }, 40},
-		{"strength", DailyLimits.strength, func(l *DailyLimits, v int64) { l.Strength = v }, 20},
+		{"question", (*DailyLimits).question, func(l *DailyLimits, v int64) { l.Question = v }, 50},
+		{"photo", (*DailyLimits).photo, func(l *DailyLimits, v int64) { l.Photo = v }, 30},
+		{"intent", (*DailyLimits).intent, func(l *DailyLimits, v int64) { l.Intent = v }, 300},
+		{"mealText", (*DailyLimits).mealText, func(l *DailyLimits, v int64) { l.MealText = v }, 60},
+		{"recordEdit", (*DailyLimits).recordEdit, func(l *DailyLimits, v int64) { l.RecordEdit = v }, 40},
+		{"strength", (*DailyLimits).strength, func(l *DailyLimits, v int64) { l.Strength = v }, 20},
 	}
 }
 
 // [F1227-14] 上網查三個上限：一般人 20、站主 50、全站 100；零值與負值回預設，設定值經 WithLimits 生效.
 func TestSearchLimits(t *testing.T) {
 	cases := []limitCase{
-		{"search", DailyLimits.search, func(l *DailyLimits, v int64) { l.Search = v }, 20},
-		{"searchOwner", DailyLimits.searchOwner, func(l *DailyLimits, v int64) { l.SearchOwner = v }, 50},
-		{"searchTotal", DailyLimits.searchTotal, func(l *DailyLimits, v int64) { l.SearchTotal = v }, 100},
+		{"search", (*DailyLimits).search, func(l *DailyLimits, v int64) { l.Search = v }, 20},
+		{"searchOwner", (*DailyLimits).searchOwner, func(l *DailyLimits, v int64) { l.SearchOwner = v }, 50},
+		{"searchTotal", (*DailyLimits).searchTotal, func(l *DailyLimits, v int64) { l.SearchTotal = v }, 100},
 	}
 	for _, g := range cases {
 		t.Run(g.name, func(t *testing.T) {
 			for _, unset := range []int64{0, -3} {
 				l := DailyLimits{}
 				g.set(&l, unset)
-				if got := g.get(l); got != g.want {
+				if got := g.get(&l); got != g.want {
 					t.Errorf("default for %d = %d, want %d", unset, got, g.want)
 				}
 			}
 			set := DailyLimits{}
 			g.set(&set, 7)
-			h := (&WebhookHandler{}).WithLimits(set)
-			if got := g.get(h.limits); got != 7 {
+			h := (&WebhookHandler{}).WithLimits(&set)
+			if got := g.get(&h.limits); got != 7 {
 				t.Errorf("configured = %d, want 7", got)
 			}
 		})
@@ -64,12 +64,12 @@ func TestSearchLimits(t *testing.T) {
 func TestDailyLimitsDefaults(t *testing.T) {
 	for _, g := range limitCases() {
 		t.Run(g.name, func(t *testing.T) {
-			if got := g.get(DailyLimits{}); got != g.want {
+			if got := g.get(&DailyLimits{}); got != g.want {
 				t.Errorf("default = %d, want %d", got, g.want)
 			}
 			neg := DailyLimits{}
 			g.set(&neg, -3)
-			if got := g.get(neg); got != g.want {
+			if got := g.get(&neg); got != g.want {
 				t.Errorf("negative must fall back to default: got %d, want %d", got, g.want)
 			}
 		})
@@ -80,11 +80,11 @@ func TestDailyLimitsDefaults(t *testing.T) {
 	}
 	// [F1204-08] 分類逾時預設 5 秒（字面值；0 與負值都回預設），設了就用設的.
 	for _, in := range []time.Duration{0, -time.Second} {
-		if got := (DailyLimits{IntentTimeout: in}).intentTimeout(); got != 5*time.Second {
+		if got := (&DailyLimits{IntentTimeout: in}).intentTimeout(); got != 5*time.Second {
 			t.Errorf("intentTimeout(%v) = %v, want default 5s", in, got)
 		}
 	}
-	if got := (DailyLimits{IntentTimeout: 8 * time.Second}).intentTimeout(); got != 8*time.Second {
+	if got := (&DailyLimits{IntentTimeout: 8 * time.Second}).intentTimeout(); got != 8*time.Second {
 		t.Errorf("configured intentTimeout = %v, want 8s", got)
 	}
 }
@@ -100,7 +100,7 @@ func TestDailyLimitsIndependent(t *testing.T) {
 				if i == j {
 					want = 3
 				}
-				if got := g.get(l); got != want {
+				if got := g.get(&l); got != want {
 					t.Errorf("%s = %d, want %d", g.name, got, want)
 				}
 			}
@@ -111,7 +111,7 @@ func TestDailyLimitsIndependent(t *testing.T) {
 // [F1203-24] 問答上限 2：第 3 次不呼叫 AI，回覆印生效值 2（不是 50）.
 func TestLimitsOverrideQuestionMessage(t *testing.T) {
 	f := newQAFixture(t, "晚餐可以選雞胸肉沙拉。")
-	f.h.WithLimits(DailyLimits{Question: 2})
+	f.h.WithLimits(&DailyLimits{Question: 2})
 
 	f.say(t, "晚餐吃什麼比較好")
 	f.say(t, "晚餐吃什麼比較好")
@@ -130,7 +130,7 @@ func TestLimitsOverridePhotoAndEditMessage(t *testing.T) {
 	t.Run("photo", func(t *testing.T) {
 		api := newLineAPI(t, append(jpegHeader, make([]byte, 64)...))
 		h, c := newFoodHandler(api.client, lunchJSON, &storagetest.Meals{})
-		h.WithLimits(DailyLimits{Photo: 2})
+		h.WithLimits(&DailyLimits{Photo: 2})
 
 		for range 3 {
 			h.handleMessage(context.Background(), imageEvent())
@@ -145,7 +145,7 @@ func TestLimitsOverridePhotoAndEditMessage(t *testing.T) {
 	})
 	t.Run("recordEdit", func(t *testing.T) {
 		f := newEditFixture(t)
-		f.h.WithLimits(DailyLimits{RecordEdit: 2})
+		f.h.WithLimits(&DailyLimits{RecordEdit: 2})
 		f.seedMeal(t, "U1", "麵包", 120, time.Now().Add(-time.Minute))
 		f.plan.answers = []string{planNone, planNone, planNone}
 
@@ -167,7 +167,7 @@ func TestLimitsOverrideIntentAndMeal(t *testing.T) {
 	t.Run("intent", func(t *testing.T) {
 		f := newIntentFixture(t, answerJSON("none", "", "high"))
 		f.h.assistant = nil
-		f.h.WithLimits(DailyLimits{Intent: 2})
+		f.h.WithLimits(&DailyLimits{Intent: 2})
 		for i := range 3 {
 			f.say(t, fmt.Sprintf("我想請問地震通知的事情%d", i)) // [F1204-07] 不同的句子：同句快取命中不計次
 		}
@@ -177,7 +177,7 @@ func TestLimitsOverrideIntentAndMeal(t *testing.T) {
 	})
 	t.Run("mealText", func(t *testing.T) {
 		f := newMealFixture(t, noodleText, noodleText, noodleText)
-		f.h.WithLimits(DailyLimits{MealText: 2})
+		f.h.WithLimits(&DailyLimits{MealText: 2})
 		for i := range 3 {
 			f.say(t, fmt.Sprintf("午餐吃了牛肉麵第%d碗", i))
 		}
@@ -190,7 +190,7 @@ func TestLimitsOverrideIntentAndMeal(t *testing.T) {
 // [F1203-24] 重訓上限 2：第 3 句不叫 AI，依組數退路記成 text.
 func TestLimitsOverrideStrength(t *testing.T) {
 	f := newStrengthFixture(t, strengthSampleAnswer)
-	f.h.WithLimits(DailyLimits{Strength: 2})
+	f.h.WithLimits(&DailyLimits{Strength: 2})
 
 	f.send(t, strengthSample)
 	f.send(t, strengthSample)

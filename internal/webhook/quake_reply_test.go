@@ -569,7 +569,7 @@ func TestQuakeAnswerPrinted(t *testing.T) {
 	askText := func(t *testing.T, text string, ai *quakeFakeAI) (string, *legacyGoldenFixture) {
 		t.Helper()
 		f := quakeFixture(t, &quakeFakeReader{reports: listed, fetched: quakeFetched(t)}, "2026-12-23 10:03")
-		f.h.WithLimits(DailyLimits{Question: 1})
+		f.h.WithLimits(&DailyLimits{Question: 1})
 		if ai != nil {
 			f.h.WithWeekAnalysis(ai)
 		}
@@ -580,7 +580,7 @@ func TestQuakeAnswerPrinted(t *testing.T) {
 	ask := func(t *testing.T, r *quakeFakeReader, args map[string]string, ai *quakeFakeAI, used bool) (string, *legacyGoldenFixture) {
 		t.Helper()
 		f := quakeFixture(t, r, "2026-12-23 10:03")
-		f.h.WithLimits(DailyLimits{Question: 1})
+		f.h.WithLimits(&DailyLimits{Question: 1})
 		if ai != nil {
 			f.h.WithWeekAnalysis(ai)
 		}

@@ -285,7 +285,7 @@ func TestWeekReplyContentAIFallback(t *testing.T) {
 			f.h.WithWeekAnalysis(nil)
 		}, 0},
 		{"daily limit used up", func(t *testing.T, f *intentFixture, ai *weekContentAI) {
-			f.h.WithWeekAnalysis(ai).WithLimits(DailyLimits{Question: 1})
+			f.h.WithWeekAnalysis(ai).WithLimits(&DailyLimits{Question: 1})
 			if !f.h.withinDailyLimit(context.Background(), "qa:count", "U1", 1) {
 				t.Fatal("first use must be within the limit")
 			}
