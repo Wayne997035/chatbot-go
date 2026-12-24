@@ -77,7 +77,12 @@ const (
 // IsStrengthActivity [F1225-42] 文字（先經 normalize）對到的活動是重訓或划船.
 func IsStrengthActivity(text string) bool {
 	a := FindActivity(normalize(text))
-	return a != nil && (a.Name == StrengthActivityName || a.Name == RowingActivityName)
+	return a != nil && isStrengthOrRowing(a)
+}
+
+// isStrengthOrRowing 活動是重訓或划船.
+func isStrengthOrRowing(a *Activity) bool {
+	return a.Name == StrengthActivityName || a.Name == RowingActivityName
 }
 
 // NeedsStrengthAI [F1203-01] 文字該交給 AI 解析：含組/下句型 ∧（動作詞 ∨ 活動為重訓/划船）.
