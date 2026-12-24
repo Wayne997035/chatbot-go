@@ -573,6 +573,8 @@ func TestClarifyCardOmitsEmptyButtons(t *testing.T) {
 		{"alt_never_has_args", withArgs(aiT3eLow(intent.LogMeal, intent.AddToMeal), "food", "蛋"), []string{"記成一餐", "只是問問", "取消"}},
 		{"add_with_food", withArgs(aiT3eLow(intent.AddToMeal, intent.LogMeal), "food", "蛋"), []string{"加進上一餐", "記成一餐", "取消"}},
 		{"portion_with_value", withArgs(aiT3eLow(intent.AdjustPortion, intent.LogMeal), "portion", "half"), []string{"調整份量", "記成一餐", "取消"}},
+		{"add_first_but_no_food", aiT3eLow(intent.AddToMeal, intent.LogMeal), []string{"記成一餐", "只是問問", "取消"}},
+		{"portion_first_but_no_value", aiT3eLow(intent.AdjustPortion, intent.LogMeal), []string{"記成一餐", "只是問問", "取消"}},
 		{"nothing_left", aiT3eLow(intent.AdjustPortion, intent.AddToMeal), nil},
 	}
 	for _, tt := range tests {
