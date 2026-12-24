@@ -277,6 +277,47 @@ func lastReplyText(t *testing.T, api *lineAPI) string {
 	return text
 }
 
+// TestDayClarifyUnclearDayBefore 「前天天…」分不出是前天還是每天：只講這一段就出卡、按哪天記哪天；
+// 同一句還講了明天或下週的計畫就請使用者分開傳，一筆都不寫（出卡再接回日期會把計畫記成做完）.
+func TestDayClarifyUnclearDayBefore(t *testing.T) {
+	for _, tt := range []struct {
+		text, button, wantDay string
+		wantMin               int
+	}{
+		{"雖然前天天超熱還是跑步30分鐘 明天跑步1小時", "", "", 0},
+		{"雖然前天天超熱還是游泳500公尺 明天跑步5公里", "", "", 0},
+		{"今天跑步30分鐘 出國前天天伸展 明天跑步1小時", "", "", 0},
+		{"雖然前天天超熱還是跑步30分鐘", "12/12", "2026-12-12", 30},
+		{"下週比賽 雖然前天天超熱還是跑步30分鐘", "12/12", "2026-12-12", 30},
+		{"前天休息 比賽前天天到公園跑步30分鐘", "12/14", "2026-12-14", 30},
+	} {
+		t.Run(tt.text, func(t *testing.T) {
+			f := newAiT3eFix(t, aiT3eHigh(intent.LogWorkout))
+			f.now = time.Date(2026, 12, 14, 12, 0, 0, 0, nutrition.Taipei)
+			f.say(t, tt.text)
+			if len(f.workouts.Items) != 0 {
+				t.Fatalf("workouts = %+v before any answer, want none", f.workouts.Items)
+			}
+			if tt.button == "" {
+				if got := dayCardCount(f.api); got != 0 || lastReplyText(t, f.api) != dayConflictMessage {
+					t.Fatalf("cards = %d reply = %q, want no card and the split-it message", got, lastReplyText(t, f.api))
+				}
+				return
+			}
+			if got := dayCardCount(f.api); got != 1 {
+				t.Fatalf("cards = %d, want 1 (reply %q)", got, lastReplyText(t, f.api))
+			}
+			f.tapButton(tt.button)
+			if len(f.workouts.Items) != 1 {
+				t.Fatalf("workouts = %+v, want 1 (reply %q)", f.workouts.Items, lastReplyText(t, f.api))
+			}
+			if w := &f.workouts.Items[0]; taipeiDay(w) != tt.wantDay || int(w.DurationMin) != tt.wantMin {
+				t.Errorf("workout = %s %v min, want %s %d min", taipeiDay(w), w.DurationMin, tt.wantDay, tt.wantMin)
+			}
+		})
+	}
+}
+
 // [F1215-10] 反問卡迴圈（SE1214-R3-01）：按了日期按鈕，那筆記到按下的那天、全程只出一張卡、不回「一次只能記一天」「未來」固定句.
 // 運動 / 飲食 / 重訓各一組；每句的原句都含日期線索，接回句由 fitness.ReplaceDateWords 產生.
 func TestDayClarifyPickNeverReasks(t *testing.T) {
