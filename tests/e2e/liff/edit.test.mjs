@@ -932,6 +932,12 @@ test("T45 a successful delete is announced to screen readers only [F1226-32]", a
     assert.equal(after.text, "已刪除", `the delete was not announced, #sr-status says "${after.text}"`);
     assert.ok(after.width <= 1 && after.height <= 1, `#sr-status must take no room on screen, it is ${after.width}x${after.height}`);
     assert.equal(await page.hidden("#status"), true, "the visible status line must stay hidden");
+
+    // The next delete fails: the words of the first one must be gone.
+    await env.server.fail("/meals/", "DELETE", 500);
+    await page.eval(`document.querySelector("#meal-list li button").click()`);
+    await page.waitFor(`document.getElementById("status").textContent === "刪除失敗，請稍後再試"`, { describe: "the delete failure sentence" });
+    assert.equal((await srStatus(page)).text, "", "a failed delete must not leave the announcement of the earlier success");
   });
 });
 
@@ -1007,6 +1013,46 @@ test("T50 changing a scale with the focus on the select leaves the focus on main
     await changeScale(page, "1.5");
     await waitRedraw(page);
     assert.equal(await focusIsOnMain(page), true, `after the scale change the focus must be on main, it is on <${await activeTagName(page)}>`);
+  });
+});
+
+// [F1226-32] Enter in a field submits the form while the field keeps the focus; the reload removes the form with it.
+test("T51 saving with the focus in a field leaves the focus on main after the reload [F1226-32]", async () => {
+  for (const outcome of [{ name: "success" }, { name: "409", status: 409 }, { name: "404", status: 404 }]) {
+    await withPage(async (page) => {
+      await page.openApp();
+      await page.click('.tab[data-tab="records"]');
+      await openForm(page, "meal-list");
+      await page.eval(`document.querySelector("#meal-list .edit-form input").focus()`);
+      if (outcome.status) await env.server.fail("/meals/", "PUT", outcome.status);
+      await markRows(page);
+      await submitForm(page, "meal-list");
+      await waitRedraw(page);
+      assert.equal(await focusIsOnMain(page), true, `${outcome.name}: after the reload the focus must be on main, it is on <${await activeTagName(page)}>`);
+    });
+  }
+});
+
+// [F1226-32] A reload that failed drops the pending focus move: a later redraw must not pull the focus to main.
+test("T52 a failed reload after a delete does not move the focus on a later redraw [F1226-32]", async () => {
+  await withPage(async (page) => {
+    await page.openApp();
+    await page.eval("window.confirm = () => true");
+    await page.click('.tab[data-tab="records"]');
+    await page.eval(`(() => {
+      window.__fetch = window.fetch;
+      window.fetch = (url, options) => String(url).startsWith("/api/v1/me/day")
+        ? Promise.resolve(new Response("{}", { status: 500 }))
+        : window.__fetch(url, options);
+    })()`);
+    await page.eval(`document.querySelectorAll("#meal-list li")[1].querySelector("button").click()`);
+    await page.waitFor(`document.getElementById("status").textContent === "已刪除，但重新載入失敗，請稍後再試"`, { describe: "the reload failure sentence" });
+    await page.settle();
+    await page.eval("window.fetch = window.__fetch; document.activeElement.blur()");
+    await markRows(page);
+    await page.eval(`document.getElementById("day-prev").click()`);
+    await waitRedraw(page);
+    assert.equal(await activeTagName(page), "BODY", "the earlier delete must not move the focus on this redraw");
   });
 });
 

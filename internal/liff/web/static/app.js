@@ -639,6 +639,7 @@
       .then(function () {
         if (gen !== state.gen) return;
         announceStatus("已儲存");
+        state.refocusMain = true; // [F1226-32] 在欄位裡按 Enter 送出時焦點留在欄位；表單被重畫掉後交給 <main>.
         // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.
         loadAll().catch(function () { announceStatus("已儲存，但重新載入失敗，請稍後再試", true); });
       })
@@ -648,12 +649,14 @@
         if (gen !== state.gen) return;
         if (err && err.message === "http-409") {
           announceStatus(STALE_RECORD_TEXT, true);
+          state.refocusMain = true; // [F1226-32] 同儲存成功：表單會被重畫掉.
           // [F39-11] 重新載入失敗是這次操作最後一則訊息，要宣讀（role=alert + 移焦點）.
           loadAll().catch(function () { announceStatus("讀取失敗，請稍後再試", true); });
           return;
         }
         if (err && err.message === "http-404") {
           announceStatus("這筆已經不存在，已重新載入", true);
+          state.refocusMain = true; // [F1226-32] 同 409.
           // [F39-11] 同 409：最後一則失敗訊息要宣讀.
           loadAll().catch(function () { announceStatus("讀取失敗，請稍後再試", true); });
           return;
