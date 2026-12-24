@@ -2054,6 +2054,10 @@
       {
         "test": "T59 410: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
         "messageIncludes": "the answer to the profile save took the focus from the control the user moved to"
+      },
+      {
+        "test": "T59 410 then a failed reload: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the answer to the profile save took the focus from the control the user moved to"
       }
     ]
   },
