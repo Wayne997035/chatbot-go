@@ -4,12 +4,14 @@ import (
 	"chatbot-go/internal/assistant/recordedit"
 	"chatbot-go/internal/conversation"
 	"chatbot-go/internal/intent"
+	"chatbot-go/internal/nutrition"
 	"context"
 	"errors"
 	"log/slog"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // [F1225-80] 反問之後使用者自己打字的測試；夾具重用 ai_t3e_route_test.go，期望字串照規格逐字寫.
@@ -273,6 +275,22 @@ func TestPendingReplyDayCard(t *testing.T) {
 		if !strings.HasPrefix(got, "「上週跑步 30分鐘」\n") || f.cls.count() != 2 {
 			t.Errorf("reply=%q calls=%d, want the quote and 2 calls", got, f.cls.count())
 		}
+	})
+
+	t.Run("oldest_date_after_midnight", func(t *testing.T) {
+		f := newAiT3eFix(t, aiT3eHigh(intent.LogWorkout))
+		f.now = time.Date(2026, 12, 14, 23, 59, 0, 0, nutrition.Taipei)
+		f.say(t, "上上週三跑步 30分鐘")
+		n := slices.Index(aiT3eState(t, f.h).DayClarify.Days, "11/30") + 1
+		if n == 0 {
+			t.Fatalf("premise: the card must offer 11/30: %q", aiT3eState(t, f.h).DayClarify.Days)
+		}
+		f.setDecision(prAnswer(intent.LogWorkout, false, n))
+		f.now = time.Date(2026, 12, 15, 0, 1, 0, 0, nutrition.Taipei)
+		if got := prSend(t, f, "最早那天"); got != dayTooOldMessage {
+			t.Errorf("reply = %q, want %q", got, dayTooOldMessage)
+		}
+		aiT3eWantNoWrites(t, f)
 	})
 
 	t.Run("two_dates", func(t *testing.T) {
