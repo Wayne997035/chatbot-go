@@ -139,8 +139,19 @@ func withProfileNote(ctx context.Context, text string) context.Context {
 	return context.WithValue(ctx, profileNoteKey{}, true)
 }
 
+// profileHandledKey [F1225-86] ctx 裡「身體資料已處理」旗標的 key.
+type profileHandledKey struct{}
+
+// withProfileHandled [F1225-86] 同一則已經另外處理身體資料（兩個都記），記餐或運動回覆不再附「沒有更新」.
+func withProfileHandled(ctx context.Context) context.Context {
+	return context.WithValue(ctx, profileHandledKey{}, true)
+}
+
 // profileNote [F1203-50] 回覆尾端要附的提醒；沒有旗標回空字串.
 func profileNote(ctx context.Context) string {
+	if done, _ := ctx.Value(profileHandledKey{}).(bool); done {
+		return ""
+	}
 	if on, _ := ctx.Value(profileNoteKey{}).(bool); on {
 		return profileNotUpdatedNote
 	}
@@ -236,22 +247,37 @@ func mixedProfileText(ctx context.Context, text, profileText string) string {
 	return kept.CanonicalText()
 }
 
-// askWorkoutOrProfile [F1203-56] 無狀態反問：什麼都不寫；按鈕把拆好的句子當一般訊息送回來，再走既有的規則解析與範圍檢查.
+// askWorkoutOrProfile [F1203-56] 反問：什麼都不寫；[F1225-84] m 非 nil（AI 路徑）時存狀態讓打字也選得到、問句加原句，nil = 無狀態.按鈕把拆好的句子當一般訊息送回來，再走既有的規則解析與範圍檢查.
 // 按鈕 text 是唯一由使用者原文衍生的字串：空的、超過 300 字、或解析不出運動／身體資料的那顆不出；兩顆都不出就請使用者分開傳.
-func (h *WebhookHandler) askWorkoutOrProfile(ctx context.Context, replyToken, workoutText, profileText string) bool {
+func (h *WebhookHandler) askWorkoutOrProfile(ctx context.Context, m *textMessage, replyToken, workoutText, profileText string) bool {
 	var items []models.QuickReplyItem
+	pending := &conversation.PendingIntentClarify{Kind: conversation.IntentClarifyMixed, Question: workoutOrProfileAskMessage}
+	add := func(cand, label, text string) {
+		items = append(items, models.MessageItem(label, text))
+		pending.Candidates = append(pending.Candidates, cand)
+		pending.Options = append(pending.Options, label)
+		pending.ButtonTexts = append(pending.ButtonTexts, text)
+	}
 	if p := fitness.Parse(workoutText); p.Activity != nil && p.HasAmount() && usableButtonText(workoutText) {
-		items = append(items, models.MessageItem(labelRecordWorkout, workoutText))
+		add(intent.LogWorkout, labelRecordWorkout, workoutText)
 	}
 	if _, ok := fitness.ParseProfile(profileText); ok && usableButtonText(profileText) {
-		items = append(items, models.MessageItem(labelUpdateProfile, profileText))
+		add(intent.UpdateProfile, labelUpdateProfile, profileText)
 	}
 	if len(items) == 0 {
 		_ = h.line.ReplyText(ctx, replyToken, workoutOrProfileSplitMessage)
 		return true
 	}
 	items = append(items, models.MessageItem("取消", keywordCancel))
-	_ = h.line.ReplyText(ctx, replyToken, workoutOrProfileAskMessage+sexHint(ctx), items...) // [F1208-99] 決策 cbf13ec3 H：混合句的性別一律不寫，反問卡附設定提示
+	question := workoutOrProfileAskMessage
+	if m != nil {
+		pending.Text = m.text
+		if h.saveAsk(ctx, m.userID, replyToken, pending) {
+			return true
+		}
+		question = askAbout(withAIStage(ctx), m.text, question)
+	}
+	_ = h.line.ReplyText(ctx, replyToken, question+sexHint(ctx), items...) // [F1208-99] 決策 cbf13ec3 H：混合句的性別一律不寫，反問卡附設定提示
 	return true
 }
 
@@ -274,7 +300,7 @@ func (h *WebhookHandler) handleWorkoutText(ctx context.Context, userID, text, re
 	}
 	// [F1203-56] 非重訓運動句加身體資料關鍵字（「跑步 30分鐘 體重 70」）：反問要記運動還是更新身體資料，什麼都不先寫.
 	if mixed {
-		return h.askWorkoutOrProfile(ctx, replyToken, workoutText, mixedProfileText(ctx, text, profileText))
+		return h.askWorkoutOrProfile(ctx, nil, replyToken, workoutText, mixedProfileText(ctx, text, profileText))
 	}
 	// [F1203-55] 體重等關鍵字加餐點（「我體重50公斤 午餐吃了牛肉麵」）：不在這裡寫身體資料，交給記餐步驟記餐點（回覆附提醒）.
 	if h.mealRoutable(text) {

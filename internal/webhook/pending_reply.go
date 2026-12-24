@@ -1,0 +1,333 @@
+package webhook
+
+import (
+	"chatbot-go/internal/conversation"
+	"chatbot-go/internal/fitness"
+	"chatbot-go/internal/intent"
+	"chatbot-go/internal/line"
+	"chatbot-go/internal/models"
+	"chatbot-go/internal/redact"
+	"context"
+	"log/slog"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+// [F1225-80] 反問之後使用者自己打字：同一次分類判斷「在回答」或「在講別的」，在回答就執行卡上選的項目.
+
+// 打字回答沒有執行任何項目時的固定句，不含使用者輸入.
+const (
+	pendingNotRecordedMessage = "好，這句先不記錄"
+	pendingOneAtATimeMessage  = "一次只能選一個，請把剛剛那句再傳一次"
+	expiredCardMessage        = "這張卡片過期了，請把剛剛那句再傳一次"
+)
+
+// staleCardLabels [F1225-89] 反問卡按鈕送出的字；四個通知指令除外（過期後照樣執行指令）.
+var staleCardLabels = buildStaleCardLabels()
+
+func buildStaleCardLabels() map[string]bool {
+	labels := map[string]bool{clarifyBoth: true, clarifyJustAsking: true}
+	for name, label := range intentClarifyLabels {
+		switch name {
+		case intent.WeatherWarningOn, intent.WeatherWarningOff, intent.QuakeOn, intent.QuakeOff:
+		default:
+			labels[label] = true
+		}
+	}
+	return labels
+}
+
+// stepStaleClarify [F1225-89] AI 未設定時不攔，行為照舊.
+func (h *WebhookHandler) stepStaleClarify(ctx context.Context, m *textMessage) bool {
+	if m.state != nil || h.intent == nil || !staleCardLabels[m.text] {
+		return false
+	}
+	_ = h.line.ReplyText(ctx, m.replyToken, expiredCardMessage)
+	return true
+}
+
+// pendingAsk [F1225-80] 剛剛那張反問卡：原句、問句、選項，加上卡片自己的狀態（intent 與 day 擇一）.
+type pendingAsk struct {
+	text, question string
+	options        []string
+	intent         *conversation.PendingIntentClarify
+	day            *conversation.PendingDayClarify
+}
+
+// expectAnswer [F1225-80] 讓這則訊息帶著反問內容去分類；舊狀態沒有選項或 AI 未設定時不帶.
+func (h *WebhookHandler) expectAnswer(m *textMessage, p *pendingAsk) {
+	if len(p.options) > 0 && h.intent != nil {
+		m.pending = p
+	}
+}
+
+// saveAsk [F1225-84] 存反問卡狀態（刪除資料守門、寫後複查）；回 true = 已回覆，呼叫端不得再出卡.
+// 存不了就照舊只出卡（按鈕照常，打字接不上）.
+func (h *WebhookHandler) saveAsk(ctx context.Context, userID, replyToken string, p *conversation.PendingIntentClarify) bool {
+	if h.blockedByErasure(ctx, userID, replyToken) {
+		return true
+	}
+	if !h.convManager.Available() {
+		return false
+	}
+	err := h.convManager.Set(ctx, userID, &conversation.State{Type: conversation.TypeIntentClarify, IntentClarify: p})
+	if h.guardAfterWrite(ctx, userID, replyToken, h.undoState(userID)) {
+		return true
+	}
+	if err != nil {
+		slog.Error("set clarify card state", "error", redact.Error(err))
+	}
+	return false
+}
+
+// runPendingAnswer [F1225-80] 分類器判定這句在回答反問：依選到的項目數執行；一定會回覆.
+func (h *WebhookHandler) runPendingAnswer(ctx context.Context, m *textMessage, d *intent.Decision) {
+	switch len(d.Pick) {
+	case 0:
+		h.answerWithoutPick(ctx, m, d)
+	case 1:
+		h.runPicked(ctx, m, d.Pick[0]-1, d.Add)
+	case 2:
+		h.runBothPicked(ctx, m, d.Pick, d.Add)
+	default:
+		h.replyOneAtATime(ctx, m)
+	}
+}
+
+func (h *WebhookHandler) replyOneAtATime(ctx context.Context, m *textMessage) {
+	_ = h.line.ReplyText(ctx, m.replyToken, pendingOneAtATimeMessage)
+}
+
+// answerWithoutPick [F1225-82] 在回答但沒選任何一項：讀類以併過的句子問答，其他回固定句、什麼都不寫.
+func (h *WebhookHandler) answerWithoutPick(ctx context.Context, m *textMessage, d *intent.Decision) {
+	if !isWriteIntent(d.Intent) && d.Intent != intent.None && d.Intent != intent.Chitchat {
+		h.answer(ctx, m.userID, mergedSentence(m.pending.text, m.text), m.replyToken, m.editTried)
+		return
+	}
+	msg := pendingNotRecordedMessage
+	if p := m.pending.intent; p != nil && p.Kind == conversation.IntentClarifyPick {
+		msg = editCancelledMessage
+	}
+	_ = h.line.ReplyText(ctx, m.replyToken, msg)
+}
+
+// runPicked [F1225-80] 執行選到的一項（i 從 0 起算）；超出選項範圍不執行任何事.
+func (h *WebhookHandler) runPicked(ctx context.Context, m *textMessage, i int, add bool) {
+	p := m.pending
+	if i < 0 || i >= len(p.options) {
+		h.replyOneAtATime(ctx, m)
+		return
+	}
+	text := p.text
+	if add {
+		text = mergedSentence(p.text, m.text)
+	}
+	if p.options[i] == clarifyJustAsking {
+		h.answer(ctx, m.userID, text, m.replyToken, m.editTried)
+		return
+	}
+	if m.pending.day != nil {
+		h.runPickedDay(ctx, m, i, text)
+		return
+	}
+	if p := m.pending.intent; p != nil && p.Kind == conversation.IntentClarifyMixed {
+		h.runPickedMixed(ctx, m, i)
+		return
+	} else if p != nil && p.Kind == conversation.IntentClarifyPick {
+		h.runPickedEdit(ctx, m, i)
+		return
+	}
+	h.runPickedCandidate(ctx, m, i, text)
+}
+
+// runPickedEdit [F1225-85] 候選卡：取出暫存後走與按鈕同一條，出確認卡；按確認才寫.
+func (h *WebhookHandler) runPickedEdit(ctx context.Context, m *textMessage, i int) {
+	if h.editStore == nil {
+		_ = h.line.ReplyText(ctx, m.replyToken, editUnavailableMessage)
+		return
+	}
+	p, err := h.editStore.Take(ctx, m.userID, m.pending.intent.Nonce, h.dailyNow())
+	if err != nil {
+		h.replyStoreErr(ctx, m.replyToken, "take", err, editExpiredMessage)
+		return
+	}
+	h.pickCandidate(ctx, m.userID, m.replyToken, i, p)
+}
+
+// runPickedMixed [F1225-84] 混合卡：以該選項按鈕送出的字當原句分派，忽略補充、不叫分類.
+func (h *WebhookHandler) runPickedMixed(ctx context.Context, m *textMessage, i int) {
+	p := m.pending.intent
+	if i >= len(p.Candidates) || i >= len(p.ButtonTexts) {
+		h.replyOneAtATime(ctx, m)
+		return
+	}
+	cand := p.Candidates[i]
+	picked := &conversation.PendingIntentClarify{Text: p.ButtonTexts[i], Candidates: p.Candidates}
+	run := func(c context.Context) bool { return h.routeClarified(c, m, picked, cand) }
+	if !h.replyQuoted(ctx, m, p.Text, run) {
+		_ = h.line.ReplyText(ctx, m.replyToken, declinedReply(cand))
+	}
+}
+
+// runPickedDay [F1225-83] 選到第 i 個日期；卡片跨過午夜後最舊那天可能已超出可補記範圍.
+func (h *WebhookHandler) runPickedDay(ctx context.Context, m *textMessage, i int, text string) {
+	p := m.pending.day
+	if i >= len(p.Days) {
+		h.replyOneAtATime(ctx, m)
+		return
+	}
+	if off, ok := fitness.DateOnlyAt(p.Days[i], h.dailyNow()); ok && off < -fitness.DayWindow {
+		_ = h.line.ReplyText(ctx, m.replyToken, dayTooOldMessage)
+		return
+	}
+	picked := *p
+	picked.Text = text
+	run := func(c context.Context) bool { return h.routeDayClarified(c, m, &picked, p.Days[i]) }
+	if !h.replyQuoted(ctx, m, p.Text, run) {
+		_ = h.line.ReplyText(ctx, m.replyToken, declinedReply(p.Intent))
+	}
+}
+
+// runPickedCandidate 通用反問卡的候選：身體資料一律只用原句解析.
+func (h *WebhookHandler) runPickedCandidate(ctx context.Context, m *textMessage, i int, text string) {
+	p := m.pending.intent
+	if p == nil || i >= len(p.Candidates) {
+		h.replyOneAtATime(ctx, m)
+		return
+	}
+	cand := p.Candidates[i]
+	picked := *p
+	if cand != intent.UpdateProfile {
+		picked.Text = text
+	}
+	run := func(c context.Context) bool { return h.routeClarified(c, m, &picked, cand) }
+	var done bool
+	if cand == intent.EditRecord { // 改紀錄回的是確認卡，不加引號.
+		done = run(ctx)
+	} else {
+		done = h.replyQuoted(ctx, m, p.Text, run)
+	}
+	if !done {
+		_ = h.line.ReplyText(ctx, m.replyToken, declinedReply(cand))
+	}
+}
+
+// runBothPicked [F1225-86] 選了兩項：兩項都是純記錄類才一起做（通用卡與混合卡）.
+func (h *WebhookHandler) runBothPicked(ctx context.Context, m *textMessage, pick []int, add bool) {
+	p := m.pending.intent
+	if p == nil || p.Kind == conversation.IntentClarifyPick {
+		h.replyOneAtATime(ctx, m)
+		return
+	}
+	names := make([]string, 0, len(pick))
+	for _, n := range pick {
+		if n < 1 || n > len(p.Candidates) || !writeVetoScope[p.Candidates[n-1]] {
+			h.replyOneAtATime(ctx, m)
+			return
+		}
+		names = append(names, p.Candidates[n-1])
+	}
+	both := *p
+	if add && p.Kind == "" { // 身體資料仍只用原句；混合卡忽略補充.
+		merged := mergedSentence(p.Text, m.text)
+		both.ButtonTexts = make([]string, len(p.Candidates))
+		for i, c := range p.Candidates {
+			both.ButtonTexts[i] = merged
+			if c == intent.UpdateProfile {
+				both.ButtonTexts[i] = p.Text
+			}
+		}
+	}
+	h.replyQuoted(ctx, m, p.Text, func(c context.Context) bool {
+		h.recordBoth(c, m, &both, names)
+		return true
+	})
+}
+
+// recordBoth [F1225-86] 兩項都做、合成一次回覆：身體資料先，其他依卡上順序；某一項做不到就換成它的固定句.
+// 快速回覆掛在最後一則，取記餐那段原本的；沒有記餐段才取最後一段的.
+// 每項的原句取 ButtonTexts 的對應位置，沒有就用 p.Text.
+func (h *WebhookHandler) recordBoth(ctx context.Context, m *textMessage, p *conversation.PendingIntentClarify, names []string) {
+	ordered := slices.Clone(p.Candidates)
+	ordered = slices.DeleteFunc(ordered, func(c string) bool { return !slices.Contains(names, c) })
+	slices.SortStableFunc(ordered, func(a, b string) int { return profileRank(a) - profileRank(b) })
+	var out []any
+	var mealQR, lastQR *models.QuickReply
+	hasMeal := false
+	for _, name := range ordered {
+		one := *p
+		if i := slices.Index(p.Candidates, name); i < len(p.ButtonTexts) {
+			one.Text = p.ButtonTexts[i]
+		}
+		cctx, rc := line.WithReplyCapture(ctx)
+		done := h.routeClarified(cctx, m, &one, name)
+		msgs := rc.Messages()
+		if !done {
+			msgs = []any{models.NewText(declinedReply(name))}
+		}
+		if done && name == intent.UpdateProfile {
+			ctx = withProfileHandled(ctx)
+		}
+		for _, msg := range msgs {
+			lastQR = quickReplyOf(msg)
+			out = append(out, withQuickReply(msg, nil))
+		}
+		if name == intent.LogMeal && len(msgs) > 0 {
+			mealQR, hasMeal = quickReplyOf(msgs[len(msgs)-1]), true
+		}
+	}
+	if len(out) == 0 {
+		return
+	}
+	out = out[:min(len(out), alsoAskMaxMessages)]
+	if hasMeal {
+		lastQR = mealQR
+	}
+	out[len(out)-1] = withQuickReply(out[len(out)-1], lastQR)
+	_ = h.line.Reply(ctx, m.replyToken, out...)
+}
+
+// profileRank 身體資料排第一.
+func profileRank(name string) int {
+	if name == intent.UpdateProfile {
+		return 0
+	}
+	return 1
+}
+
+// mergedSentence [F1225-80] 「原句（補充：回答）」；超過輸入上限時截原句的尾巴.
+func mergedSentence(original, answer string) string {
+	suffix := "（補充：" + answer + "）"
+	keep := max(maxInputRunes-utf8.RuneCountInString(suffix), 0)
+	return truncateRunes(truncateRunes(original, keep)+suffix, maxInputRunes)
+}
+
+// replyQuoted [F1225-80] 收下 run 的回覆，第一則文字前面加上原句引號，再一次回覆；run 回 false 表示沒處理.
+func (h *WebhookHandler) replyQuoted(ctx context.Context, m *textMessage, original string, run func(context.Context) bool) bool {
+	cctx, rc := line.WithReplyCapture(ctx)
+	if !run(cctx) {
+		return false
+	}
+	if msgs := quoteFirst(rc.Messages(), askAbout(withAIStage(ctx), original, "")); len(msgs) > 0 {
+		_ = h.line.Reply(ctx, m.replyToken, msgs...)
+	}
+	return true
+}
+
+// quoteFirst 第一則是文字就在前面加一行引號，否則在最前面插一則；總數不超過一次回覆的上限.
+func quoteFirst(msgs []any, quote string) []any {
+	if len(msgs) == 0 || quote == "" {
+		return msgs
+	}
+	if first, ok := msgs[0].(models.TextMessage); ok {
+		if strings.HasPrefix(first.Text, quote) { // 追問句自己已經引用原句.
+			return msgs
+		}
+		first.Text = quote + "\n" + first.Text
+		msgs[0] = first
+		return msgs
+	}
+	msgs = append([]any{models.NewText(quote)}, msgs...)
+	return msgs[:min(len(msgs), alsoAskMaxMessages)]
+}

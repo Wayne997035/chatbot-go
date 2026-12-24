@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"chatbot-go/internal/assistant/recordedit"
+	"chatbot-go/internal/conversation"
 	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/models"
 	"chatbot-go/internal/nutrition"
@@ -20,7 +21,7 @@ import (
 // postback data 只帶一次性 nonce，不帶紀錄 ID 或數值，紀錄 ID 一律來自伺服端暫存.
 
 // handlePostback [F33-19] 處理 postback 事件. 沒有啟用修改功能、data 不是本系統的格式 → 靜默忽略（不回覆、不 panic）.
-// 不呼叫 saveUser（沒有新資料）、不動對話狀態.
+// 不呼叫 saveUser（沒有新資料）；對話狀態只清掉改紀錄候選卡那一種 [F1225-85].
 func (h *WebhookHandler) handlePostback(ctx context.Context, event *models.Event) {
 	if h.editStore == nil {
 		return
@@ -31,6 +32,7 @@ func (h *WebhookHandler) handlePostback(ctx context.Context, event *models.Event
 		return
 	}
 	userID, replyToken := event.Source.UserID, event.ReplyToken
+	h.clearPickState(ctx, userID)
 	// Take 原子「取出並刪除」= 單次使用；亂 nonce 回 ErrNotFound 且不動有效提議（儲存層保證）.
 	p, err := h.editStore.Take(ctx, userID, pb.Nonce, h.dailyNow())
 	if err != nil {
@@ -54,6 +56,18 @@ func (h *WebhookHandler) handlePostback(ctx context.Context, event *models.Event
 		h.confirmEdit(ctx, userID, replyToken, p.Proposal)
 	case recordedit.ActionPick:
 		h.pickCandidate(ctx, userID, replyToken, pb.Index, p)
+	}
+}
+
+// clearPickState [F1225-85] 按了本系統的按鈕後，打字不再接到那張候選卡.
+func (h *WebhookHandler) clearPickState(ctx context.Context, userID string) {
+	st, err := h.convManager.Get(ctx, userID)
+	if err != nil {
+		slog.Warn("record edit read conversation state", "error", redact.Error(err))
+		return
+	}
+	if st != nil && st.Type == conversation.TypeIntentClarify && st.IntentClarify != nil && st.IntentClarify.Kind == conversation.IntentClarifyPick {
+		h.clearState(ctx, userID)
 	}
 }
 

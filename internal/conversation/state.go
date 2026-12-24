@@ -94,12 +94,28 @@ type PendingStrength struct {
 	Text string `json:"text"`
 }
 
+// [F1225-80] PendingIntentClarify.Kind 的值；空字串 = 通用反問卡.
+const (
+	// IntentClarifyMixed 「記成運動 / 更新身體資料」混合句卡.
+	IntentClarifyMixed = "mixed"
+	// IntentClarifyPick 改紀錄的候選卡.
+	IntentClarifyPick = "pick"
+)
+
 // PendingIntentClarify [F1204-19] 反問卡待回時的原句與候選意圖（只存在狀態後端，不進 log）.
 // Args 只在原決策的意圖本身是寫入候選（Candidates[0]）時存，點到另一個候選時不帶.
 type PendingIntentClarify struct {
 	Text       string            `json:"text"`
 	Candidates []string          `json:"candidates"`
 	Args       map[string]string `json:"args,omitempty"`
+	// [F1225-80] 以下給打字回答用；舊狀態缺欄位時按鈕照舊，只是打字接不上.
+	Kind     string   `json:"kind,omitempty"`
+	Question string   `json:"question,omitempty"`
+	Options  []string `json:"options,omitempty"`
+	// ButtonTexts 混合卡各選項按鈕送出的字.
+	ButtonTexts []string `json:"buttonTexts,omitempty"`
+	// Nonce 改紀錄候選卡的暫存代號.
+	Nonce string `json:"nonce,omitempty"`
 }
 
 // PendingDayClarify [F1214-18] 「是哪一天？」反問卡待回時的原句與意圖（只存在狀態後端，不進 log）.
@@ -107,6 +123,10 @@ type PendingIntentClarify struct {
 type PendingDayClarify struct {
 	Text   string `json:"text"`
 	Intent string `json:"intent"`
+	// [F1225-83] 打字回答用：問句、卡上各選項、各選項對應的日期字（「12/10」）.
+	Question string   `json:"question,omitempty"`
+	Options  []string `json:"options,omitempty"`
+	Days     []string `json:"days,omitempty"`
 }
 
 // State 對話狀態.

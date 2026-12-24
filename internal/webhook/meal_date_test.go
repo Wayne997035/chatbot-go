@@ -151,7 +151,7 @@ func TestMealVagueAsksDay(t *testing.T) {
 			f := newMealDateIntentFixture(t, oneMealAnswer("dinner", 0))
 			user := fmt.Sprintf("U-vague-%d", i)
 			reply := f.sayAs(t, user, text)
-			if reply != dayClarifyPrompt || len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 {
+			if reply != "「"+text+"」"+dayClarifyPrompt || len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 {
 				t.Errorf("reply = %q, meals = %d, AI calls = %d, want 是哪一天？, 0, 0", reply, len(f.meals.Items), len(f.ai.reqs))
 			}
 			st := f.stateOf(t, user)
@@ -171,7 +171,7 @@ func TestMealDayClarifyPickWritesThatDay(t *testing.T) {
 	if len(f.meals.Items) != 1 || dayOfMeal(&f.meals.Items[0]) != "2026-12-12" {
 		t.Fatalf("meals = %+v, want 1 record on 12/12; reply %q", f.meals.Items, reply)
 	}
-	if reply == dayClarifyPrompt {
+	if prUnquoted(reply) == dayClarifyPrompt {
 		t.Error("asked the day a second time")
 	}
 	if st := f.stateOf(t, "U1"); st != nil && st.Type == conversation.TypeDayClarify {
@@ -341,7 +341,7 @@ func TestMealStandardPhrasesOverrideAI(t *testing.T) {
 	t.Run("前些週吃了火鍋 asks, AI not called", func(t *testing.T) {
 		f := newMealDateIntentFixture(t, oneMealAnswer("dinner", 0))
 		reply := f.sayAs(t, "U-std-card", "前些週吃了火鍋")
-		if reply != dayClarifyPrompt || len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 {
+		if reply != "「前些週吃了火鍋」"+dayClarifyPrompt || len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 {
 			t.Errorf("reply = %q, meals = %d, AI calls = %d, want the card, 0, 0", reply, len(f.meals.Items), len(f.ai.reqs))
 		}
 	})

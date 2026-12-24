@@ -128,7 +128,7 @@ func TestDayClarifyUserTypesInstead(t *testing.T) {
 			if len(f.workouts.Items) != 1 || taipeiDay(&f.workouts.Items[0]) != c.day {
 				t.Fatalf("workouts = %+v, want 1 workout on %s", f.workouts.Items, c.day)
 			}
-			if text, _ := lastMessage(t, f.api)["text"].(string); len(f.api.replies) != before+1 || text == "是哪一天？" {
+			if text, _ := lastMessage(t, f.api)["text"].(string); len(f.api.replies) != before+1 || prUnquoted(text) == "是哪一天？" {
 				t.Errorf("replies = %d (before %d), want exactly one more and no second card", len(f.api.replies), before)
 			}
 			if f.cls.count() != 0 {
@@ -215,7 +215,7 @@ func TestDayClarifyBadFormatHint(t *testing.T) {
 	if len(f.workouts.Items) != 0 {
 		t.Fatalf("workouts = %+v, want 0 before a day is picked", f.workouts.Items)
 	}
-	if text, _ := lastMessage(t, f.api)["text"].(string); text != "是哪一天？日期請寫成 12/10 這樣" {
+	if text, _ := lastMessage(t, f.api)["text"].(string); text != "「12-10 跑步30分鐘」是哪一天？日期請寫成 12/10 這樣" {
 		t.Fatalf("card text = %q, want the bad-format hint", text)
 	}
 	if texts := quickReplyTexts(t, f.api); len(texts) != 13 || texts[0] != "12/14" || texts[12] != "取消" {
@@ -242,7 +242,7 @@ func TestDayClarifyBareDayNumberHint(t *testing.T) {
 	if len(f.workouts.Items) != 0 {
 		t.Fatalf("workouts = %+v, want 0 before a day is picked", f.workouts.Items)
 	}
-	if text, _ := lastMessage(t, f.api)["text"].(string); text != "是哪一天？" {
+	if text, _ := lastMessage(t, f.api)["text"].(string); text != "「10號跑步30分鐘」是哪一天？" {
 		t.Fatalf("card text = %q, want the plain question (no bad-format hint)", text)
 	}
 	if texts := quickReplyTexts(t, f.api); len(texts) == 0 || texts[0] != "12/13" {
@@ -263,7 +263,7 @@ func dayCardCount(api *lineAPI) int {
 			continue
 		}
 		m, _ := msgs[0].(map[string]any)
-		if text, _ := m["text"].(string); strings.HasPrefix(text, dayClarifyPrompt) {
+		if text, _ := m["text"].(string); strings.HasPrefix(prUnquoted(text), dayClarifyPrompt) {
 			n++
 		}
 	}
@@ -353,7 +353,7 @@ func TestDayClarifyPickNeverReasks(t *testing.T) {
 				if len(f.meals.Items) != 1 || dayOfMeal(&f.meals.Items[0]) != tt.wantDay {
 					t.Fatalf("meals = %+v, want 1 on %s; reply %q", f.meals.Items, tt.wantDay, reply)
 				}
-				if strings.HasPrefix(reply, dayClarifyPrompt) || reply == mealDayConflictMessage {
+				if strings.HasPrefix(prUnquoted(reply), dayClarifyPrompt) || reply == mealDayConflictMessage {
 					t.Errorf("reply = %q, want a record confirmation, no second card", reply)
 				}
 			})
@@ -373,7 +373,7 @@ func TestDayClarifyPickNeverReasks(t *testing.T) {
 			t.Fatalf("cards = %d after the sets answer, want 1 (reply %q)", got, lastReplyText(t, f.api))
 		}
 		reply := f.send(t, "12/12")
-		if strings.HasPrefix(reply, dayClarifyPrompt) {
+		if strings.HasPrefix(prUnquoted(reply), dayClarifyPrompt) {
 			t.Fatalf("reply = %q, want the record confirmation, not a second card", reply)
 		}
 		w := f.oneWorkout(t)

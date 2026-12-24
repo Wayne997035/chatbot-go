@@ -22,10 +22,10 @@ const (
 )
 
 // aiT3eWantCard 斷言最後一則回覆是反問卡：提示句 + 快速回覆標籤恰為 labels（順序一致）.
-func aiT3eWantCard(t *testing.T, f *aiT3eFix, labels ...string) {
+func aiT3eWantCard(t *testing.T, f *aiT3eFix, sentence string, labels ...string) {
 	t.Helper()
-	if text, _ := lastMessage(t, f.api)["text"].(string); text != aiT3eCardPrompt {
-		t.Errorf("card text = %q, want %q", text, aiT3eCardPrompt)
+	if text, _ := lastMessage(t, f.api)["text"].(string); text != prQuoted(sentence, aiT3eCardPrompt) {
+		t.Errorf("card text = %q, want %q", text, prQuoted(sentence, aiT3eCardPrompt))
 	}
 	if got := quickReplyTexts(t, f.api); !slices.Equal(got, labels) {
 		t.Errorf("quick replies = %v, want %v", got, labels)
@@ -83,7 +83,7 @@ func TestLowConfidenceClarify(t *testing.T) {
 		meal, workout := aiT3eSpy(t, intent.LogMeal, true), aiT3eSpy(t, intent.LogWorkout, true)
 		f := newAiT3eFix(t, aiT3eLow(intent.LogMeal, intent.LogWorkout))
 		f.say(t, d7Text)
-		aiT3eWantCard(t, f, "記成一餐", "記成運動", aiT3eCancel)
+		aiT3eWantCard(t, f, d7Text, "記成一餐", "記成運動", aiT3eCancel)
 		aiT3eWantNoWrites(t, f)
 		aiT3eWantState(t, f, d7Text, intent.LogMeal, intent.LogWorkout)
 		if len(f.qa.asked) != 0 || f.cls.count() != 1 || meal.n() != 0 || workout.n() != 0 {
@@ -94,7 +94,7 @@ func TestLowConfidenceClarify(t *testing.T) {
 	t.Run("w44_workout_or_profile_card", func(t *testing.T) {
 		f := newAiT3eFix(t, aiT3eLow(intent.LogWorkout, intent.UpdateProfile))
 		f.say(t, w44Text)
-		aiT3eWantCard(t, f, "記成運動", "更新身體資料", aiT3eCancel)
+		aiT3eWantCard(t, f, w44Text, "記成運動", "更新身體資料", aiT3eCancel)
 		aiT3eWantNoWrites(t, f)
 		aiT3eWantState(t, f, w44Text, intent.LogWorkout, intent.UpdateProfile)
 	})
@@ -102,7 +102,7 @@ func TestLowConfidenceClarify(t *testing.T) {
 	t.Run("one_write_candidate_card", func(t *testing.T) {
 		f := newAiT3eFix(t, aiT3eLow(intent.Chitchat, intent.UpdateProfile))
 		f.say(t, oneText)
-		aiT3eWantCard(t, f, "更新身體資料", aiT3eAskOnly, aiT3eCancel)
+		aiT3eWantCard(t, f, oneText, "更新身體資料", aiT3eAskOnly, aiT3eCancel)
 		aiT3eWantNoWrites(t, f)
 		aiT3eWantState(t, f, oneText, intent.UpdateProfile)
 	})
@@ -148,7 +148,7 @@ func TestLowConfidenceClarify(t *testing.T) {
 		}
 	})
 
-	t.Run("clarified_route_declined_answers_original", func(t *testing.T) {
+	t.Run("clarified_route_declined_replies_fixed_sentence", func(t *testing.T) {
 		const text = "午餐吃了"
 		spy := aiT3eSpy(t, intent.LogMeal, false)
 		f := newAiT3eFix(t, aiT3eHigh(intent.LogMeal))
@@ -157,8 +157,8 @@ func TestLowConfidenceClarify(t *testing.T) {
 		if spy.n() != 1 || spy.texts[0] != text {
 			t.Errorf("log_meal route calls = %d texts = %q, want 1 with the original text", spy.n(), spy.texts)
 		}
-		if len(f.qa.asked) != 1 || !strings.Contains(f.qa.asked[0], text) {
-			t.Errorf("qa asked = %q, want 1 question with the original text", f.qa.asked)
+		if got := lastMessage(t, f.api)["text"]; got != prNoMeal || len(f.qa.asked) != 0 {
+			t.Errorf("reply = %q qa asked = %q, want %q and no question", got, f.qa.asked, prNoMeal)
 		}
 		if f.cls.count() != 0 || len(f.meals.Items) != 0 || len(f.api.replies) != 1 {
 			t.Errorf("classifier=%d meals=%d replies=%d, want 0/0/1 (a declined tap must not leak the button text downstream)", f.cls.count(), len(f.meals.Items), len(f.api.replies))
@@ -182,8 +182,8 @@ func TestLowConfidenceClarify(t *testing.T) {
 		if got := f.planner.calls.Load(); got != 1 {
 			t.Fatalf("planner calls = %d, want 1", got)
 		}
-		if len(f.qa.asked) != 1 || !strings.Contains(f.qa.asked[0], aiT3eNote1) || !strings.Contains(f.qa.asked[0], aiT3eNote2) {
-			t.Fatalf("QA prompt must carry the system note after the planner tried: %q", f.qa.asked)
+		if got := lastMessage(t, f.api)["text"]; got != editInvalidMessage || len(f.qa.asked) != 0 {
+			t.Fatalf("reply = %q qa asked = %q, want %q and no question", got, f.qa.asked, editInvalidMessage)
 		}
 		if c.count() != 0 || f.buttonData(t, "ok") != "" {
 			t.Errorf("classifier=%d card=%q, want 0 / no card", c.count(), f.buttonData(t, "ok"))
@@ -226,8 +226,8 @@ func TestLowConfidenceClarify(t *testing.T) {
 		if c.count() != 1 || f.planner.calls.Load() != 1 {
 			t.Errorf("classifier=%d planner=%d, want 1/1", c.count(), f.planner.calls.Load())
 		}
-		if len(f.qa.asked) != 1 || !strings.Contains(f.qa.asked[0], aiT3eNote1) || !strings.Contains(f.qa.asked[0], aiT3eNote2) {
-			t.Fatalf("QA prompt = %q, want both note literals (the planner tried without a card)", f.qa.asked)
+		if got := lastMessage(t, f.api)["text"]; got != editInvalidMessage || len(f.qa.asked) != 0 {
+			t.Fatalf("reply = %q qa asked = %q, want %q and no question", got, f.qa.asked, editInvalidMessage)
 		}
 		if strings.Contains(f.api.lastReply(t), "postback") {
 			t.Errorf("no confirm card expected: %s", f.api.lastReply(t))
@@ -287,8 +287,11 @@ func TestLowConfidenceClarify(t *testing.T) {
 			t.Fatal("premise: the button text must not be a fixed command")
 		}
 		f.tapButton("記成運動")
-		if f.cls.count() != 2 || spy.n() != 0 {
-			t.Errorf("classifier=%d log_workout spy=%d, want 2/0 (an expired card is a new message)", f.cls.count(), spy.n())
+		if f.cls.count() != 1 || spy.n() != 0 {
+			t.Errorf("classifier=%d log_workout spy=%d, want 1/0 (an expired card label is not classified)", f.cls.count(), spy.n())
+		}
+		if got := lastMessage(t, f.api)["text"]; got != prExpired {
+			t.Errorf("reply = %q, want %q", got, prExpired)
 		}
 	})
 
@@ -355,7 +358,7 @@ func TestLowConfidenceClarify(t *testing.T) {
 		low.Args = map[string]string{"weight_kg": "65"}
 		f := newAiT3eFix(t, low)
 		f.say(t, oneText)
-		aiT3eWantCard(t, f, "更新身體資料", aiT3eAskOnly, aiT3eCancel)
+		aiT3eWantCard(t, f, oneText, "更新身體資料", aiT3eAskOnly, aiT3eCancel)
 		f.tapButton("更新身體資料")
 		if spy.n() != 1 || spy.decisions[0].Args["weight_kg"] != "65" {
 			t.Fatalf("update_profile route calls = %d decisions = %+v, want 1 with weight_kg=65", spy.n(), spy.decisions)
@@ -384,7 +387,7 @@ func TestWriteVetoNarrowWords(t *testing.T) {
 				spy := aiT3eSpy(t, intent.LogMeal, true)
 				f := newAiT3eFix(t, aiT3eHigh(intent.LogMeal))
 				f.say(t, "午餐吃了牛肉麵 "+w)
-				aiT3eWantCard(t, f, "記成一餐", aiT3eAskOnly, aiT3eCancel)
+				aiT3eWantCard(t, f, "午餐吃了牛肉麵 "+w, "記成一餐", aiT3eAskOnly, aiT3eCancel)
 				if spy.n() != 0 {
 					t.Errorf("log_meal route calls = %d, want 0", spy.n())
 				}
@@ -395,7 +398,7 @@ func TestWriteVetoNarrowWords(t *testing.T) {
 			spy := aiT3eSpy(t, intent.LogMeal, true)
 			f := newAiT3eFix(t, aiT3eHigh(intent.LogMeal))
 			f.say(t, example)
-			aiT3eWantCard(t, f, "記成一餐", aiT3eAskOnly, aiT3eCancel)
+			aiT3eWantCard(t, f, example, "記成一餐", aiT3eAskOnly, aiT3eCancel)
 			if spy.n() != 0 {
 				t.Errorf("log_meal route calls = %d, want 0", spy.n())
 			}
@@ -433,7 +436,7 @@ func TestWriteVetoNarrowWords(t *testing.T) {
 		d.Args = map[string]string{"weight_kg": "70"}
 		f := newAiT3eFix(t, d)
 		f.say(t, "體重70是不是太重")
-		aiT3eWantCard(t, f, "更新身體資料", aiT3eAskOnly, aiT3eCancel)
+		aiT3eWantCard(t, f, "體重70是不是太重", "更新身體資料", aiT3eAskOnly, aiT3eCancel)
 		if spy.n() != 0 {
 			t.Errorf("update_profile route calls = %d, want 0", spy.n())
 		}
@@ -446,7 +449,7 @@ func TestWriteVetoNarrowWords(t *testing.T) {
 		d.Args = map[string]string{"weight_kg": "70"}
 		f := newAiT3eFix(t, d)
 		f.say(t, "體重70﹖")
-		aiT3eWantCard(t, f, "更新身體資料", aiT3eAskOnly, aiT3eCancel)
+		aiT3eWantCard(t, f, "體重70﹖", "更新身體資料", aiT3eAskOnly, aiT3eCancel)
 		if spy.n() != 0 {
 			t.Errorf("update_profile route calls = %d, want 0", spy.n())
 		}
@@ -470,7 +473,7 @@ func TestWriteVetoNarrowWords(t *testing.T) {
 			d.Args = map[string]string{"weight_kg": "70"}
 			f := newAiT3eFix(t, d)
 			f.say(t, tc.text)
-			aiT3eWantCard(t, f, "更新身體資料", aiT3eAskOnly, aiT3eCancel)
+			aiT3eWantCard(t, f, tc.text, "更新身體資料", aiT3eAskOnly, aiT3eCancel)
 			if spy.n() != 0 {
 				t.Errorf("update_profile route calls = %d, want 0", spy.n())
 			}
@@ -512,7 +515,7 @@ func TestWriteVetoNarrowWords(t *testing.T) {
 				spy := aiT3eSpy(t, r.intentName, true)
 				f := newAiT3eFix(t, aiT3eHigh(r.intentName))
 				f.say(t, r.text)
-				aiT3eWantCard(t, f, r.label, aiT3eAskOnly, aiT3eCancel)
+				aiT3eWantCard(t, f, r.text, r.label, aiT3eAskOnly, aiT3eCancel)
 				if spy.n() != 0 {
 					t.Errorf("%s route calls = %d, want 0", r.intentName, spy.n())
 				}

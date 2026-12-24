@@ -1,0 +1,662 @@
+package webhook
+
+import (
+	"chatbot-go/internal/assistant/recordedit"
+	"chatbot-go/internal/conversation"
+	"chatbot-go/internal/intent"
+	"context"
+	"errors"
+	"log/slog"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// [F1225-80] 反問之後使用者自己打字的測試；夾具重用 ai_t3e_route_test.go，期望字串照規格逐字寫.
+
+const (
+	prNotRecorded = "好，這句先不記錄"
+	prOneAtATime  = "一次只能選一個，請把剛剛那句再傳一次"
+	prExpired     = "這張卡片過期了，請把剛剛那句再傳一次"
+	prNoMeal      = "這句我記不成一餐，請直接傳吃了什麼，例如「午餐吃了牛肉麵」"
+	prNoWorkout   = "這句我記不成運動，請直接打例如「跑步 30分鐘」"
+	prMixed       = "跑步 30分鐘 身高 175 30歲"
+	prMealBody    = "我體重50公斤 午餐吃了牛肉麵"
+)
+
+// prAnswer 分類器回「這句在回答剛才的反問」.
+func prAnswer(name string, add bool, pick ...int) *intent.Decision {
+	return &intent.Decision{
+		Intent: name, Confidence: intent.ConfidenceHigh, Args: map[string]string{},
+		Reply: intent.ReplyAnswer, Pick: pick, Add: add,
+	}
+}
+
+// prCard 先用 card 這個判定出反問卡，再把分類器換成 next.
+func prCard(t *testing.T, text string, card, next *intent.Decision) *aiT3eFix {
+	t.Helper()
+	f := newAiT3eFix(t, card)
+	f.say(t, text)
+	if st := aiT3eState(t, f.h); st == nil {
+		t.Fatalf("premise: %q produced no clarify card: %s", text, f.api.lastReply(t))
+	}
+	f.setDecision(next)
+	return f
+}
+
+// prSend 送一則訊息並要求恰一次 Reply，回傳第一則文字.
+func prSend(t *testing.T, f *aiT3eFix, text string) string {
+	t.Helper()
+	before := len(f.api.replies)
+	f.tapButton(text)
+	if got := len(f.api.replies) - before; got != 1 {
+		t.Fatalf("replies to %q = %d, want 1", text, got)
+	}
+	s, _ := lastMessage(t, f.api)["text"].(string)
+	return s
+}
+
+// prAllTexts 最後一次 Reply 的全部文字.
+func prAllTexts(f *aiT3eFix) string {
+	msgs, _ := f.api.replies[len(f.api.replies)-1]["messages"].([]any)
+	var out []string
+	for _, m := range msgs {
+		s, _ := m.(map[string]any)["text"].(string)
+		out = append(out, s)
+	}
+	return strings.Join(out, "\n")
+}
+
+// prLastQuick 最後一次 Reply 的最後一則訊息的快速回覆文字.
+func prLastQuick(f *aiT3eFix) []string {
+	msgs, _ := f.api.replies[len(f.api.replies)-1]["messages"].([]any)
+	qr, _ := msgs[len(msgs)-1].(map[string]any)["quickReply"].(map[string]any)
+	items, _ := qr["items"].([]any)
+	var out []string
+	for _, it := range items {
+		action, _ := it.(map[string]any)["action"].(map[string]any)
+		s, _ := action["text"].(string)
+		out = append(out, s)
+	}
+	return out
+}
+
+// prQuoted 走 AI 路徑的卡片文字：原句（超過 20 字截斷加「…」）加問句.
+func prQuoted(sentence, question string) string {
+	if rs := []rune(sentence); len(rs) > 20 {
+		sentence = string(rs[:20]) + "…"
+	}
+	return "「" + sentence + "」" + question
+}
+
+// prUnquoted 拿掉開頭的原句引號，用來判斷後面是哪一句問句.
+func prUnquoted(text string) string {
+	if strings.HasPrefix(text, "「") {
+		if _, rest, ok := strings.Cut(text, "」"); ok {
+			return rest
+		}
+	}
+	return text
+}
+
+func prLogs(t *testing.T) *strings.Builder {
+	t.Helper()
+	buf := &strings.Builder{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return buf
+}
+
+// TestPendingReplyPicksCandidate [F1225-80] 打字回答在同一次分類就執行所選候選、回覆帶原句.
+func TestPendingReplyPicksCandidate(t *testing.T) {
+	t.Run("second_option_writes_with_quote", func(t *testing.T) {
+		logs := prLogs(t)
+		f := prCard(t, "跑步 30分鐘", aiT3eLow(intent.LogMeal, intent.LogWorkout), prAnswer(intent.LogWorkout, false, 2))
+		got := prSend(t, f, "記第二個")
+		if f.cls.count() != 2 {
+			t.Errorf("classifier calls = %d, want 2 (one per message)", f.cls.count())
+		}
+		h := f.cls.hints[1].Pending
+		if h == nil {
+			t.Fatalf("hints.Pending = nil, want the sentence, question and options")
+		}
+		if h.Text != "跑步 30分鐘" || h.Question != "我不太確定你的意思，要我做哪一個？" || !slices.Equal(h.Options, []string{"記成一餐", "記成運動"}) {
+			t.Errorf("hints.Pending = %+v", h)
+		}
+		if len(f.workouts.Items) != 1 || len(f.meals.Items) != 0 {
+			t.Errorf("writes: workouts=%d meals=%d, want 1/0", len(f.workouts.Items), len(f.meals.Items))
+		}
+		if !strings.HasPrefix(got, "「跑步 30分鐘」\n") {
+			t.Errorf("reply = %q, want it to start with the quoted sentence", got)
+		}
+		aiT3eWantNoState(t, f)
+		if strings.Contains(logs.String(), "跑步 30分鐘") {
+			t.Errorf("the sentence leaked into the log: %s", logs.String())
+		}
+	})
+
+	t.Run("add_merges_the_supplement", func(t *testing.T) {
+		spy := aiT3eSpy(t, intent.LogMeal, true)
+		f := prCard(t, "午餐吃了牛肉麵", aiT3eLow(intent.LogMeal, intent.LogWorkout), prAnswer(intent.LogMeal, true, 1))
+		prSend(t, f, "記第一個 還有一杯豆漿")
+		if want := []string{"午餐吃了牛肉麵（補充：記第一個 還有一杯豆漿）"}; !slices.Equal(spy.texts, want) {
+			t.Errorf("route texts = %q, want %q", spy.texts, want)
+		}
+	})
+
+	t.Run("profile_uses_the_original_sentence", func(t *testing.T) {
+		spy := aiT3eSpy(t, intent.UpdateProfile, true)
+		f := prCard(t, "我最近瘦到 65公斤", aiT3eLow(intent.Chitchat, intent.UpdateProfile), prAnswer(intent.UpdateProfile, true, 1))
+		prSend(t, f, "更新 順便說我很開心")
+		if want := []string{"我最近瘦到 65公斤"}; !slices.Equal(spy.texts, want) {
+			t.Errorf("route texts = %q, want %q", spy.texts, want)
+		}
+	})
+
+	t.Run("long_answer_is_truncated", func(t *testing.T) {
+		spy := aiT3eSpy(t, intent.LogMeal, true)
+		f := prCard(t, "午餐吃了牛肉麵", aiT3eLow(intent.LogMeal, intent.LogWorkout), prAnswer(intent.LogMeal, true, 1))
+		prSend(t, f, strings.Repeat("豆", maxInputRunes))
+		if len(spy.texts) != 1 || len([]rune(spy.texts[0])) != maxInputRunes {
+			t.Errorf("route texts = %d entries, want 1 of %d runes", len(spy.texts), maxInputRunes)
+		}
+	})
+
+	t.Run("just_asking_goes_to_qa", func(t *testing.T) {
+		f := prCard(t, "我最近瘦到 65公斤", aiT3eLow(intent.Chitchat, intent.UpdateProfile), prAnswer(intent.AskQuestion, false, 2))
+		got := prSend(t, f, "我只是問一下")
+		if len(f.qa.asked) != 1 || !strings.Contains(f.qa.asked[0], "我最近瘦到 65公斤") || strings.HasPrefix(got, "「") {
+			t.Errorf("qa asked=%q reply=%q, want the original sentence asked and no quote", f.qa.asked, got)
+		}
+		aiT3eWantNoWrites(t, f)
+	})
+
+	t.Run("old_state_without_options_is_a_new_message", func(t *testing.T) {
+		f := newAiT3eFix(t, aiT3eHigh(intent.Chitchat))
+		aiT3eSetCard(t, f.h, "跑步 30分鐘", nil, intent.LogMeal, intent.LogWorkout)
+		prSend(t, f, "記第二個")
+		if f.cls.count() != 1 || f.cls.hints[0].Pending != nil {
+			t.Errorf("calls=%d hints=%+v, want 1 call without Pending", f.cls.count(), f.cls.hints)
+		}
+		aiT3eWantNoWrites(t, f)
+	})
+}
+
+// TestPendingReplyNewTopic [F1225-81] 新話題照一般流程；分類失敗照退路.
+func TestPendingReplyNewTopic(t *testing.T) {
+	t.Run("new_message_runs_the_normal_flow", func(t *testing.T) {
+		spy := aiT3eSpy(t, intent.WeatherQuery, true)
+		next := &intent.Decision{Intent: intent.WeatherQuery, Confidence: intent.ConfidenceHigh, Args: map[string]string{}, Reply: intent.ReplyNew, Pick: []int{1}}
+		f := prCard(t, "午餐吃了牛肉麵", aiT3eLow(intent.LogMeal, intent.LogWorkout), next)
+		got := prSend(t, f, "明天台北天氣")
+		aiT3eWantNoWrites(t, f)
+		if !slices.Equal(spy.texts, []string{"明天台北天氣"}) || f.cls.count() != 2 || got != aiT3eSpyMarker {
+			t.Errorf("route texts=%q calls=%d reply=%q, want the new sentence, 2 calls", spy.texts, f.cls.count(), got)
+		}
+		aiT3eWantNoState(t, f)
+	})
+
+	t.Run("classify_failure_uses_the_fallback", func(t *testing.T) {
+		f := prCard(t, "午餐吃了牛肉麵", aiT3eLow(intent.LogMeal, intent.LogWorkout), prAnswer(intent.LogMeal, false, 1))
+		f.cls.mu.Lock()
+		f.cls.err = errors.New("boom")
+		f.cls.mu.Unlock()
+		got := prSend(t, f, "記第一個")
+		aiT3eWantNoWrites(t, f)
+		if f.cls.count() != 2 || strings.HasPrefix(got, "「") {
+			t.Errorf("calls=%d reply=%q, want 2 calls and the plain fallback", f.cls.count(), got)
+		}
+		aiT3eWantNoState(t, f)
+	})
+}
+
+// TestPendingReplyNoPick [F1225-82] 在回答但沒選任何一項.
+func TestPendingReplyNoPick(t *testing.T) {
+	tests := []struct {
+		name, answer, intent, want string
+		qa                         int
+	}{
+		{"someone_elses_meal", "是我弟吃的", intent.LogMeal, prNotRecorded, 0},
+		{"chitchat", "哈哈好喔", intent.Chitchat, prNotRecorded, 0},
+		{"none", "嗯嗯那個", intent.None, prNotRecorded, 0},
+		{"read_intent_is_asked", "熱量很高嗎", intent.AskQuestion, "問答的回答", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := prCard(t, "午餐吃了牛肉麵", aiT3eLow(intent.LogMeal, intent.LogWorkout), prAnswer(tt.intent, false))
+			got := prSend(t, f, tt.answer)
+			aiT3eWantNoWrites(t, f)
+			if got != tt.want || len(f.qa.asked) != tt.qa {
+				t.Errorf("reply=%q qa=%d, want %q and %d", got, len(f.qa.asked), tt.want, tt.qa)
+			}
+			if tt.qa == 1 && !strings.Contains(f.qa.asked[0], "午餐吃了牛肉麵（補充：熱量很高嗎）") {
+				t.Errorf("qa asked = %q, want the merged sentence", f.qa.asked)
+			}
+		})
+	}
+
+	t.Run("two_picks_that_cannot_both_run", func(t *testing.T) {
+		f := prCard(t, "我最近瘦到 65公斤", aiT3eLow(intent.Chitchat, intent.UpdateProfile), prAnswer(intent.UpdateProfile, false, 1, 2))
+		if got := prSend(t, f, "兩個"); got != prOneAtATime {
+			t.Errorf("reply = %q, want %q", got, prOneAtATime)
+		}
+		aiT3eWantNoWrites(t, f)
+	})
+}
+
+// TestPendingReplyDayCard [F1225-83] 日期卡接得上不是純日期的打字.
+func TestPendingReplyDayCard(t *testing.T) {
+	card := func(t *testing.T) (*aiT3eFix, *conversation.PendingDayClarify) {
+		t.Helper()
+		f := prCard(t, "上週跑步 30分鐘", aiT3eHigh(intent.LogWorkout), prAnswer(intent.LogWorkout, false, 2))
+		st := aiT3eState(t, f.h)
+		if st.Type != conversation.TypeDayClarify || st.DayClarify == nil {
+			t.Fatalf("state = %+v, want day_clarify", st)
+		}
+		buttons := quickReplyTexts(t, f.api)
+		if !slices.Equal(st.DayClarify.Days, buttons[:len(buttons)-1]) || len(st.DayClarify.Options) != len(st.DayClarify.Days) {
+			t.Fatalf("state days=%q options=%q, want the buttons %q", st.DayClarify.Days, st.DayClarify.Options, buttons)
+		}
+		return f, st.DayClarify
+	}
+
+	t.Run("typed_sentence_picks_a_date", func(t *testing.T) {
+		f, p := card(t)
+		got := prSend(t, f, "應該是第二個那天吧")
+		if len(f.workouts.Items) != 1 {
+			t.Fatalf("workouts = %d, want 1: %q", len(f.workouts.Items), got)
+		}
+		if d := f.workouts.Items[0].DoneAt.In(f.now.Location()).Format("1/2"); d != p.Days[1] {
+			t.Errorf("done at %s, want %s", d, p.Days[1])
+		}
+		if !strings.HasPrefix(got, "「上週跑步 30分鐘」\n") || f.cls.count() != 2 {
+			t.Errorf("reply=%q calls=%d, want the quote and 2 calls", got, f.cls.count())
+		}
+	})
+
+	t.Run("two_dates", func(t *testing.T) {
+		f, _ := card(t)
+		f.setDecision(prAnswer(intent.LogWorkout, false, 1, 2))
+		if got := prSend(t, f, "前兩個都是"); got != prOneAtATime {
+			t.Errorf("reply = %q, want %q", got, prOneAtATime)
+		}
+		aiT3eWantNoWrites(t, f)
+	})
+}
+
+// TestPendingReplyMixedCard [F1225-84] 混合卡只在 AI 路徑存狀態.
+func TestPendingReplyMixedCard(t *testing.T) {
+	card := func(t *testing.T, next *intent.Decision) *aiT3eFix {
+		t.Helper()
+		f := prCard(t, prMixed, aiT3eHigh(intent.LogWorkout), next)
+		p := aiT3eState(t, f.h).IntentClarify
+		if p == nil || p.Kind != "mixed" || !slices.Equal(p.Options, []string{"記成運動", "更新身體資料"}) || len(p.ButtonTexts) != 2 {
+			t.Fatalf("state = %+v, want a mixed card with two options", p)
+		}
+		return f
+	}
+
+	t.Run("second_option", func(t *testing.T) {
+		f := card(t, prAnswer(intent.UpdateProfile, true, 2))
+		got := prSend(t, f, "第二個")
+		if len(f.workouts.Items) != 0 || f.profiles.Items["U1"].HeightCM != 175 {
+			t.Errorf("workouts=%d profile=%+v, want only the profile", len(f.workouts.Items), f.profiles.Items["U1"])
+		}
+		if !strings.HasPrefix(got, "「"+prMixed+"」\n") || f.cls.count() != 2 {
+			t.Errorf("reply=%q calls=%d", got, f.cls.count())
+		}
+	})
+
+	t.Run("first_option", func(t *testing.T) {
+		f := card(t, prAnswer(intent.LogWorkout, false, 1))
+		prSend(t, f, "第一個")
+		if len(f.workouts.Items) != 1 || len(f.profiles.Items) != 0 {
+			t.Errorf("writes: workouts=%d profiles=%d, want 1/0", len(f.workouts.Items), len(f.profiles.Items))
+		}
+	})
+
+	t.Run("button_text_is_still_a_new_message", func(t *testing.T) {
+		f := card(t, aiT3eHigh(intent.LogWorkout))
+		button := aiT3eState(t, f.h).IntentClarify.ButtonTexts[0]
+		got := prSend(t, f, button)
+		if f.cls.count() != 2 || f.cls.hints[1].Pending != nil || len(f.workouts.Items) != 1 || strings.HasPrefix(got, "「") {
+			t.Errorf("calls=%d workouts=%d reply=%q, want the button handled as before", f.cls.count(), len(f.workouts.Items), got)
+		}
+	})
+
+	t.Run("cancel", func(t *testing.T) {
+		f := card(t, aiT3eHigh(intent.Chitchat))
+		if got := prSend(t, f, "取消"); got != "已取消" {
+			t.Errorf("reply = %q, want 已取消", got)
+		}
+		aiT3eWantNoWrites(t, f)
+	})
+
+	t.Run("fallback_path_keeps_no_state", func(t *testing.T) {
+		f := newAiT3eFix(t, aiT3eHigh(intent.LogWorkout))
+		f.cls.err = errors.New("boom")
+		f.say(t, prMixed)
+		if got := quickReplyTexts(t, f.api); len(got) != 3 {
+			t.Fatalf("premise: mixed card buttons = %q", got)
+		}
+		aiT3eWantNoState(t, f)
+	})
+}
+
+// prEditFix 兩筆餐點、規劃器回兩個候選、分類器先判 edit_record.
+func prEditFix(t *testing.T) (*editFixture, *aiT2Classifier, []string) {
+	t.Helper()
+	f := newEditFixture(t)
+	a := f.seedMeal(t, "U1", "蛋餅", 300, f.now)
+	b := f.seedMeal(t, "U1", "滷肉飯", 500, f.now)
+	ids := []string{a.ID, b.ID}
+	f.planner.fn = func(context.Context, string, string) (*recordedit.Outcome, error) {
+		return &recordedit.Outcome{
+			Kind: recordedit.OutcomeClarify, RecordKind: recordedit.KindMeal,
+			Plan:       &recordedit.Plan{Op: recordedit.OpDeleteMeal},
+			Candidates: []recordedit.Candidate{{RecordID: ids[0], Label: "蛋餅"}, {RecordID: ids[1], Label: "滷肉飯"}},
+		}, nil
+	}
+	cls := &aiT2Classifier{res: *aiT3eHigh(intent.EditRecord)}
+	f.h.WithIntent(cls)
+	f.sayAs(t, "U1", "把那餐刪掉")
+	cls.res = *prAnswer(intent.EditRecord, false, 2)
+	return f, cls, ids
+}
+
+// TestPendingReplyEditCandidates [F1225-85] 打字選改紀錄候選，仍要按確認.
+func TestPendingReplyEditCandidates(t *testing.T) {
+	text := func(f *editFixture) string {
+		t.Helper()
+		s, _ := lastMessage(t, f.api)["text"].(string)
+		return s
+	}
+	wantNoState := func(f *editFixture) {
+		t.Helper()
+		if st := aiT3eState(t, f.h); st != nil {
+			t.Errorf("state = %+v, want none", st)
+		}
+	}
+
+	t.Run("second_candidate_gets_a_confirm_card", func(t *testing.T) {
+		f, cls, ids := prEditFix(t)
+		before := len(f.api.replies)
+		f.sayAs(t, "U1", "第二個")
+		p, err := f.store.PeekPending(context.Background(), "U1", f.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Proposal == nil || p.Proposal.RecordID != ids[1] {
+			t.Errorf("pending = %+v, want a proposal for %s", p, ids[1])
+		}
+		if len(f.api.replies)-before != 1 || f.planner.calls.Load() != 1 || len(f.meals.Items) != 2 || cls.count() != 2 {
+			t.Errorf("replies=%d planner=%d meals=%d calls=%d, want 1/1/2/2", len(f.api.replies)-before, f.planner.calls.Load(), len(f.meals.Items), cls.count())
+		}
+		if strings.HasPrefix(text(f), "「") {
+			t.Errorf("confirm card must not be quoted: %q", text(f))
+		}
+		wantNoState(f)
+	})
+
+	t.Run("expired_store", func(t *testing.T) {
+		f, _, _ := prEditFix(t)
+		f.setNow(f.now.Add(recordedit.PendingTTL * 2))
+		f.sayAs(t, "U1", "第二個")
+		if text(f) != editExpiredMessage {
+			t.Errorf("reply = %q, want %q", text(f), editExpiredMessage)
+		}
+	})
+
+	t.Run("no_pick", func(t *testing.T) {
+		f, cls, _ := prEditFix(t)
+		cls.res = *prAnswer(intent.EditRecord, false)
+		f.sayAs(t, "U1", "都不是啦")
+		if text(f) != editCancelledMessage {
+			t.Errorf("reply = %q, want %q", text(f), editCancelledMessage)
+		}
+	})
+
+	t.Run("two_picks", func(t *testing.T) {
+		f, cls, _ := prEditFix(t)
+		cls.res = *prAnswer(intent.EditRecord, false, 1, 2)
+		f.sayAs(t, "U1", "兩個都要")
+		if text(f) != prOneAtATime || len(f.meals.Items) != 2 {
+			t.Errorf("reply=%q meals=%d", text(f), len(f.meals.Items))
+		}
+	})
+
+	t.Run("button_clears_the_state", func(t *testing.T) {
+		f, _, _ := prEditFix(t)
+		data, _ := f.quickReplies(t)[0]["data"].(string)
+		if st := aiT3eState(t, f.h); st == nil {
+			t.Fatal("premise: the candidate card saved no state")
+		}
+		f.tapReply(t, "U1", data)
+		wantNoState(f)
+	})
+
+	t.Run("typed_cancel_still_cancels", func(t *testing.T) {
+		f, cls, _ := prEditFix(t)
+		f.sayAs(t, "U1", "取消")
+		if text(f) != editCancelledMessage || cls.count() != 1 {
+			t.Errorf("reply=%q calls=%d, want the existing typed cancel", text(f), cls.count())
+		}
+		wantNoState(f)
+	})
+}
+
+// TestRecordBoth [F1225-86] 兩個都記：一次回覆、兩筆都寫.
+func TestRecordBoth(t *testing.T) {
+	mealBody := func(t *testing.T, next *intent.Decision) *aiT3eFix {
+		t.Helper()
+		f := prCard(t, prMealBody, aiT3eLow(intent.LogMeal, intent.UpdateProfile), next)
+		if got, want := quickReplyTexts(t, f.api), []string{"記成一餐", "更新身體資料", "兩個都記", "取消"}; !slices.Equal(got, want) {
+			t.Fatalf("buttons = %q, want %q", got, want)
+		}
+		return f
+	}
+	wantBoth := func(t *testing.T, f *aiT3eFix) {
+		t.Helper()
+		if len(f.meals.Items) != 1 || f.profiles.Items["U1"].WeightKG != 50 {
+			t.Errorf("meals=%d profile=%+v, want 1 meal and weight 50", len(f.meals.Items), f.profiles.Items["U1"])
+		}
+		if all := prAllTexts(f); strings.Contains(all, "身體資料沒有更新") {
+			t.Errorf("reply must not carry the not-updated note: %q", all)
+		}
+		if got := prLastQuick(f); !slices.Contains(got, "取消這筆") {
+			t.Errorf("last quick replies = %q, want 取消這筆", got)
+		}
+	}
+
+	t.Run("button", func(t *testing.T) {
+		f := mealBody(t, aiT3eHigh(intent.Chitchat))
+		got := prSend(t, f, "兩個都記")
+		wantBoth(t, f)
+		if f.cls.count() != 1 || strings.HasPrefix(got, "「") {
+			t.Errorf("calls=%d reply=%q, want no AI call and no quote", f.cls.count(), got)
+		}
+	})
+
+	t.Run("typed", func(t *testing.T) {
+		f := mealBody(t, prAnswer(intent.LogMeal, false, 1, 2))
+		got := prSend(t, f, "兩個都要")
+		wantBoth(t, f)
+		if !strings.HasPrefix(got, "「"+prMealBody+"」\n") {
+			t.Errorf("reply = %q, want the quote", got)
+		}
+	})
+
+	t.Run("mixed_card_typed_both", func(t *testing.T) {
+		f := prCard(t, prMixed, aiT3eHigh(intent.LogWorkout), prAnswer(intent.LogWorkout, false, 1, 2))
+		prSend(t, f, "兩個都要")
+		if len(f.workouts.Items) != 1 || f.profiles.Items["U1"].HeightCM != 175 {
+			t.Errorf("workouts=%d profile=%+v, want both written once", len(f.workouts.Items), f.profiles.Items["U1"])
+		}
+	})
+
+	t.Run("meal_and_workout_keeps_the_meal_buttons", func(t *testing.T) {
+		f := prCard(t, "跑步 30分鐘 便當", aiT3eLow(intent.LogMeal, intent.LogWorkout), prAnswer(intent.LogMeal, false, 1, 2))
+		prSend(t, f, "兩個都要")
+		if len(f.meals.Items) != 1 || len(f.workouts.Items) != 1 {
+			t.Errorf("meals=%d workouts=%d, want 1/1: %q", len(f.meals.Items), len(f.workouts.Items), prAllTexts(f))
+		}
+		if got := prLastQuick(f); !slices.Contains(got, "取消這筆") {
+			t.Errorf("last quick replies = %q, want 取消這筆", got)
+		}
+	})
+
+	t.Run("one_part_declines", func(t *testing.T) {
+		f := prCard(t, prMealBody, aiT3eLow(intent.LogMeal, intent.UpdateProfile), prAnswer(intent.LogMeal, false, 1, 2))
+		f.h.mealRepo = nil
+		prSend(t, f, "兩個都要")
+		if f.profiles.Items["U1"].WeightKG != 50 || !strings.Contains(prAllTexts(f), prNoMeal) {
+			t.Errorf("profile=%+v reply=%q, want the profile written and the fixed meal sentence", f.profiles.Items["U1"], prAllTexts(f))
+		}
+	})
+}
+
+// TestClarifyCardOmitsEmptyButtons [F1225-87] 缺內容的按鈕不上卡.
+func TestClarifyCardOmitsEmptyButtons(t *testing.T) {
+	withArgs := func(d *intent.Decision, k, v string) *intent.Decision {
+		d.Args = map[string]string{k: v}
+		return d
+	}
+	tests := []struct {
+		name string
+		card *intent.Decision
+		want []string
+	}{
+		{"add_without_food", aiT3eLow(intent.LogMeal, intent.AddToMeal), []string{"記成一餐", "只是問問", "取消"}},
+		{"portion_without_value", aiT3eLow(intent.LogMeal, intent.AdjustPortion), []string{"記成一餐", "只是問問", "取消"}},
+		{"alt_never_has_args", withArgs(aiT3eLow(intent.LogMeal, intent.AddToMeal), "food", "蛋"), []string{"記成一餐", "只是問問", "取消"}},
+		{"add_with_food", withArgs(aiT3eLow(intent.AddToMeal, intent.LogMeal), "food", "蛋"), []string{"加進上一餐", "記成一餐", "取消"}},
+		{"portion_with_value", withArgs(aiT3eLow(intent.AdjustPortion, intent.LogMeal), "portion", "half"), []string{"調整份量", "記成一餐", "取消"}},
+		{"nothing_left", aiT3eLow(intent.AdjustPortion, intent.AddToMeal), nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newAiT3eFix(t, tt.card)
+			f.say(t, "那個再一份")
+			if got := quickReplyTexts(t, f.api); tt.want != nil && !slices.Equal(got, tt.want) {
+				t.Errorf("buttons = %q, want %q", got, tt.want)
+			}
+			if tt.want == nil && (len(f.qa.asked) != 1 || aiT3eState(t, f.h) != nil) {
+				t.Errorf("qa=%d, want the question answered without a card", len(f.qa.asked))
+			}
+		})
+	}
+}
+
+// TestClarifyTapNeverChats [F1225-88] 寫入按鈕做不到回固定句.
+func TestClarifyTapNeverChats(t *testing.T) {
+	tests := []struct {
+		name, text, cand, tap, want string
+		setup                       func(f *aiT3eFix)
+	}{
+		{"wish_as_workout", "想跑步30分鐘", intent.LogWorkout, "記成運動", prNoWorkout, nil},
+		{"meal_disabled", "午餐吃了牛肉麵", intent.LogMeal, "記成一餐", prNoMeal, func(f *aiT3eFix) { f.h.mealRepo = nil }},
+		{"edit_disabled", "那個不對", intent.EditRecord, "修改紀錄", editInvalidMessage, nil},
+		{"add_without_food", "再一份", intent.AddToMeal, "加進上一餐", editUnavailableMessage, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newAiT3eFix(t, aiT3eHigh(intent.Chitchat))
+			if tt.setup != nil {
+				tt.setup(f)
+			}
+			aiT3eSetCard(t, f.h, tt.text, nil, tt.cand)
+			got := prSend(t, f, tt.tap)
+			if got != tt.want || len(f.qa.asked) != 0 || f.cls.count() != 0 {
+				t.Errorf("reply=%q qa=%d calls=%d, want %q without chat", got, len(f.qa.asked), f.cls.count(), tt.want)
+			}
+			aiT3eWantNoWrites(t, f)
+		})
+	}
+
+	t.Run("day_card_button", func(t *testing.T) {
+		f := newAiT3eFix(t, aiT3eHigh(intent.Chitchat))
+		f.h.mealRepo = nil
+		st := &conversation.State{Type: conversation.TypeDayClarify, DayClarify: &conversation.PendingDayClarify{Text: "上週吃了牛肉麵", Intent: intent.LogMeal}}
+		if err := f.h.convManager.Set(context.Background(), "U1", st); err != nil {
+			t.Fatal(err)
+		}
+		if got := prSend(t, f, "12/1"); got != prNoMeal || len(f.qa.asked) != 0 {
+			t.Errorf("reply=%q qa=%d, want %q without chat", got, len(f.qa.asked), prNoMeal)
+		}
+	})
+}
+
+// TestExpiredCardLabel [F1225-89] 過期的卡片標籤回固定句.
+func TestExpiredCardLabel(t *testing.T) {
+	labels := []string{"記成一餐", "記成運動", "更新身體資料", "修改紀錄", "調整份量", "加進上一餐", "兩個都記", "只是問問"}
+	for _, label := range labels {
+		t.Run(label, func(t *testing.T) {
+			if isFixedCommand(label) {
+				t.Fatalf("%q must not be a fixed command", label)
+			}
+			f := newAiT3eFix(t, aiT3eHigh(intent.LogMeal))
+			if got := prSend(t, f, label); got != prExpired || f.cls.count() != 0 {
+				t.Errorf("reply=%q calls=%d, want the expired sentence and no AI", got, f.cls.count())
+			}
+			aiT3eWantNoWrites(t, f)
+		})
+	}
+
+	t.Run("ai_not_configured", func(t *testing.T) {
+		f := newAiT3eFix(t, aiT3eHigh(intent.LogMeal))
+		f.h.WithIntent(nil)
+		if got := prSend(t, f, "記成一餐"); got == prExpired {
+			t.Errorf("reply = %q, want the unchanged behaviour", got)
+		}
+	})
+}
+
+// TestCardsQuoteTheSentence [F1225-90] 卡片問句前引用原句，原句不進 log.
+func TestCardsQuoteTheSentence(t *testing.T) {
+	const long = "零一二三四五六七八九十甲乙丙丁戊己庚辛壬癸"
+	wantQuoted := func(t *testing.T, got, sentence, question string) {
+		t.Helper()
+		rs := []rune(sentence)
+		quote := sentence
+		if len(rs) > 20 {
+			quote = string(rs[:20]) + "…"
+		}
+		if !strings.HasPrefix(got, "「"+quote+"」"+question) {
+			t.Errorf("card = %q, want it to start with %q", got, "「"+quote+"」"+question)
+		}
+	}
+	tests := []struct {
+		name, text, question string
+		card                 *intent.Decision
+	}{
+		{"generic", long + "尾巴", "我不太確定你的意思，要我做哪一個？", aiT3eLow(intent.LogMeal, intent.LogWorkout)},
+		{"day", "上週跑步 30分鐘 " + long, "是哪一天？", aiT3eHigh(intent.LogWorkout)},
+		{"mixed", "跑步 30分鐘 身高 175 30歲 " + long, "這句同時有運動和身體資料", aiT3eHigh(intent.LogWorkout)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := prLogs(t)
+			f := newAiT3eFix(t, tt.card)
+			got := prSend(t, f, tt.text)
+			wantQuoted(t, got, tt.text, tt.question)
+			if strings.Contains(logs.String(), long) {
+				t.Errorf("the sentence leaked into the log: %s", logs.String())
+			}
+		})
+	}
+
+	t.Run("edit_candidates", func(t *testing.T) {
+		f, _, _ := prEditFix(t)
+		s, _ := lastMessage(t, f.api)["text"].(string)
+		wantQuoted(t, s, "把那餐刪掉", "要改哪一筆？")
+	})
+
+	t.Run("day_card_on_the_fallback_path", func(t *testing.T) {
+		f := newAiT3eFix(t, aiT3eHigh(intent.LogWorkout))
+		f.cls.err = errors.New("boom")
+		if got := prSend(t, f, "上週跑步 30分鐘"); got != "是哪一天？" {
+			t.Errorf("card = %q, want the unchanged question", got)
+		}
+	})
+}

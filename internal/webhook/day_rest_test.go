@@ -208,14 +208,14 @@ func TestThisWeekAsksWhichDay(t *testing.T) {
 	t.Run("meal/這週吃了牛肉麵", func(t *testing.T) {
 		f := newMealDateIntentFixture(t, oneMealAnswer("lunch", 0))
 		reply := f.sayAs(t, "U-week-meal", "這週吃了牛肉麵")
-		if len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 || !strings.HasPrefix(reply, dayClarifyPrompt) {
+		if len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 || reply != "「這週吃了牛肉麵」"+dayClarifyPrompt {
 			t.Errorf("meals = %d, AI calls = %d, reply %q; want 0, 0, the day card", len(f.meals.Items), len(f.ai.reqs), reply)
 		}
 	})
 	t.Run("meal/這週第一次吃拉麵", func(t *testing.T) {
 		f := newMealDateIntentFixture(t, oneMealAnswer("lunch", 0))
 		reply := f.sayAs(t, "U-week-first", "這週第一次吃拉麵")
-		if strings.HasPrefix(reply, dayClarifyPrompt) || len(f.meals.Items) != 1 {
+		if strings.HasPrefix(prUnquoted(reply), dayClarifyPrompt) || len(f.meals.Items) != 1 {
 			t.Errorf("meals = %d, reply %q; want 1 record and no day card", len(f.meals.Items), reply)
 		}
 	})
