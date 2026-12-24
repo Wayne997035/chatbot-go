@@ -288,7 +288,7 @@ func TestDayClarifyJoinDropsPlans(t *testing.T) {
 		{intent.LogWorkout, "明天跑步 前幾天 30分鐘", "12/12 跑步 30分鐘"},
 		{intent.LogWorkout, "上週跑步30分鐘 明天休息 前幾天跑步1小時", "12/12 跑步30分鐘 休息 跑步1小時"},
 		{intent.LogMeal, "前幾天午餐吃雞腿飯 明天吃牛肉麵", "12/12 午餐吃雞腿飯"},
-		{intent.LogMeal, "前幾天午餐 明天吃牛肉麵", "12/12 午餐 吃牛肉麵"},
+		{intent.LogMeal, "前幾天午餐 明天吃牛肉麵", "12/12 午餐"},
 	} {
 		if got := joinClarifiedDate(tt.intent, tt.text, "12/12", now); got != tt.want {
 			t.Errorf("join(%q) = %q, want %q", tt.text, got, tt.want)

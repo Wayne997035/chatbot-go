@@ -147,7 +147,8 @@ func joinClarifiedDate(name, text, reply string, now time.Time) string {
 		joined := fitness.ReplaceDateWords(before, now, reply)
 		done := fitness.HasRecordSignal(before)
 		if name == intent.LogMeal {
-			done = nutrition.HasMealContent(strings.Replace(joined, reply, "", 1))
+			// 「前幾天午餐 明天吃牛肉麵」沒說前幾天吃了什麼，也不能拿明天那餐去記
+			done = nutrition.HasMealContent(strings.Replace(joined, reply, "", 1)) || nutrition.MentionsMeal(before)
 		}
 		_, later := fitness.ParseDayAt(strings.TrimPrefix(body, before), now)
 		if done && later == fitness.DayFuture {
