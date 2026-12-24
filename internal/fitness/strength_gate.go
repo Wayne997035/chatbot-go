@@ -68,17 +68,25 @@ func LooksLikeStrength(text string) bool {
 	return HasStrengthLexicon(text) || hasCountPattern(normalize(text)) || hasOneRepWithWeight(text)
 }
 
+// 活動表（activities）裡重訓與划船的正名；兩者同屬走重訓路徑的活動.
+const (
+	StrengthActivityName = "重訓"
+	RowingActivityName   = "划船"
+)
+
+// IsStrengthActivity [F1225-42] 文字（先經 normalize）對到的活動是重訓或划船.
+func IsStrengthActivity(text string) bool {
+	a := FindActivity(normalize(text))
+	return a != nil && (a.Name == StrengthActivityName || a.Name == RowingActivityName)
+}
+
 // NeedsStrengthAI [F1203-01] 文字該交給 AI 解析：含組/下句型 ∧（動作詞 ∨ 活動為重訓/划船）.
 func NeedsStrengthAI(text string) bool {
 	s := normalize(text)
 	if !hasCountPattern(s) && !hasOneRepWithWeight(text) {
 		return false
 	}
-	if HasStrengthLexicon(text) {
-		return true
-	}
-	a := FindActivity(s)
-	return a != nil && (a.Name == "重訓" || a.Name == "划船")
+	return HasStrengthLexicon(text) || IsStrengthActivity(text)
 }
 
 // recordUnitRe [F1203-38] 「N秒」「N次」句型（對 normalize 後的文字）.

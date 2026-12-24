@@ -230,6 +230,26 @@ func TestCachedGeocoderRedisRoundTrip(t *testing.T) {
 	}
 }
 
+// [F1225-46] Redis 裡的地名快取解不開時當成沒有快取，照常查地名服務.
+func TestCachedGeocoderRedisCorruptValueIsMiss(t *testing.T) {
+	srv, n := countingServer(t, http.StatusOK, riyuetan())
+	hook := &fakeRedisHook{data: map[string]string{cacheKeyPrefix + "日月潭": "not json"}}
+	rc := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	rc.AddHook(hook)
+	t.Cleanup(func() { _ = rc.Close() })
+
+	res, err := NewCachedGeocoder(newTestClientWithURL(srv), rc, time.Hour).Geocode(context.Background(), "日月潭")
+	if err != nil {
+		t.Fatalf("Geocode: %v", err)
+	}
+	if len(res) != 1 || res[0].City != "南投縣" || res[0].District != "魚池鄉" {
+		t.Fatalf("results = %+v, want [(南投縣, 魚池鄉)]", res)
+	}
+	if got := n.Load(); got != 1 {
+		t.Errorf("nominatim calls = %d, want 1", got)
+	}
+}
+
 // [F39-03] 呼叫端逾時回錯誤後，背景請求仍跑完並寫快取；之後的呼叫走快取、不再打 Nominatim.
 func TestGeocodeTimeoutStillFillsCache(t *testing.T) {
 	var n atomic.Int32
