@@ -261,6 +261,10 @@
       {
         "test": "T33 an edited record whose reload fails says it was saved [F37-13]",
         "messageIncludes": "waiting for status \"已儲存，但重新載入失敗，請稍後再試\""
+      },
+      {
+        "test": "T56 saved: a failed reload does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "status \"已儲存，但重新載入失敗，請稍後再試\""
       }
     ]
   },
@@ -277,6 +281,10 @@
       {
         "test": "T33 an edited record whose reload fails says it was saved [F37-13]",
         "messageIncludes": "the saved-but-reload-failed status is not an alert"
+      },
+      {
+        "test": "T56 saved: a failed reload does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the reload-failed status is not an alert"
       }
     ]
   },
@@ -293,6 +301,10 @@
       {
         "test": "T34 a saved profile whose reload fails says it was saved [F37-13]",
         "messageIncludes": "the profile saved-but-reload-failed status is not an alert"
+      },
+      {
+        "test": "T59 saved then a failed reload: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the profile answer is not an alert"
       }
     ]
   },
@@ -325,6 +337,10 @@
       {
         "test": "T34 a saved profile whose reload fails says it was saved [F37-13]",
         "messageIncludes": "the profile saved-but-reload-failed status is not an alert"
+      },
+      {
+        "test": "T59 saved then a failed reload: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the profile answer is not an alert"
       }
     ]
   },
@@ -341,6 +357,10 @@
       {
         "test": "T34 a saved profile whose reload fails says it was saved [F37-13]",
         "messageIncludes": "waiting for status \"已儲存，但重新載入失敗，請稍後再試\""
+      },
+      {
+        "test": "T59 saved then a failed reload: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "status \"已儲存，但重新載入失敗，請稍後再試\""
       }
     ]
   },
@@ -1013,6 +1033,38 @@
       {
         "test": "T36 workout form: a 404 on save whose reload fails ends on 讀取失敗, read out and focused [F39-11]",
         "messageIncludes": "waiting for an edit button in #workout-list"
+      },
+      {
+        "test": "T54 a refused save sent from an upper field shows its error inside the window [F1226-34]",
+        "messageIncludes": "an edit button in #meal-list"
+      },
+      {
+        "test": "T55 the answer to a save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "an edit button in #meal-list"
+      },
+      {
+        "test": "T56 saved: a failed reload does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "an edit button in #meal-list"
+      },
+      {
+        "test": "T56 409: a failed reload does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "an edit button in #meal-list"
+      },
+      {
+        "test": "T56 404: a failed reload does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "an edit button in #meal-list"
+      },
+      {
+        "test": "T57 a refused save answered after scrolling past the form shows its error below the header [F1226-34]",
+        "messageIncludes": "an edit button in #meal-list"
+      },
+      {
+        "test": "T58 500: a refused save sent from its button leaves the focus on the button [F1226-34]",
+        "messageIncludes": "an edit button in #meal-list"
+      },
+      {
+        "test": "T58 400: a refused save sent from its button leaves the focus on the button [F1226-34]",
+        "messageIncludes": "an edit button in #meal-list"
       }
     ]
   },
@@ -1177,6 +1229,10 @@
       {
         "test": "T35 workout form: a 409 on save whose reload fails ends on 讀取失敗, read out and focused [F39-11]",
         "messageIncludes": "the 409 reload-failed status is not an alert"
+      },
+      {
+        "test": "T56 409: a failed reload does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the reload-failed status is not an alert"
       }
     ]
   },
@@ -1197,6 +1253,10 @@
       {
         "test": "T36 workout form: a 404 on save whose reload fails ends on 讀取失敗, read out and focused [F39-11]",
         "messageIncludes": "the 404 reload-failed status is not an alert"
+      },
+      {
+        "test": "T56 404: a failed reload does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the reload-failed status is not an alert"
       }
     ]
   },
@@ -1369,6 +1429,10 @@
       },
       {
         "test": "T54 a refused save sent from an upper field shows its error inside the window [F1226-34]",
+        "messageIncludes": "the 500 sentence"
+      },
+      {
+        "test": "T57 a refused save answered after scrolling past the form shows its error below the header [F1226-34]",
         "messageIncludes": "the 500 sentence"
       }
     ]
@@ -1666,6 +1730,10 @@
       {
         "test": "T37 a failed profile save (500) is read out and focused [F40-15]",
         "messageIncludes": "the profile 500 failure is not an alert"
+      },
+      {
+        "test": "T59 500: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the profile answer is not an alert"
       }
     ]
   },
@@ -1682,6 +1750,10 @@
       {
         "test": "T38 a rejected profile save (400) is read out and focused [F40-15]",
         "messageIncludes": "the profile 400 failure is not an alert"
+      },
+      {
+        "test": "T59 400: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the profile answer is not an alert"
       }
     ]
   },
@@ -1698,6 +1770,10 @@
       {
         "test": "T39 a profile save after the data was deleted (410) is read out and focused [F40-15]",
         "messageIncludes": "the profile 410 notice is not an alert"
+      },
+      {
+        "test": "T59 410: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the profile answer is not an alert"
       }
     ]
   },
@@ -1714,6 +1790,10 @@
       {
         "test": "T40 a profile save (410) whose reload fails ends on 讀取失敗, read out and focused [F40-15]",
         "messageIncludes": "the profile 410 reload-failed status is not an alert"
+      },
+      {
+        "test": "T59 410 then a failed reload: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the profile answer is not an alert"
       }
     ]
   },
@@ -1730,6 +1810,10 @@
       {
         "test": "T42 a profile save whose erasure was incomplete (5002) is read out and focused [F40-15]",
         "messageIncludes": "the profile 5002 failure is not an alert"
+      },
+      {
+        "test": "T59 5002: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the profile answer is not an alert"
       }
     ]
   },
@@ -1750,6 +1834,42 @@
       {
         "test": "T55 the answer to a save does not take the focus from a control outside the form [F1226-34]",
         "messageIncludes": "the focus was taken from the control the user moved to"
+      },
+      {
+        "test": "T56 saved: a failed reload does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the failed reload took the focus from the control the user moved to"
+      },
+      {
+        "test": "T56 409: a failed reload does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the failed reload took the focus from the control the user moved to"
+      },
+      {
+        "test": "T56 404: a failed reload does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the failed reload took the focus from the control the user moved to"
+      },
+      {
+        "test": "T59 500: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the answer to the profile save took the focus from the control the user moved to"
+      },
+      {
+        "test": "T59 400: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the answer to the profile save took the focus from the control the user moved to"
+      },
+      {
+        "test": "T59 410: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the answer to the profile save took the focus from the control the user moved to"
+      },
+      {
+        "test": "T59 5002: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the answer to the profile save took the focus from the control the user moved to"
+      },
+      {
+        "test": "T59 410 then a failed reload: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the answer to the profile save took the focus from the control the user moved to"
+      },
+      {
+        "test": "T59 saved then a failed reload: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the answer to the profile save took the focus from the control the user moved to"
       }
     ]
   },
@@ -1766,6 +1886,10 @@
       {
         "test": "T42 a profile save whose erasure was incomplete (5002) is read out and focused [F40-15]",
         "messageIncludes": "the profile 5002 failure text"
+      },
+      {
+        "test": "T59 5002: the answer to a profile save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "status \"部分資料刪除失敗，請稍後再試一次\""
       }
     ]
   },
