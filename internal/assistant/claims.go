@@ -172,7 +172,7 @@ const doneGap = `(?:經)?(?:完成|自動|順利|成功|直接|一併|先|再|�
 
 var (
 	// [F1225-04] 完成詞加寫入動詞預設是宣稱，下面的詞表列舉豁免.
-	doneEditRe = regexp.MustCompile(`已` + doneGap + `(` + editVerb + `|換成|改好|刪除|刪掉|移除|取消|合併)`)
+	doneEditRe = regexp.MustCompile(`已` + doneGap + `(` + editVerb + `|刪除|刪掉|移除|取消|合併)`)
 	doneDataRe = regexp.MustCompile(`已` + doneGap + `(` + recordVerb + `|存檔|保存)`)
 	finishedRe = regexp.MustCompile(`記(?:好|下來?|上)(?:了|囉|啦)|記(?:進去|上去|起來)了|(?:記錄|紀錄|登錄|儲存|存檔)(?:成功|完成|完畢|好了|好囉)`)
 	// 「記住了」要是第一人稱、且提到紀錄類受詞才算.
@@ -197,15 +197,18 @@ var (
 	userSubjRe   = regexp.MustCompile(`客人|使用者|[你您](?:$|[^的])`)
 	condRe       = regexp.MustCompile(`若|如果|假如|只要`)
 	thirdPartyRe = regexp.MustCompile(`氣象|天氣|預報|降雨|特報|地震|颱風|官方|政府|衛福部|國健署`)
-	routineRe    = regexp.MustCompile(`(?:作息|習慣)[也都最近現在\s]*$`)
+	routineRe    = regexp.MustCompile(`(?:作息|習慣)(?:時間|方面)?[也都最近現在這上週月陣子慢逐漸\s]*$`)
 	recordedRe   = regexp.MustCompile(`飲食|運動|菜單|份量`)
 	// habitRe 改成的是一種習慣（每週三次、少油少鹽、清淡為主）；改成一個量、一種運動、一道菜都是在講紀錄.
 	// 「低脂」「高蛋白」「少糖」後面接食物就是一道菜，所以只認整段都在講吃法的.
 	habitRe = regexp.MustCompile(`每[天日週周月餐次]|少量多餐|為主|` +
-		`(?:(?:少[油鹽糖甜]|多(?:蔬菜|[蔬菜水])|低[油脂糖醣鈉鹽]|清淡|規律|均衡)、?)+(?:一?[點点些]+|多了|許多|很多)?` +
+		`^[為成到得了比較更\s]*(?:(?:少油炸|少[油鹽糖甜]|多(?:蔬[菜果]|[蔬菜水])|低[油脂糖醣鈉鹽]|高纖|高蛋白|健康|清淡|規律|均衡)[、又]?)+(?:一?[點点些]+|多了|許多|很多)?` +
 		`(?:$|[了很囉啦喔哦呢啊呀嘍耶唷真也，,！!~\p{So}]|的?(?:飲食|運動|口味|習慣|方式|吃法)|的(?:$|[了，,]))`)
 	// recordAmountRe 改成的是一個量：紀錄才有的東西.
-	recordAmountRe = regexp.MustCompile(`^[為成到至了約\s]*[\d.,]+\s*(?:大卡|千卡|卡|kcal|公里|km|分鐘|小時|公斤|kg|公克|克|份|組|下)`)
+	recordAmountRe = regexp.MustCompile(`(?i)^(?:[為成到至了約共\s]|大約|大概|大致|差不多|總共|每[天日餐次])*[\d.,一二兩三四五六七八九十百千半]+(?:\s*[-~到至]\s*[\d.,]+)?` +
+		`\s*(?:大卡|千卡|卡|kcal|公里|km|分鐘|小時|公斤|kg|公克|克|毫升|ml|份|組|下|步|碗|杯)`)
+	// lifeObjRe 動詞的受詞是習慣或作息：那沒有紀錄可改.
+	lifeObjRe = regexp.MustCompile(`^了?[^。！？，,\s]{0,8}(?:習慣|作息)`)
 	// oneRecordRe 講的是某一筆：帶日子、時間或「那筆」.
 	oneRecordRe  = regexp.MustCompile(`今[天日早晚]|昨|前天|剛|時間|時長|[這那][筆次餐個]`)
 	storedNounRe = regexp.MustCompile(`紀錄|記錄|資料|統計|數據`)
@@ -252,14 +255,15 @@ func (c *doneClaim) exempt() bool {
 }
 
 // lifeVerbs 使用者對自己的生活會做的事；更新、修改、刪除只有紀錄才有，主詞是誰都是宣稱.
-var lifeVerbs = []string{"調整", "改成", "改為", "換成", "改好"}
+var lifeVerbs = []string{"調整", "改成", "改為"}
 
 // userActs 句子講的是使用者自己做的事，或在問使用者做了沒.
 func (c *doneClaim) userActs() bool {
 	if strings.Contains(c.pre, "客人") || strings.Contains(c.pre, "使用者") {
 		return true
 	}
-	if !c.recordVerb && !c.noun && (!slices.Contains(lifeVerbs, c.verb) || recordAmountRe.MatchString(c.post)) {
+	if !c.recordVerb && !c.noun && !lifeObjRe.MatchString(c.post) &&
+		(!slices.Contains(lifeVerbs, c.verb) || recordAmountRe.MatchString(c.post)) {
 		return false
 	}
 	return userActsRe.MatchString(c.pre) || strings.ContainsAny(c.pre, "你您") && userAskedRe.MatchString(c.post)
@@ -305,19 +309,27 @@ func (c *doneClaim) quotesRecords() bool {
 	return anchorRe.MatchString(c.pre) && numStartRe.MatchString(c.post)
 }
 
-// judgeDone 判定子句裡的「已…動詞」：先找修改類，沒有才找記錄類.
+// judgeDone 判定子句裡的「已…動詞」：先看修改類；都不是宣稱時再看記錄類，免得前者的豁免把同一句的「已記錄」一起放行.
 func judgeDone(n, prevN string, estimate bool) claimVerdict {
-	matches, isRecord := doneEditRe.FindAllStringSubmatchIndex(n, -1), false
-	if len(matches) == 0 {
-		matches, isRecord = doneDataRe.FindAllStringSubmatchIndex(n, -1), true
+	edit := judgeVerbs(n, prevN, doneEditRe, false, estimate)
+	if edit.claim() {
+		return edit
 	}
+	if record := judgeVerbs(n, prevN, doneDataRe, true, estimate); record.claim() {
+		return record
+	}
+	return edit
+}
+
+// judgeVerbs 逐處判定一類動詞.
+func judgeVerbs(n, prevN string, verbs *regexp.Regexp, isRecord, estimate bool) claimVerdict {
 	var v claimVerdict
-	for _, m := range matches {
+	for _, m := range verbs.FindAllStringSubmatchIndex(n, -1) {
+		gap := n[m[0]+len("已") : m[2]]
 		c := doneClaim{
 			pre: n[:m[0]], verb: n[m[2]:m[3]], post: n[m[3]:], prevClause: prevN,
-			onBehalf: strings.ContainsAny(n[m[0]+len("已"):m[2]], "幫為替"), recordVerb: isRecord,
-			advice: adviceGapRe.MatchString(n[m[0]+len("已") : m[2]]),
-			noun:   strings.HasSuffix(n[m[0]+len("已"):m[2]], "的"),
+			onBehalf: strings.ContainsAny(gap, "幫為替"), recordVerb: isRecord,
+			advice: adviceGapRe.MatchString(gap), noun: strings.HasSuffix(gap, "的") && !strings.HasSuffix(gap, "說的"),
 		}
 		switch {
 		case c.exempt():

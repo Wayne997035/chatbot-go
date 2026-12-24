@@ -19,15 +19,19 @@ var (
 	// saidValueRe 數字連同單位；和原句一模一樣才算重講一次.
 	saidValueRe = regexp.MustCompile(`\d+(?:\.\d+)?(?:個小時|小時|分鐘|分|秒|公里|公斤|kg|km|組|下|歲|公分|大卡)?`)
 	// pickWordsRe 只是在選、沒有講別的內容的字.
-	pickWordsRe = regexp.MustCompile(`沒錯|没错|直接|起來|(?i:thank ?you|thanks|thx|ok|yes)|沒問題|没问题|謝謝|谢谢|謝啦|感謝|麻煩|拜託|應該|大概|可能|可以|就行|` +
+	pickWordsRe = regexp.MustCompile(`沒錯|没错|直接|起來|(?i:thank ?you|thanks|thx|ok|yes)|沒問題|没问题|謝謝|谢谢|謝啦|感謝|麻煩|拜託|應該|大概|可能|可以|就行|當然|我是說|才是|` +
 		`選項|全部|[一1]起|兩個|2個|後者|前者|才對|感恩|那筆|那[一1]?餐|最[早晚後]|[上下]面|中間|那次|[那這][一1][天個]|(?:記|幫我|麻煩|選)[一1]下|分開|分别|分別|` +
 		`記下來|記錄|紀錄|運動|身體資料|更新|第\d+[個项項天張]?|[1-9]號|選[1-9]|` +
 		`[就是只那這個天的吧啦喔哦耶呀啊嗯好請幫我你給記成選要對都跑做練動吃了，。、！!～~,.\s]`)
 	// doingRe 「要跑」「會吃」是還沒做，「跑了兩個」在講量，都不是在選.
 	doingRe = regexp.MustCompile(`[要會会][跑走做練练動动吃喝去]|[跑走做練练動动吃喝]了?(?:兩|2)個`)
-	agreeRe = regexp.MustCompile(`[沒没](?:錯|错|問題|问题)|不客氣|不好意思`)
+	// notReachedRe 沒達到、或叫我們別記的說法；「差不多」本來就含「不」.
+	notReachedRe = regexp.MustCompile(`[不沒没未]|差[一1]?[點点]|別記|别记`)
+	agreeRe      = regexp.MustCompile(`[沒没](?:錯|错|問題|问题)|不客氣|不好意思`)
 	// symbolRe 表情符號與標點，不帶內容.
-	symbolRe = regexp.MustCompile(`[\p{So}\p{Sk}\x{FE0F}\x{200D}^…:：;；?？「」()（）]`)
+	symbolRe = regexp.MustCompile(`[\p{So}\p{Sk}\x{FE0F}\x{200D}^…:：;；「」()（）]`)
+	// refuseRe 表示不要或在問的符號，不能當成單純的選擇.
+	refuseRe = regexp.MustCompile(`[❌❎✖✗✘🚫🙅👎⛔?？]`)
 	// pickNumberRe 整句本來就只是在報選項編號（2、記運動 2、1跟2）；「跑了2」不是.
 	pickNumberRe = regexp.MustCompile(`^(?:記成?|運動|一餐|更新|身體資料|我?選|我?要|第|就|請|幫我|是|[，,。])*` +
 		`([1-9])(?:(?:跟|和|、|,|，)([1-9]))?(?:個|项|項|號|吧|的|都要|都記|謝謝|[，,。])*$`)
@@ -56,7 +60,7 @@ func OnlyPicks(original, answer string, options []string, now time.Time, picked 
 	}
 	squeeze := func(t string) string { return strings.Join(strings.Fields(normalize(t)), "") }
 	said := symbolRe.ReplaceAllString(squeeze(answer), "")
-	if doingRe.MatchString(said) {
+	if refuseRe.MatchString(answer) || doingRe.MatchString(said) {
 		return false
 	}
 	if m := pickNumberRe.FindStringSubmatch(said); m != nil {
@@ -99,7 +103,7 @@ func ActivityDiffers(original, answer string) bool {
 
 // Negates 補充裡有否定（不是 40 分鐘、沒跑到）；「沒錯」「沒問題」不算.
 func Negates(answer string) bool {
-	return strings.ContainsAny(agreeRe.ReplaceAllString(normalize(answer), ""), "不沒没")
+	return notReachedRe.MatchString(agreeRe.ReplaceAllString(normalize(answer), ""))
 }
 
 // MentionsFuture 句中任何位置有還沒到的日子（明天、明早、下週…）.

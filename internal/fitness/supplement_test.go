@@ -61,6 +61,14 @@ func TestOnlyPicks(t *testing.T) {
 		{"只要第二個", nil, true},
 		{"第二個，OK", nil, true},
 		{"第二個，拜託", nil, true},
+		{"當然是記運動", nil, true},
+		{"我是說記運動", nil, true},
+		{"第二個才是", nil, true},
+		{"記運動❌", nil, false},
+		{"記運動🚫", nil, false},
+		{"記運動🙅", nil, false},
+		{"記運動👎", nil, false},
+		{"記運動？", nil, false},
 		{"兩個一起", nil, true},
 		{"1跟2", nil, true},
 		{"1跟5", nil, false},
@@ -117,9 +125,26 @@ func TestNegates(t *testing.T) {
 		"記運動，40分鐘":        false,
 		"記運動，沒錯，40分鐘":     false,
 		"沒問題，記運動，40分鐘":    false,
+		"不好意思，記運動，40分鐘":   false,
+		"記運動，未滿40分鐘":      true,
+		"記運動，差一點到40分鐘":    true,
+		"記運動，差點40分鐘":      true,
+		"記運動，別記40分鐘":      true,
 	} {
 		if got := Negates(answer); got != want {
 			t.Errorf("Negates(%q) = %v, want %v", answer, got, want)
+		}
+	}
+}
+
+// 原句裡哪些數字算數值：日期與「第幾」不算.
+func TestHasValue(t *testing.T) {
+	for text, want := range map[string]bool{
+		"游泳 8趟": true, "跑步半個鐘頭": true, "跑步 5分": true, "跑步 點5公里": true,
+		"12/8 我去跑步": false, "3天前跑步": false, "第2次去跑步": false, "我剛剛去跑步了": false,
+	} {
+		if got := HasValue(text); got != want {
+			t.Errorf("HasValue(%q) = %v, want %v", text, got, want)
 		}
 	}
 }
