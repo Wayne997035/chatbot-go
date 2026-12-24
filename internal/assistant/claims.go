@@ -167,7 +167,8 @@ func foldClause(c string) string {
 }
 
 // doneGap 「已」和動詞之間允許的連接詞.
-const doneGap = `(?:經)?(?:完成|自動|順利|成功|直接|一併|先|再|在[^。！？\n，,]{0,12}?|(?:幫|為|替)(?:您|你)[^。！？\n，,]{0,8}?|(?:將|把)[^。！？\n]{0,40}?|[^。！？\n，,]{0,4}?)?`
+const doneGap = `(?:經)?(?:完成|自動|順利|成功|直接|一併|先|再|在[^。！？\n，,]{0,12}?|(?:幫|為|替)(?:您|你)[^。！？\n，,]{0,8}?|` +
+	`(?:將|把)[^。！？\n]{0,40}?|[^。！？\n，,]{0,4}?)?`
 
 var (
 	// [F1225-04] 完成詞加寫入動詞預設是宣稱，下面的詞表列舉豁免.
@@ -177,13 +178,18 @@ var (
 	// 「記住了」要是第一人稱、且提到紀錄類受詞才算.
 	rememberedRe   = regexp.MustCompile(`我.*記住了`)
 	rememberedObj  = regexp.MustCompile(`早餐|午餐|晚餐|點心|宵夜|這筆|紀錄|熱量`)
-	englishClaimRe = regexp.MustCompile(`(?i)(?:\bI(?:'ve|’ve| have)?|\bwe(?:'ve| have)?|^\s*)\s*(?:just |already |successfully )?\b(?:logged|recorded|saved|added|updated|deleted|removed|changed)\b[^.]{0,20}\b(?:your|the|it|this|that)\b|` +
-		`\b(?:your|the) (?:record|log|entry|meal|lunch|breakfast|dinner|workout|data|stats)s? (?:has|have|is|was|were)(?: been)? (?:successfully )?(?:logged|recorded|saved|added|updated|deleted|removed|changed)\b`)
+	englishClaimRe = regexp.MustCompile(`(?i)(?:\bI(?:'ve|’ve| have)?|\bwe(?:'ve| have)?|^\s*)\s*(?:just |already |successfully )?` +
+		`\b(?:logged|recorded|saved|added|updated|deleted|removed|changed)\b[^.]{0,20}\b(?:your|the|it|this|that)\b|` +
+		`\b(?:your|the) (?:record|log|entry|meal|lunch|breakfast|dinner|workout|data|stats)s? ` +
+		`(?:has|have|is|was|were)(?: been)? (?:successfully )?` +
+		`(?:logged|recorded|saved|added|updated|deleted|removed|changed)\b`)
 	// quotedDoneRe 成對引號裡提到「已」是在轉述字面，不是宣稱.
 	quotedDoneRe = regexp.MustCompile(`「[^「」]*已[^「」]*」|『[^『』]*已[^『』]*』`)
 
-	// recordSubjectRe [F1226-41] 「你／您」和「已」之間有「的」或紀錄類名詞：主詞是紀錄（你今天的熱量紀錄已更新），不是使用者做的事.
-	recordSubjectRe = regexp.MustCompile(`的|紀錄|記錄|資料|統計|數據|熱量|餐|點心|宵夜|運動|體重|身高`)
+	// userActsRe [F1226-41] 「你／您」和「已」之間只有時間與副詞的字：是使用者做的事. 夾了任何名詞（紀錄、那筆、牛肉麵）都當成在講紀錄.
+	userActsRe = regexp.MustCompile(`(?:^|[^依照按幫为為替給给把將将])[你您]們?[今昨前這本上下最近早晚剛才現在目之後來其實應該可能似乎好像看起自己也都就又天日週周個月年幾陣子午中\s]*$`)
+	// userAskedRe 在問使用者做了沒（你今天午餐已經改成沙拉了嗎）.
+	userAskedRe = regexp.MustCompile(`^[^。！？，,\s]{0,8}了嗎`)
 	// adviceGapRe [F1226-42] 「已經偏高就要調整」：動詞前是建議語氣，不是做完了. 「視需要」「摘要」「你要修改」不算.
 	adviceGapRe = regexp.MustCompile(`^經[^你您把將依照按視順]*(?:[就才還也都標高低多量重少]要|應該|可以)$`)
 
@@ -192,8 +198,11 @@ var (
 	condRe       = regexp.MustCompile(`若|如果|假如|只要`)
 	thirdPartyRe = regexp.MustCompile(`氣象|天氣|預報|降雨|特報|地震|颱風|官方|政府|衛福部|國健署`)
 	behaviorRe   = regexp.MustCompile(`飲食|作息|運動|習慣|菜單|份量`)
+	// oneRecordRe 講的是某一筆：帶日子、時間或「那筆」；oneAmountRe 改成的是一個量（40 分鐘、兩份）. 都不是在講生活習慣.
+	oneRecordRe  = regexp.MustCompile(`今[天日早晚]|昨|前天|剛|時間|時長|[這那][筆次餐個]`)
+	oneAmountRe  = regexp.MustCompile(`^[為成到至了約\s]*[\d一二兩三四五六七八九十半]`)
 	storedNounRe = regexp.MustCompile(`紀錄|記錄|資料|統計|數據`)
-	countQuoteRe = regexp.MustCompile(`^了?\s*\d+\s*(?:餐|次|天)`)
+	countQuoteRe = regexp.MustCompile(`^了?\s*\d+\s*[餐次天]`)
 	kcalQuoteRe  = regexp.MustCompile(`^了?\s*[\d,.]+\s*(?:大卡|kcal)`)
 	anchorRe     = regexp.MustCompile(`今天|今日|昨天|前天|本週|這週|上週|目前|截至|近\s?\d+\s?天`)
 	numStartRe   = regexp.MustCompile(`^了?\s*\d`)
@@ -235,13 +244,10 @@ func (c *doneClaim) exempt() bool {
 	return !c.onBehalf && (c.advice || c.aboutOthers() || c.quotesRecords())
 }
 
-// userActs 句子講的是使用者自己做的事，或在問使用者.
+// userActs 句子講的是使用者自己做的事，或在問使用者做了沒.
 func (c *doneClaim) userActs() bool {
-	if strings.Contains(c.pre, "客人") || strings.Contains(c.pre, "使用者") || strings.Contains(c.post, "嗎") {
-		return true
-	}
-	i := strings.LastIndexAny(c.pre, "你您")
-	return i >= 0 && !recordSubjectRe.MatchString(c.pre[i:])
+	return strings.Contains(c.pre, "客人") || strings.Contains(c.pre, "使用者") || userActsRe.MatchString(c.pre) ||
+		strings.ContainsAny(c.pre, "你您") && userAskedRe.MatchString(c.post)
 }
 
 // aboutOthers 主詞是使用者、第三方，或講的是生活行為.
@@ -249,7 +255,8 @@ func (c *doneClaim) aboutOthers() bool {
 	if c.userActs() || thirdPartyRe.MatchString(c.pre) {
 		return true
 	}
-	return behaviorRe.MatchString(c.pre) && !storedNounRe.MatchString(c.pre) && slices.Contains([]string{"調整", "改成", "改為"}, c.verb)
+	return behaviorRe.MatchString(c.pre) && !storedNounRe.MatchString(c.pre) && slices.Contains([]string{"調整", "改成", "改為"}, c.verb) &&
+		!oneRecordRe.MatchString(c.pre) && !oneAmountRe.MatchString(c.post)
 }
 
 // quotesRecords 引用既有紀錄，或「新增／加入」後面不是紀錄.
@@ -272,7 +279,8 @@ func (c *doneClaim) quotesRecords() bool {
 	if strings.Contains(c.post, "大卡的") {
 		return false
 	}
-	if kcalQuoteRe.MatchString(c.post) && (anchorRe.MatchString(c.pre) || anchorRe.MatchString(c.prevClause) || userSubjRe.MatchString(c.prevClause)) {
+	if kcalQuoteRe.MatchString(c.post) &&
+		(anchorRe.MatchString(c.pre) || anchorRe.MatchString(c.prevClause) || userSubjRe.MatchString(c.prevClause)) {
 		return true
 	}
 	return anchorRe.MatchString(c.pre) && numStartRe.MatchString(c.post)
@@ -463,7 +471,8 @@ func dropBracketedClaims(s string, t *claimTally) string {
 
 // isBareTopic 前一子句整個只是主題（今天的紀錄與統計、你的午餐）.
 func isBareTopic(n string) bool {
-	return utf8.RuneCountInString(n) <= 12 && (recordObject.MatchString(n) || mealTopicRe.MatchString(n)) && !strings.ContainsFunc(n, unicode.IsDigit)
+	return utf8.RuneCountInString(n) <= 12 && (recordObject.MatchString(n) || mealTopicRe.MatchString(n)) &&
+		!strings.ContainsFunc(n, unicode.IsDigit)
 }
 
 // dropClaimClauses [F1225-03] 回傳 body 裡要留下的子句；sentence 是整句的判斷用副本.

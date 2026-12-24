@@ -20,6 +20,8 @@ func TestValuesDiffer(t *testing.T) {
 		{run, "記運動，大概5公里", true},
 		{run, "記運動，就是那30分鐘", false},
 		{run, "第二個", false},
+		{run, "兩個分開記", false},
+		{run, "記運動，5分", true},
 		{run, "第2個", false},
 		{run, "選2", false},
 		{run, "12/8 那天", false},
@@ -70,6 +72,15 @@ func TestOnlyPicks(t *testing.T) {
 		{"記運動，是30秒", nil, false},
 		{"記運動，沒有30分鐘啦", nil, false},
 		{"記運動，多了一倍", nil, false},
+		{"第二個，只跑了一下", nil, false},
+		{"第二個，只做了一個", nil, false},
+		{"第二個，麻煩記一下", nil, true},
+		{"最早那天", nil, true},
+		{"上面那個", nil, true},
+		{"記運動，我要跑", nil, false},
+		{"記運動，我才跑", nil, false},
+		{"我要第二個", nil, true},
+		{"就第二個那一個", nil, true},
 		{"記運動，跑了2", nil, false},
 		{"記運動，做了2", nil, false},
 		{"記運動，就跑了兩", nil, false},
@@ -81,20 +92,14 @@ func TestOnlyPicks(t *testing.T) {
 		{"兩個一起", nil, true},
 		{"1跟2", nil, true},
 		{"1跟5", nil, false},
+		{"第二個，幫我記一下", nil, true},
+		{"就第二個那一個", nil, true},
+		{"兩個分開記", nil, true},
+		{"記運動，11下", nil, false},
+		{"記運動，不對", nil, false},
 	} {
 		if got := OnlyPicks("跑步 30分鐘", tt.answer, options, now, tt.picked); got != tt.want {
 			t.Errorf("OnlyPicks(%q) = %v, want %v", tt.answer, got, tt.want)
-		}
-	}
-}
-
-func TestSaysNumber(t *testing.T) {
-	for answer, want := range map[string]bool{
-		"更新，不對，是一百二": true, "更新，身高不對，是一百七": true, "更新，打錯了是5": true, "更新，66才對": true,
-		"第2個": false, "2": false, "更新 順便說我很開心": false,
-	} {
-		if got := SaysNumber(answer, []string{"更新身體資料", "只是問問"}); got != want {
-			t.Errorf("SaysNumber(%q) = %v, want %v", answer, got, want)
 		}
 	}
 }

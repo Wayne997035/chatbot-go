@@ -101,7 +101,8 @@ type pendingCase struct {
 
 func checkPending(t *testing.T, tests []pendingCase) {
 	t.Helper()
-	for _, tt := range tests {
+	for i := range tests {
+		tt := &tests[i]
 		t.Run(tt.name, func(t *testing.T) {
 			got, ok := parsePending(tt.raw, tt.text, 2)
 			if ok != tt.ok {
@@ -168,7 +169,8 @@ func classifyWithPending(t *testing.T) {
 		},
 		{name: "pick out of range", answer: pendingJSON(LogMeal, `{}`, ReplyAnswer, `[3]`, "false"), text: "第三個", err: ErrUnavailable},
 	}
-	for _, tt := range tests {
+	for i := range tests {
+		tt := &tests[i]
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := New(&fakeCompleter{answer: tt.answer}).Classify(context.Background(), tt.text, hints)
 			if !errors.Is(err, tt.err) {

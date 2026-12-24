@@ -31,7 +31,7 @@ func withRestNote(ctx context.Context, text string, now time.Time) context.Conte
 	}
 	rest := strings.TrimPrefix(text, done)
 	loc := todayWordInRest.FindStringIndex(rest)
-	if loc == nil || !fitness.HasRecordSignal(rest[loc[0]:]) {
+	if len(loc) == 0 || !fitness.HasRecordSignal(rest[loc[0]:]) {
 		return ctx
 	}
 	return context.WithValue(ctx, restNoteKey{}, true)
@@ -79,7 +79,8 @@ func (h *WebhookHandler) writeWorkoutRecord(
 		items = append(items, models.MessageItem("刪除這筆", keywordDeleteWorkout))
 	}
 	items = append(items, h.fixThisButtons()...)
-	h.replyRecorded(ctx, assistant.RecordedWorkout, replyToken, compose(todayBurned)+profileNote(ctx)+restNote(ctx), items...) // [F1204-21] 寫入成功訊號
+	// [F1204-21] 寫入成功訊號.
+	h.replyRecorded(ctx, assistant.RecordedWorkout, replyToken, compose(todayBurned)+profileNote(ctx)+restNote(ctx), items...)
 	return true
 }
 

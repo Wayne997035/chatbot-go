@@ -11,7 +11,10 @@ package nutrition
 import (
 	"chatbot-go/internal/ai"
 	"context"
+	"fmt"
+	"math"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -49,4 +52,28 @@ func TestLiveNutritionBaseline(t *testing.T) {
 	results := evaluateBaseline(context.Background(), items, est, baselineRuns)
 	t.Log("\n" + formatReport(results, sumModels(results)))
 	t.Log("\n" + formatAnomalies(rec.answers))
+}
+
+// formatAnomalies 每個品項一行清洗前數值與偏差，結尾是超範圍數與偏差分布.
+func formatAnomalies(answers []string) string {
+	var b strings.Builder
+	var all []rawFood
+	b.WriteString("== 清洗前數值（kcal / protein_g / carbs_g / fat_g / 偏差）==\n")
+	for _, answer := range answers {
+		items := rawFoodsOf(answer)
+		for i := range items {
+			f := &items[i]
+			ratio, ok := deviation(f)
+			if !ok {
+				ratio = math.NaN()
+			}
+			fmt.Fprintf(&b, "%s: %g / %g / %g / %g / %s\n", f.Name, f.Calories, f.ProteinG, f.CarbsG, f.FatG, fmtNum(ratio, "%.3f"))
+		}
+		all = append(all, items...)
+	}
+	s := computeAnomalyStats(all)
+	fmt.Fprintf(&b, "回答 %d 份、品項 %d 個；超範圍熱量 %d、超範圍營養素 %d\n", len(answers), len(all), s.DroppedCalories, s.ZeroedGrams)
+	fmt.Fprintf(&b, "偏差分布（%d 個品項）：中位 %s、p90 %s、p95 %s、最大 %s\n",
+		s.Deviations, fmtNum(s.Median, "%.3f"), fmtNum(s.P90, "%.3f"), fmtNum(s.P95, "%.3f"), fmtNum(s.Max, "%.3f"))
+	return b.String()
 }

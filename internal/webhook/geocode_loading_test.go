@@ -298,20 +298,20 @@ func TestLoadingLatencyLogged(t *testing.T) {
 			if tt.wantLines == 0 {
 				return
 			}
-			var line map[string]any
+			var entry map[string]any
 			for _, l := range logLines(t, buf, "start loading animation") {
 				if _, has := l["latency_ms"]; has {
-					line = l
+					entry = l
 				}
 			}
-			if line == nil {
-				t.Fatalf("no 'start loading animation' line with latency_ms:\n%s", buf.String())
+			if entry == nil {
+				t.Fatalf("no 'start loading animation' entry with latency_ms:\n%s", buf.String())
 			}
-			if line["ok"] != tt.wantOK {
-				t.Errorf("ok = %v, want %v", line["ok"], tt.wantOK)
+			if entry["ok"] != tt.wantOK {
+				t.Errorf("ok = %v, want %v", entry["ok"], tt.wantOK)
 			}
-			if ms, isNum := line["latency_ms"].(float64); !isNum || ms < tt.minMS || ms > tt.maxMS {
-				t.Errorf("latency_ms = %v, want a number in [%v, %v]", line["latency_ms"], tt.minMS, tt.maxMS)
+			if ms, isNum := entry["latency_ms"].(float64); !isNum || ms < tt.minMS || ms > tt.maxMS {
+				t.Errorf("latency_ms = %v, want a number in [%v, %v]", entry["latency_ms"], tt.minMS, tt.maxMS)
 			}
 		})
 	}

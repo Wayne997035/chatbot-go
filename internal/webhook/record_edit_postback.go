@@ -66,7 +66,8 @@ func (h *WebhookHandler) clearPickState(ctx context.Context, userID string) {
 		slog.Warn("record edit read conversation state", "error", redact.Error(err))
 		return
 	}
-	if st != nil && st.Type == conversation.TypeIntentClarify && st.IntentClarify != nil && st.IntentClarify.Kind == conversation.IntentClarifyPick {
+	if st != nil && st.Type == conversation.TypeIntentClarify && st.IntentClarify != nil &&
+		st.IntentClarify.Kind == conversation.IntentClarifyPick {
 		h.clearState(ctx, userID)
 	}
 }

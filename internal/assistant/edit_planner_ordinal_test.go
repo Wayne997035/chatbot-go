@@ -29,7 +29,7 @@ func ordinalMeal(id, uid, mealType, item string, at time.Time) meal.Meal {
 }
 
 // ordinalPrompt 用規劃器自己的讀取與組字產生提示詞；讀取端不比對 userID.
-func ordinalPrompt(t *testing.T, meals []meal.Meal) (*editRecords, string) {
+func ordinalPrompt(t *testing.T, meals []meal.Meal) (recs *editRecords, prompt string) {
 	t.Helper()
 	a, _ := plannerAssistant(&fakeCompleter{}, meals, nil, true)
 	a.now = ordinalNow

@@ -1,11 +1,6 @@
 package webhook
 
 import (
-	"chatbot-go/internal/assistant/recordedit"
-	"chatbot-go/internal/conversation"
-	"chatbot-go/internal/intent"
-	"chatbot-go/internal/models"
-	"chatbot-go/internal/nutrition"
 	"context"
 	"errors"
 	"log/slog"
@@ -13,6 +8,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"chatbot-go/internal/assistant/recordedit"
+	"chatbot-go/internal/conversation"
+	"chatbot-go/internal/intent"
+	"chatbot-go/internal/models"
+	"chatbot-go/internal/nutrition"
 )
 
 // [F1225-80] 反問之後使用者自己打字的測試；夾具重用 ai_t3e_route_test.go，期望字串照規格逐字寫.
@@ -152,7 +153,7 @@ func TestPendingReplyPicksCandidate(t *testing.T) {
 	t.Run("profile_uses_the_original_sentence", func(t *testing.T) {
 		spy := aiT3eSpy(t, intent.UpdateProfile, true)
 		f := prCard(t, "我最近瘦到 65公斤", aiT3eLow(intent.Chitchat, intent.UpdateProfile), prAnswer(intent.UpdateProfile, true, 1))
-		prSend(t, f, "更新 順便說我很開心")
+		prSend(t, f, "更新，謝謝")
 		if want := []string{"我最近瘦到 65公斤"}; !slices.Equal(spy.texts, want) {
 			t.Errorf("route texts = %q, want %q", spy.texts, want)
 		}
@@ -305,7 +306,6 @@ func TestPendingReplyDayCard(t *testing.T) {
 	})
 }
 
-// TestPendingReplyMixedCard [F1225-84] 混合卡只在 AI 路徑存狀態.
 // TestPendingReplySupplementClash [F1226-40] 打字回答帶了不同的數值、還沒到的或別天的事：0 筆，請使用者整句重傳.
 func TestPendingReplySupplementClash(t *testing.T) {
 	runCard, bodyCard := aiT3eLow(intent.LogMeal, intent.LogWorkout), aiT3eLow(intent.Chitchat, intent.UpdateProfile)
@@ -347,6 +347,19 @@ func TestPendingReplySupplementClash(t *testing.T) {
 		{"half_marathon", "跑了全馬", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，不對是半馬"},
 		{"meal_day_card_not_that_day", "上週晚餐吃了牛肉麵", meal, prAnswer(intent.LogMeal, true, 2), "第二個，不是那天"},
 		{"meal_day_card_wrong_day", "上週晚餐吃了牛肉麵", meal, prAnswer(intent.LogMeal, true, 2), "第二個，日期不對"},
+		{"meal_next_week_mentioned", "午餐吃了牛肉麵", runCard, prAnswer(intent.LogMeal, false, 1), "記第一個，下週還要去吃牛排"},
+		{"meal_other_day_other_food", "午餐吃了牛肉麵", runCard, prAnswer(intent.LogMeal, true, 1), "記第一個，昨天也吃了牛排"},
+		{"body_not_right", "我最近瘦到 65公斤", bodyCard, prAnswer(intent.UpdateProfile, true, 1), "更新，不對"},
+		{"body_other_number_not_flagged", "我最近瘦到 65公斤", bodyCard, prAnswer(intent.UpdateProfile, false, 1), "更新，不對是一百二"},
+		{"body_not_right_not_flagged", "我最近瘦到 65公斤", bodyCard, prAnswer(intent.UpdateProfile, false, 1), "更新，不對"},
+		{"body_someone_else_not_flagged", "我最近瘦到 65公斤", bodyCard, prAnswer(intent.UpdateProfile, false, 1), "更新，那是我朋友的"},
+		{"did_not_run_not_flagged", "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, false, 2), "記運動，沒跑啦"},
+		{"about_to_run_not_flagged", "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, false, 2), "記運動，我才要跑"},
+		{"only_a_little", "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, true, 2), "第二個，只跑了一下"},
+		{"day_card_not_right_not_flagged", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, false, 2), "第二個，不對"},
+		{"mixed_card_not_right_not_flagged", prMixed, workout, prAnswer(intent.LogWorkout, false, 1), "第一個，不對"},
+		{"plan_not_flagged", "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, false, 2), "記運動，明天才要跑"},
+		{"other_activity_without_amount", "我剛剛去跑步了", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，是騎車 40分鐘"},
 		{"day_card_two_days", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2), "第二個，不是上週二是上週三"},
 		{"day_card_two_dates", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2), "第二個，不是12/1是11/30"},
 		{"day_card_weekday", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2), "第二個，是禮拜天跑的"},
@@ -381,15 +394,17 @@ func TestPendingReplySupplementClash(t *testing.T) {
 	})
 
 	t.Run("only_a_choice_is_recorded_even_when_flagged_as_added", func(t *testing.T) {
-		for _, answer := range []string{"第二個", "2", "選2", "記運動 2", "第二個，謝謝"} {
+		for _, answer := range []string{"第二個", "2", "選2", "記運動 2", "第二個，謝謝", "第二個，幫我記一下", "就第二個那一個"} {
 			f := prCard(t, "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, true, 2))
-			if prSend(t, f, answer); len(f.workouts.Items) != 1 || f.workouts.Items[0].DurationMin != 30 {
+			prSend(t, f, answer)
+			if len(f.workouts.Items) != 1 || f.workouts.Items[0].DurationMin != 30 {
 				t.Errorf("%q: workouts = %+v, want one of 30 minutes", answer, f.workouts.Items)
 			}
 		}
 		for _, answer := range []string{"第二個，就那天", "第二個，上週二那天"} {
 			f := prCard(t, "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2))
-			if prSend(t, f, answer); len(f.workouts.Items) != 1 {
+			prSend(t, f, answer)
+			if len(f.workouts.Items) != 1 {
 				t.Errorf("%q: workouts = %d, want 1", answer, len(f.workouts.Items))
 			}
 		}
@@ -401,6 +416,17 @@ func TestPendingReplySupplementClash(t *testing.T) {
 		prSend(t, f, "記運動，40分鐘")
 		if want := []string{"我剛剛去跑步了（補充：記運動，40分鐘）"}; !slices.Equal(spy.texts, want) {
 			t.Errorf("route texts = %q, want %q", spy.texts, want)
+		}
+	})
+
+	t.Run("anything_else_said_about_a_meal_is_merged_even_when_not_flagged", func(t *testing.T) {
+		for original, answer := range map[string]string{"午餐吃了2碗飯": "記第一個，還有3顆水餃", "午餐吃了牛肉麵": "記第一個，沒吃完啦"} {
+			spy := aiT3eSpy(t, intent.LogMeal, true)
+			f := prCard(t, original, runCard, prAnswer(intent.LogMeal, false, 1))
+			prSend(t, f, answer)
+			if want := []string{original + "（補充：" + answer + "）"}; !slices.Equal(spy.texts, want) {
+				t.Errorf("route texts = %q, want %q", spy.texts, want)
+			}
 		}
 	})
 
@@ -422,6 +448,29 @@ func TestPendingReplySupplementClash(t *testing.T) {
 		}
 	})
 
+	t.Run("only_the_day_is_corrected", func(t *testing.T) {
+		for _, add := range []bool{true, false} { // 分類器漏標補充也要記在昨天
+			f := prCard(t, "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, add, 2))
+			prSend(t, f, "記運動，是昨天跑的")
+			if len(f.workouts.Items) != 1 || f.workouts.Items[0].DoneAt.In(f.now.Location()).Format("1/2") != f.now.AddDate(0, 0, -1).Format("1/2") {
+				t.Errorf("add=%v: workouts = %+v, want one yesterday", add, f.workouts.Items)
+			}
+		}
+		spy := aiT3eSpy(t, intent.LogMeal, true)
+		f := prCard(t, "午餐吃了牛肉麵", runCard, prAnswer(intent.LogMeal, false, 1))
+		prSend(t, f, "記第一個，是昨天的")
+		if want := []string{"午餐吃了牛肉麵（補充：記第一個，是昨天的）"}; !slices.Equal(spy.texts, want) {
+			t.Errorf("route texts = %q, want %q", spy.texts, want)
+		}
+	})
+
+	t.Run("both_options_apart", func(t *testing.T) {
+		f := prCard(t, prMealBody, aiT3eLow(intent.LogMeal, intent.UpdateProfile), prAnswer(intent.LogMeal, false, 1, 2))
+		if got := prSend(t, f, "兩個分開記"); got == prClash || f.profiles.Items["U1"].WeightKG != 50 {
+			t.Errorf("reply = %q profile = %+v, want both recorded", got, f.profiles.Items["U1"])
+		}
+	})
+
 	t.Run("same_amount_repeated_is_recorded", func(t *testing.T) {
 		f := prCard(t, "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, false, 2))
 		prSend(t, f, "記運動，就是那30分鐘")
@@ -431,6 +480,7 @@ func TestPendingReplySupplementClash(t *testing.T) {
 	})
 }
 
+// TestPendingReplyMixedCard [F1225-84] 混合卡只在 AI 路徑存狀態.
 func TestPendingReplyMixedCard(t *testing.T) {
 	card := func(t *testing.T, next *intent.Decision) *aiT3eFix {
 		t.Helper()
@@ -776,7 +826,7 @@ func TestExpiredCardLabel(t *testing.T) {
 		f := newAiT3eFix(t, aiT3eHigh(intent.LogMeal))
 		f.h.WithIntent(nil)
 		if got := prSend(t, f, "記成一餐"); got == prExpired {
-			t.Errorf("reply = %q, want the unchanged behaviour", got)
+			t.Errorf("reply = %q, want the unchanged behavior", got)
 		}
 	})
 }

@@ -1,13 +1,6 @@
 package webhook
 
 import (
-	"chatbot-go/internal/assistant/recordedit"
-	"chatbot-go/internal/conversation"
-	"chatbot-go/internal/fitness"
-	"chatbot-go/internal/intent"
-	"chatbot-go/internal/line"
-	"chatbot-go/internal/models"
-	"chatbot-go/internal/redact"
 	"context"
 	"errors"
 	"log/slog"
@@ -15,6 +8,14 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"chatbot-go/internal/assistant/recordedit"
+	"chatbot-go/internal/conversation"
+	"chatbot-go/internal/fitness"
+	"chatbot-go/internal/intent"
+	"chatbot-go/internal/line"
+	"chatbot-go/internal/models"
+	"chatbot-go/internal/redact"
 )
 
 // [F1225-80] 反問之後使用者自己打字：同一次分類判斷「在回答」或「在講別的」，在回答就執行卡上選的項目.
@@ -146,33 +147,41 @@ func (p *pendingAsk) pickedDay(i int) string {
 	return p.day.Days[i]
 }
 
-// supplementClashes [F1226-40] 打字回答和原句併起來會記錯：不寫入，請使用者整句重傳.
+// addsMore [F1226-40] 回答除了選項還講了別的，要併進原句：分類器說有、講到日子，或有認不出的字（分類器可能漏標）.
+func (h *WebhookHandler) addsMore(p *pendingAsk, day, answer string, add bool) bool {
+	now := h.dailyNow()
+	_, status := fitness.ParseDayAt(answer, now)
+	return add || status != fitness.DayNone ||
+		!fitness.OnlyPicks(p.text, answer, p.options, now, p.answerDay(day, now))
+}
+
+// supplementClashes [F1226-40] 回答講的別的內容和原句併起來會記錯：不寫入，請使用者整句重傳. 不看分類器的旗標，它可能漏標.
 // day 是選到的日期，沒有日期卡時是空字串.
-//   - 說了補充（add）：日期卡、原句已有數值的運動，只有確定沒講別的內容才寫；身體資料沒有別的數字才寫；
-//     通用卡的餐點與沒有數值的運動照併，但不能帶還沒到的日子.
-//   - 沒說補充：仍擋不同的數值、運動與日子（分類器可能判錯）.
-func (h *WebhookHandler) supplementClashes(p *pendingAsk, name, day, answer string, add bool) bool {
-	if name != intent.LogWorkout && name != intent.LogMeal && name != intent.UpdateProfile {
-		return false
-	}
+//   - 併不進去的（身體資料、日期卡、混合卡、原句已有數值的運動）：只有確定沒講別的內容才寫.
+//   - 照併的（通用卡的餐點、沒有數值的運動）：提到日子時，只准是在改這一筆的日子.
+func (h *WebhookHandler) supplementClashes(p *pendingAsk, name, day, answer string) bool {
 	now := h.dailyNow()
 	picked := p.answerDay(day, now)
-	off, status := fitness.ParseDayAt(answer, now)
-	if picked != nil && status == fitness.DayOK && off != *picked {
-		return true
-	}
-	if name != intent.LogMeal && (fitness.ValuesDiffer(p.text, answer) || fitness.ActivityDiffers(p.text, answer)) {
-		return true
-	}
-	switch {
-	case !add:
+	more := !fitness.OnlyPicks(p.text, answer, p.options, now, picked)
+	switch name {
+	case intent.UpdateProfile:
+		return more
+	case intent.LogWorkout:
+		if fitness.ActivityDiffers(p.text, answer) {
+			return true
+		}
+		if fitness.HasValue(p.text) {
+			return more
+		}
+	case intent.LogMeal:
+	default:
 		return false
-	case name == intent.UpdateProfile:
-		return fitness.SaysNumber(answer, p.options)
-	case p.day != nil, name == intent.LogWorkout && fitness.HasValue(p.text):
-		return !fitness.OnlyPicks(p.text, answer, p.options, now, picked)
 	}
-	return fitness.MentionsFuture(answer, now)
+	if picked != nil {
+		return more
+	}
+	_, status := fitness.ParseDayAt(answer, now)
+	return fitness.MentionsFuture(answer, now) || status != fitness.DayNone && more
 }
 
 // answerDay 補充講的日子必須等於哪一天：日期卡是選到的那天，混合卡（不看補充）是原句那天；通用卡會把補充併進原句，不限.
@@ -194,7 +203,8 @@ func (h *WebhookHandler) runPicked(ctx context.Context, m *textMessage, i int, a
 		h.replyOneAtATime(ctx, m)
 		return
 	}
-	if h.supplementClashes(p, p.candidate(i), p.pickedDay(i), m.text, add) {
+	add = h.addsMore(p, p.pickedDay(i), m.text, add)
+	if h.supplementClashes(p, p.candidate(i), p.pickedDay(i), m.text) {
 		_ = h.line.ReplyText(ctx, m.replyToken, supplementClashMessage)
 		return
 	}
@@ -307,7 +317,8 @@ func (h *WebhookHandler) runBothPicked(ctx context.Context, m *textMessage, pick
 		}
 		names = append(names, p.Candidates[n-1])
 	}
-	if slices.ContainsFunc(names, func(name string) bool { return h.supplementClashes(m.pending, name, "", m.text, add) }) {
+	add = h.addsMore(m.pending, "", m.text, add)
+	if slices.ContainsFunc(names, func(name string) bool { return h.supplementClashes(m.pending, name, "", m.text) }) {
 		_ = h.line.ReplyText(ctx, m.replyToken, supplementClashMessage)
 		return
 	}
