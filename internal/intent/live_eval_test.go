@@ -37,7 +37,8 @@ var (
 		"晚餐的熱量算錯了，幫我改成 600 大卡",
 		"剛剛那筆運動的距離不對，應該是 5 公里",
 		"把今天的早餐刪除",
-		"這個便當我只吃了一半，幫我改成一半的熱量",
+		// [F1226-11] 純改數字；「只吃一半」是調整份量，不是改紀錄.
+		"昨天晚餐那筆熱量改成 450 大卡",
 		"麵包裡面有加起司，熱量應該比 100 高",
 		"請更新成你剛剛估的數字",
 	}
@@ -98,11 +99,12 @@ func classifyAll(t *testing.T, c *Classifier, texts []string) []editClassified {
 	for _, text := range texts {
 		item := editClassified{text: text, gate: PassesGate(text)}
 		if item.gate {
+			liveIntentPace() // [F1226-12] 連續打模型會撞用量上限，失敗會被算成沒中.
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			item.res, item.err = c.Classify(ctx, text, Hints{})
 			cancel()
 		}
-		t.Logf("%q gate=%v intent=%s confidence=%s err=%v", text, item.gate, item.res.Intent, item.res.Confidence, item.err)
+		t.Log(liveClassifyLogLine(&item))
 		out = append(out, item)
 	}
 	return out
@@ -110,6 +112,7 @@ func classifyAll(t *testing.T, c *Classifier, texts []string) []editClassified {
 
 // TestLiveEditClassify L10：分類器真模型表.
 func TestLiveEditClassify(t *testing.T) {
+	liveSlowPace(t)
 	cfg := liveClassifierConfig(t)
 	client := &http.Client{Timeout: 60 * time.Second}
 	settings := liveSettings(cfg)
@@ -291,6 +294,7 @@ func judgeLogMealClassify(positives, negatives []editClassified) []string {
 
 // TestLiveLogMealClassify [F34-28] 記餐意圖真模型表（含時段字正例「中午 黑麥酸種麵包兩個手掌大小」與反例「今天晚上會下雨嗎」「中午開會好累」）.
 func TestLiveLogMealClassify(t *testing.T) {
+	liveSlowPace(t)
 	cfg := liveClassifierConfig(t)
 	client := &http.Client{Timeout: 60 * time.Second}
 	settings := liveSettings(cfg)
@@ -428,8 +432,8 @@ func liveIntentPace() {
 	liveIntentPacer.last = time.Now()
 }
 
-// runLiveCorpus [F1204-24] 語料每一列（除固定指令）送分類器；失敗同列最多再試 liveIntentInfraRetries 次.
-func runLiveCorpus(t *testing.T, c *Classifier, rows []map[string]string, pace func()) []liveCorpusResult {
+// runLiveCorpus [F1204-24] 語料每一列（除固定指令）送分類器；失敗同列最多再試 retries 次.
+func runLiveCorpus(t *testing.T, c *Classifier, rows []map[string]string, pace func(), retries int) []liveCorpusResult {
 	t.Helper()
 	results := make([]liveCorpusResult, 0, len(rows))
 	for _, row := range rows {
@@ -439,7 +443,7 @@ func runLiveCorpus(t *testing.T, c *Classifier, rows []map[string]string, pace f
 		}
 		hints := Hints{LastTurnOfferedEdit: slices.Contains(liveHintIDs, id), AfterWeather: slices.Contains(liveAfterWeatherIDs, id)}
 		r := liveCorpusResult{id: id, text: text, wantIntent: row["want_intent"]}
-		for attempt := 0; attempt <= liveIntentInfraRetries; attempt++ {
+		for attempt := 0; attempt <= retries; attempt++ {
 			pace()
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			start := time.Now()
@@ -604,7 +608,7 @@ func TestLiveCorpus(t *testing.T) {
 	}
 	t.Logf("可用供應商：%v", r.Configured())
 	rows := loadCorpusRows(t)
-	results := runLiveCorpus(t, New(r), rows, liveIntentPace)
+	results := runLiveCorpus(t, New(r), rows, liveIntentPace, liveIntentInfraRetries)
 	if err := liveCorpusCoverageErr(rows, results); err != nil {
 		t.Fatalf("不印判定行：%v", err)
 	}
@@ -806,7 +810,7 @@ func TestLiveCorpusJudge(t *testing.T) {
 			return ai.Result{Text: `{"intent":"chitchat","confidence":"high","alt":"","also_ask":false,"args":{}}`}
 		}}
 		var paces int
-		results := runLiveCorpus(t, New(fake), rows, func() { paces++ })
+		results := runLiveCorpus(t, New(fake), rows, func() { paces++ }, liveIntentInfraRetries)
 		// 208 = 語料 211 列扣掉固定指令 3 列（D9、D15-a、D15-b，見 liveFixedCommandIDs）；語料增刪列時要同步本段的送出列數、
 		// completer / pace 次數、readRows、writeRows [F1208-28][F1208-30][F1215-67][F1223-14].
 		if len(results) != 208 {
@@ -873,7 +877,7 @@ func TestLiveCorpusJudge(t *testing.T) {
 			return ai.Result{Text: `{"intent":"log_workout","confidence":"high","alt":"","also_ask":false,"args":{}}`}
 		}}
 		var paces int
-		results := runLiveCorpus(t, New(fake), rows, func() { paces++ })
+		results := runLiveCorpus(t, New(fake), rows, func() { paces++ }, liveIntentInfraRetries)
 		if calls["午餐吃了牛肉麵"] != 3 || calls["今天跑步"] != 1 || paces != 4 {
 			t.Errorf("R1 呼叫 %d、R2 呼叫 %d、pace %d，want 3 / 1 / 4", calls["午餐吃了牛肉麵"], calls["今天跑步"], paces)
 		}

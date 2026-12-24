@@ -285,6 +285,35 @@ func TestPromptT5RowsNotLeaked(t *testing.T) {
 	}
 }
 
+// [F1226-10] TestPromptPurchaseRule 記運動的說明分得出「只是買到器材」與「真的做了」，且驗收句不原樣進 prompt.
+func TestPromptPurchaseRule(t *testing.T) {
+	d := describeOf(t, LogWorkout)
+	for _, want := range []string{"器材名稱不算動作", "同一句有說做了什麼動作"} {
+		if !strings.Contains(d, want) {
+			t.Errorf("log_workout Describe lacks %q", want)
+		}
+	}
+	corpus := map[string]string{}
+	for _, r := range loadCorpusRows(t) {
+		corpus[r["id"]] = r["text"]
+	}
+	sentences := []string{
+		"剛買了啞鈴 做了 3組10下彎舉", "我買了跑步機 跑了30分鐘", "剛買到啞鈴 做了10下彎舉", "入手新槓 臥推 60公斤 5組", "入手20公斤啞鈴 10下",
+	}
+	for _, id := range []string{"W53", "W54", "W42", "W58"} {
+		if corpus[id] == "" {
+			t.Fatalf("corpus lacks %s", id)
+		}
+		sentences = append(sentences, corpus[id])
+	}
+	p := BuildPrompt()
+	for _, s := range sentences {
+		if strings.Contains(p, s) {
+			t.Errorf("sentence %q appears verbatim in BuildPrompt", s)
+		}
+	}
+}
+
 // [F1208-64] TestNumberSpans 守住數字記號切法：小數整段一個記號（65.5.3 → 65.5 與 3）、句尾「.」不吞、整數自成一個記號.
 func TestNumberSpans(t *testing.T) {
 	tests := []struct {
@@ -378,7 +407,9 @@ func TestDescribesPinned(t *testing.T) {
 		{
 			LogWorkout,
 			"使用者說自己已經做了運動（含重訓），或要記運動；問句、打算要做（還沒做）、日期還沒到的（明天、後天、下週的運動，就算寫了重量、次數或時間）都不是；同一句也說了已經做完的（例如「今天…，明天再…」），照記（同時在問就把 also_ask 填 true）；整句只是在問的不算" +
-				"；叫你記、或講出動作加重量或次數，而沒有問句、打算、未來時間的，也是要記運動",
+				"；叫你記、或講出動作加重量或次數，而沒有問句、打算、未來時間的，也是要記運動" +
+				"；但整句是在講買到或拿到器材（買了、買到、入手之類），公斤、幾下只是在講那件器材，沒有說自己做了什麼動作、也沒有講做幾組，就是 chitchat、confidence 填 high，不是記運動" +
+				"（在這種買器材的句子裡，啞鈴、槓鈴、跑步機這類器材名稱不算動作；這時「一組啞鈴」的一組是一套器材，不算組數）；同一句有說做了什麼動作、跑了多久或做了幾組的，照記運動",
 		},
 	}
 	for _, tt := range tests {
