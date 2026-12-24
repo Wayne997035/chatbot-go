@@ -356,6 +356,7 @@ func TestPendingReplySupplementClash(t *testing.T) {
 		{"body_someone_else_not_flagged", "我最近瘦到 65公斤", bodyCard, prAnswer(intent.UpdateProfile, false, 1), "更新，那是我朋友的"},
 		{"did_not_run_not_flagged", "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, false, 2), "記運動，沒跑啦"},
 		{"about_to_run_not_flagged", "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, false, 2), "記運動，我才要跑"},
+		{"amount_only_the_value_pattern_sees", "游泳 20趟", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，40分鐘"},
 		{"only_a_little", "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, true, 2), "第二個，只跑了一下"},
 		{"day_card_not_right_not_flagged", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, false, 2), "第二個，不對"},
 		{"mixed_card_not_right_not_flagged", prMixed, workout, prAnswer(intent.LogWorkout, false, 1), "第一個，不對"},

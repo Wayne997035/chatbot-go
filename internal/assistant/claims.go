@@ -172,7 +172,7 @@ const doneGap = `(?:經)?(?:完成|自動|順利|成功|直接|一併|先|再|�
 
 var (
 	// [F1225-04] 完成詞加寫入動詞預設是宣稱，下面的詞表列舉豁免.
-	doneEditRe = regexp.MustCompile(`已` + doneGap + `(` + editVerb + `|刪除|刪掉|移除|取消|合併)`)
+	doneEditRe = regexp.MustCompile(`已` + doneGap + `(` + editVerb + `|換成|改好|刪除|刪掉|移除|取消|合併)`)
 	doneDataRe = regexp.MustCompile(`已` + doneGap + `(` + recordVerb + `|存檔|保存)`)
 	finishedRe = regexp.MustCompile(`記(?:好|下來?|上)(?:了|囉|啦)|記(?:進去|上去|起來)了|(?:記錄|紀錄|登錄|儲存|存檔)(?:成功|完成|完畢|好了|好囉)`)
 	// 「記住了」要是第一人稱、且提到紀錄類受詞才算.
@@ -201,7 +201,8 @@ var (
 	recordedRe   = regexp.MustCompile(`飲食|運動|菜單|份量`)
 	// habitRe 改成的是一種習慣（每週三次、少油少鹽、清淡為主）；改成一個量、一種運動、一道菜都是在講紀錄.
 	// 「低脂」「高蛋白」「少糖」後面接食物就是一道菜，所以只認整段都在講吃法的.
-	habitRe = regexp.MustCompile(`每[天日週周月餐次]|(?:少[油鹽糖甜量]|多[蔬菜水]|低[油脂糖醣鈉])+(?:$|[了的很，,])|清淡|規律|均衡|為主`)
+	habitRe = regexp.MustCompile(`每[天日週周月餐次]|少量多餐|為主|` +
+		`(?:少[油鹽糖甜]|多[蔬菜水]|低[油脂糖醣鈉]|清淡|規律|均衡)+(?:$|[了很，,]|一?[點点些]|的(?:$|[了，,]|飲食|習慣|方式|吃法))`)
 	// recordAmountRe 改成的是一個量：紀錄才有的東西.
 	recordAmountRe = regexp.MustCompile(`^[為成到至了約\s]*[\d.,]+\s*(?:大卡|千卡|卡|kcal|公里|km|分鐘|小時|公斤|kg|公克|克|份|組|下)`)
 	// oneRecordRe 講的是某一筆：帶日子、時間或「那筆」.
@@ -250,7 +251,7 @@ func (c *doneClaim) exempt() bool {
 }
 
 // lifeVerbs 使用者對自己的生活會做的事；更新、修改、刪除只有紀錄才有，主詞是誰都是宣稱.
-var lifeVerbs = []string{"調整", "改成", "改為"}
+var lifeVerbs = []string{"調整", "改成", "改為", "換成", "改好"}
 
 // userActs 句子講的是使用者自己做的事，或在問使用者做了沒.
 func (c *doneClaim) userActs() bool {
