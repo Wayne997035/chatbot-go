@@ -355,7 +355,7 @@ func maskDayCompounds(rs []rune) []rune {
 				i++
 			}
 		case "前天": // [F1215-31] 「出門前天氣很冷」的「前天」是「前」+「天氣」；[F1224-50] 「下週前天天跑步」是「前」+「天天」
-			if splitDayBefore(out[i+2:]) {
+			if splitDayBefore(out[:i], out[i+2:]) {
 				out[i], out[i+1] = fillMask, fillMask
 				i++
 			}
@@ -364,11 +364,17 @@ func maskDayCompounds(rs []rune) []rune {
 	return out
 }
 
-// splitDayBefore [F1224-50] 「前天」後面接的字（rest）說明它其實不是前天：天氣、天候，或「天天」（「前天天氣很好」仍是前天）.
-func splitDayBefore(rest []rune) bool {
-	weather := func(i int) bool { return i < len(rest) && strings.ContainsRune("氣气候", rest[i]) }
-	return weather(0) || len(rest) > 0 && rest[0] == '天' && !weather(1)
+// splitDayBefore [F1224-50] 「前天」後面接的字（rest）說明它其實不是前天：天氣、天候，或「天天」加動作（「下週前天天跑步」）.
+// 「前天天下雨」「前天天氣很好」仍是前天；「大前天天…」是大前天.
+func splitDayBefore(before, rest []rune) bool {
+	if len(rest) > 0 && strings.ContainsRune("氣气候", rest[0]) {
+		return true
+	}
+	return (len(before) == 0 || before[len(before)-1] != '大') && everyDayAction.MatchString(string(rest))
 }
+
+// everyDayAction [F1224-50] 接在「前天」後面、要讀成「天天做某件事」的寫法；「天下雨」「天黑」「天打雷」「天慢慢黑」講的是天色，不算.
+var everyDayAction = regexp.MustCompile(`^天[都也要會会得去有在]*(?:跑|走|游|練|练|做|運動|运动|騎|骑|健身|健走|深蹲|重訓|重训|爬|慢跑|快走|吃|喝|戒|打(?:球|拳|籃|篮|羽|桌|網|网))`)
 
 // itemThenDayBefore [F1224-31] 「項目前天深蹲」是「項目」+「前天」，不是「目前」：前一字能和「目」組成詞、後面接完整的「前天」才算；
 // 「目前天天」「目前天氣」「目前天數」照舊當「目前」.
@@ -379,7 +385,7 @@ func itemThenDayBefore(rs []rune, i int) bool {
 	if i+2 >= len(rs) || rs[i+2] != '天' {
 		return false
 	}
-	return i+3 >= len(rs) || !strings.ContainsRune("天氣气數数", rs[i+3])
+	return i+3 >= len(rs) || !strings.ContainsRune("天氣气數数候黑亮", rs[i+3])
 }
 
 // scanExclusions 閒聊排除（決策 59231199 ②；只有 5 條，每條都含非日期單位字）：排除片段內的數字不當日期、也不當線索.

@@ -466,33 +466,55 @@ func dropLastRune(s string) string {
 	return s[:len(s)-size]
 }
 
+// sharedReports [F1224-41] 前面那串地名（before）和新的地名共同出自哪幾筆；before 空 = 新的一串.
+func sharedReports(before, next []int) []int {
+	if len(before) == 0 {
+		return next
+	}
+	var both []int
+	for _, i := range next {
+		if slices.Contains(before, i) {
+			both = append(both, i)
+		}
+	}
+	return both
+}
+
 // quakeAnswerListed [F1223-24] 整句要能由左到右拆成列出的地名（後面可接方位詞）與准用詞；簡體、鄉鎮、災情、安撫的字拆不掉，整句不印.
 func quakeAnswerListed(answer string, epicenters []string) bool {
 	same := strings.NewReplacer("臺", "台")
 	var places, seaPlaces []string
-	for _, e := range epicenters {
+	owners := make(map[string][]int) // 每個地名出自哪幾筆震央
+	for i, e := range epicenters {
 		words, sea := quakePlaceWords(same.Replace(e))
 		places = append(places, words...)
+		for _, w := range words {
+			owners[w] = append(owners[w], i)
+		}
 		if sea {
 			seaPlaces = append(seaPlaces, words...)
 		}
 	}
 	var suffixes []string // 目前位置緊接在地名後面時可以接的詞
-	joined := false       // [F1224-41] 上一個地名之後還沒有遇到並列或斷句：再接地名就是兩筆拼出一個不存在的地點
+	var joined []int      // [F1224-41] 還沒遇到並列或斷句前，這串地名可能共同指的那幾筆；沒有共同的一筆就是拼出來的地點
 	for rest := same.Replace(answer); rest != ""; {
 		n := quakeKnownPrefix(rest, places)
 		switch {
-		case n > 0 && joined:
-			return false
 		case n > 0:
-			joined, suffixes = true, quakeLandSuffixes
+			joined = sharedReports(joined, owners[rest[:n]])
+			if len(joined) == 0 {
+				return false
+			}
+			suffixes = quakeLandSuffixes
 			if slices.Contains(seaPlaces, rest[:n]) {
 				suffixes = slices.Concat(quakeLandSuffixes, quakeSeaSuffixes)
 			}
 		default:
 			if n = quakeKnownPrefix(rest, suffixes); n == 0 {
 				n, suffixes = quakeKnownPrefix(rest, quakeAnswerWords), nil
-				joined = joined && !slices.Contains(quakePlaceBreaks, rest[:n])
+				if slices.Contains(quakePlaceBreaks, rest[:n]) {
+					joined = nil
+				}
 			}
 		}
 		if n == 0 {

@@ -150,6 +150,8 @@ type providerRun struct {
 	provider Provider
 	// tried 兩輪共用：同一請求不重打同一模型，MaxAttempts 上限跨兩輪合計.
 	tried map[string]bool
+	// again 已經進第二輪.
+	again bool
 	// allowLimited 第二輪：限流中的模型也可以打.
 	allowLimited bool
 	// skipped 有模型因限流被跳過.
@@ -164,18 +166,33 @@ func (r *Router) retryDeferred(ctx context.Context, capped, deferred []*provider
 	if len(deferred) == 0 {
 		return
 	}
-	runs := slices.Concat(capped, deferred)
+	runs := slices.Concat(capped, deferred) // 同一家可能兩張名單都有.
+	reserving := req.Capability() == Vision || req.ReserveLater
 	for i, run := range runs {
 		if ctx.Err() != nil || res.Attempts >= r.settings.MaxTotalAttempts {
 			return
 		}
-		run.allowLimited = i >= len(capped)
-		waiting := len(runs) - i - 1
+		run.again, run.allowLimited = true, i >= len(capped)
+		waiting := untriedRuns(runs[i+1:])
+		if reserving && run.allowLimited && len(run.tried) > 0 && waiting > 0 {
+			continue // [F1224-53] 打過的那家不再佔次數，先讓還沒打到的每一家輪到.
+		}
 		if text, model := r.walk(ctx, run, req, res, r.attemptCeiling(req, waiting, res.Attempts), waiting); text != "" {
 			res.Text, res.Provider, res.Model = text, run.provider.Name(), model
 			return
 		}
 	}
+}
+
+// untriedRuns [F1224-53] 這次請求還一次都沒打過的供應商數；同一家在兩張名單裡不重複佔名額.
+func untriedRuns(runs []*providerRun) int {
+	n := 0
+	for _, run := range runs {
+		if len(run.tried) == 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // coolestLast 把冷卻中的供應商排到最後，兩組各自保持原順序（全部冷卻時仍會依序嘗試）.
@@ -272,7 +289,7 @@ func (r *Router) walk(ctx context.Context, run *providerRun, req *Request, res *
 		model, floored = r.nextModel(ctx, run, capability, res, attemptTimeout, deadline, req.MinParamsB)
 		anyFloored = anyFloored || floored
 		if model == "" {
-			if !run.allowLimited { // [F1224-02] 第二輪沒有候選時不加任何行：第一輪已留過原因.
+			if !run.again { // [F1224-02] 第二輪沒有候選時不加任何行：第一輪已留過原因.
 				noteExhausted(res, run, req.MinParamsB, anyFloored, len(res.Errors) == errsBefore)
 			}
 			return "", ""

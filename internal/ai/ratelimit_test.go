@@ -380,3 +380,53 @@ func TestRouterWaitedRetryIgnoresOtherDeferral(t *testing.T) {
 		t.Errorf("res = %+v gemini calls = %v", res, gemini.calls)
 	}
 }
+
+// [F1224-53] 同一家同時在兩張名單：第二次輪到它不能把沒打過的那一家的次數用掉.
+func TestRouterSecondPassDuplicateDoesNotStarveLater(t *testing.T) {
+	groq := &fakeProvider{name: "groq", models: textModels("a1", "a2", "a3"), script: []fakeReply{{err: &APIError{Status: 400}}}}
+	gemini := &fakeProvider{name: "gemini", models: textModels("g1"), script: []fakeReply{{text: "ok"}}}
+	nvidia := &fakeProvider{name: "nvidia", models: textModels("n1"), script: []fakeReply{{text: "ok"}}}
+	r, clock := newTestRouter(&Settings{TextOrder: []string{"groq", "gemini", "nvidia"}}, groq, gemini, nvidia)
+	for _, k := range []modelKey{{"groq", Text, "a1"}, {"gemini", Text, "g1"}, {"nvidia", Text, "n1"}} {
+		r.limited[k] = clock.t.Add(time.Minute)
+	}
+
+	res := r.Complete(context.Background(), reserveReq())
+
+	if res.Provider != "gemini" || res.Attempts != 3 || joinCalls(groq) != "a2,a3" {
+		t.Errorf("res = %+v groq = %v gemini = %v", res, groq.calls, gemini.calls)
+	}
+}
+
+// [F1224-53] 第二輪挑不出模型時不再留原因：第一輪已經寫過同一家為什麼沒打.
+func TestRouterSecondPassAddsNoReason(t *testing.T) {
+	bad := []fakeReply{{err: &APIError{Status: 400}}}
+	groq := &fakeProvider{name: "groq", models: textModels("a1", "a2", "a3"), script: bad}
+	gemini := &fakeProvider{name: "gemini", models: textModels("g1"), script: bad}
+	r, clock := newTestRouter(&Settings{TextOrder: []string{"groq", "gemini"}}, groq, gemini)
+	for _, k := range []modelKey{{"groq", Text, "a1"}, {"gemini", Text, "g1"}} {
+		r.limited[k] = clock.t.Add(time.Minute)
+	}
+
+	res := r.Complete(context.Background(), reserveReq())
+
+	if got := strings.Count(strings.Join(res.Errors, "\n"), "剛被限流"); got != 1 {
+		t.Errorf("rate-limit reasons = %d, want only the first-pass one for gemini: %v", got, res.Errors)
+	}
+}
+
+// [F1224-53] 後面每一家都打過時，照原本順序重試限流的模型，不因為「後面還有一家」就跳過.
+func TestRouterSecondPassKeepsOrderWhenAllTried(t *testing.T) {
+	groq := &fakeProvider{name: "groq", models: textModels("a1", "a2"), script: []fakeReply{{err: &APIError{Status: 400}}, {text: "ok"}}}
+	gemini := &fakeProvider{name: "gemini", models: textModels("g1", "g2"), script: []fakeReply{{err: &APIError{Status: 400}}, {text: "ok"}}}
+	r, clock := newTestRouter(&Settings{TextOrder: []string{"groq", "gemini"}}, groq, gemini)
+	for _, k := range []modelKey{{"groq", Text, "a1"}, {"gemini", Text, "g1"}} {
+		r.limited[k] = clock.t.Add(time.Minute)
+	}
+
+	res := r.Complete(context.Background(), reserveReq())
+
+	if res.Provider != "groq" || res.Attempts != 3 || joinCalls(groq) != "a2,a1" {
+		t.Errorf("res = %+v groq = %v gemini = %v", res, groq.calls, gemini.calls)
+	}
+}
