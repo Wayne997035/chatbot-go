@@ -1,14 +1,6 @@
 package webhook
 
 import (
-	"context"
-	"errors"
-	"log/slog"
-	"slices"
-	"strings"
-	"time"
-	"unicode/utf8"
-
 	"chatbot-go/internal/assistant/recordedit"
 	"chatbot-go/internal/conversation"
 	"chatbot-go/internal/fitness"
@@ -16,6 +8,13 @@ import (
 	"chatbot-go/internal/line"
 	"chatbot-go/internal/models"
 	"chatbot-go/internal/redact"
+	"context"
+	"errors"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
 )
 
 // [F1225-80] 反問之後使用者自己打字：同一次分類判斷「在回答」或「在講別的」，在回答就執行卡上選的項目.
@@ -150,6 +149,7 @@ func (p *pendingAsk) pickedDay(i int) string {
 // addsMore [F1226-40] 回答除了選項還講了別的，要併進原句：分類器說有、講到日子，或有認不出的字（分類器可能漏標）.
 func (h *WebhookHandler) addsMore(p *pendingAsk, day, answer string, add bool) bool {
 	now := h.dailyNow()
+	answer = withoutDateNoun(answer)
 	_, status := fitness.ParseDayAt(answer, now)
 	return add || status != fitness.DayNone ||
 		!fitness.OnlyPicks(p.text, answer, p.options, now, p.answerDay(day, now))
@@ -157,10 +157,11 @@ func (h *WebhookHandler) addsMore(p *pendingAsk, day, answer string, add bool) b
 
 // supplementClashes [F1226-40] 回答講的別的內容和原句併起來會記錯：不寫入，請使用者整句重傳. 不看分類器的旗標，它可能漏標.
 // day 是選到的日期，沒有日期卡時是空字串.
-//   - 併不進去的（身體資料、日期卡、混合卡、原句已有數值的運動）：只有確定沒講別的內容才寫.
+//   - 併不進去的（身體資料、日期卡、混合卡、原句已有數值或補充帶否定的運動）：只有確定沒講別的內容才寫.
 //   - 照併的（通用卡的餐點、沒有數值的運動）：提到日子時，只准是在改這一筆的日子.
 func (h *WebhookHandler) supplementClashes(p *pendingAsk, name, day, answer string) bool {
 	now := h.dailyNow()
+	answer = withoutDateNoun(answer)
 	picked := p.answerDay(day, now)
 	more := !fitness.OnlyPicks(p.text, answer, p.options, now, picked)
 	switch name {
@@ -170,7 +171,7 @@ func (h *WebhookHandler) supplementClashes(p *pendingAsk, name, day, answer stri
 		if fitness.ActivityDiffers(p.text, answer) {
 			return true
 		}
-		if fitness.HasValue(p.text) {
+		if fitness.HasValue(p.text) || fitness.Negates(answer) {
 			return more
 		}
 	case intent.LogMeal:
@@ -183,6 +184,9 @@ func (h *WebhookHandler) supplementClashes(p *pendingAsk, name, day, answer stri
 	_, status := fitness.ParseDayAt(answer, now)
 	return fitness.MentionsFuture(answer, now) || status != fitness.DayNone && more
 }
+
+// withoutDateNoun 「第二個日期」的「日期」是在指選項，拿掉才不會被當成日子的線索.
+func withoutDateNoun(answer string) string { return strings.ReplaceAll(answer, "日期", "") }
 
 // answerDay 補充講的日子必須等於哪一天：日期卡是選到的那天，混合卡（不看補充）是原句那天；通用卡會把補充併進原句，不限.
 func (p *pendingAsk) answerDay(day string, now time.Time) *int {

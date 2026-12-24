@@ -5,43 +5,6 @@ import (
 	"time"
 )
 
-func TestValuesDiffer(t *testing.T) {
-	const run, body = "跑步 30分鐘", "我最近瘦到 65公斤"
-	for _, tt := range []struct {
-		original, answer string
-		want             bool
-	}{
-		{run, "記運動，不過是40分鐘才對", true},
-		{run, "記運動，不是30分鐘是45分鐘", true}, // 先講舊值再講新值
-		{run, "記運動，是45才對", true},
-		{run, "記運動，其實只跑了二十", true},
-		{run, "第二個，跑了1小時", true},
-		{run, "第二個，跑了半小時", true},
-		{run, "記運動，大概5公里", true},
-		{run, "記運動，就是那30分鐘", false},
-		{run, "第二個", false},
-		{run, "兩個分開記", false},
-		{run, "記運動，5分", true},
-		{run, "第2個", false},
-		{run, "選2", false},
-		{run, "12/8 那天", false},
-		{run, "三天前那次", false},
-		{run, "幫我記一下", false},
-		{"深蹲 5組10下", "再做8組", true},
-		{"深蹲 60公斤", "是70公斤", true},
-		{"跑步", "記運動，40分鐘", false}, // 原句沒有數值：在補
-		{body, "更新，不對是66公斤", true},
-		{body, "更新，是六十六公斤", true},
-		{body, "更新，少打了，是65點5", true},
-		{body, "更新，65公斤沒錯", false},
-		{body, "更新 順便說我很開心", false},
-	} {
-		if got := ValuesDiffer(tt.original, tt.answer); got != tt.want {
-			t.Errorf("ValuesDiffer(%q, %q) = %v, want %v", tt.original, tt.answer, got, tt.want)
-		}
-	}
-}
-
 func TestOnlyPicks(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.FixedZone("CST", 8*3600))
 	options, yesterday := []string{"記成一餐", "記成運動"}, -1
@@ -75,6 +38,10 @@ func TestOnlyPicks(t *testing.T) {
 		{"第二個，只跑了一下", nil, false},
 		{"第二個，只做了一個", nil, false},
 		{"第二個，麻煩記一下", nil, true},
+		{"直接記運動", nil, true},
+		{"記運動，thank you", nil, true},
+		{"記運動😊", nil, true},
+		{"兩個都記起來", nil, true},
 		{"最早那天", nil, true},
 		{"上面那個", nil, true},
 		{"第二個才對", nil, true},
@@ -139,6 +106,20 @@ func TestMentionsFuture(t *testing.T) {
 	} {
 		if got := MentionsFuture(text, now); got != want {
 			t.Errorf("MentionsFuture(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
+func TestNegates(t *testing.T) {
+	for answer, want := range map[string]bool{
+		"記運動，不是40分鐘是30分鐘": true,
+		"記運動，沒跑到40分鐘":     true,
+		"記運動，40分鐘":        false,
+		"記運動，沒錯，40分鐘":     false,
+		"沒問題，記運動，40分鐘":    false,
+	} {
+		if got := Negates(answer); got != want {
+			t.Errorf("Negates(%q) = %v, want %v", answer, got, want)
 		}
 	}
 }

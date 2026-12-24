@@ -197,10 +197,13 @@ var (
 	userSubjRe   = regexp.MustCompile(`客人|使用者|[你您](?:$|[^的])`)
 	condRe       = regexp.MustCompile(`若|如果|假如|只要`)
 	thirdPartyRe = regexp.MustCompile(`氣象|天氣|預報|降雨|特報|地震|颱風|官方|政府|衛福部|國健署`)
-	routineRe    = regexp.MustCompile(`作息|習慣`)
+	routineRe    = regexp.MustCompile(`(?:作息|習慣)[也都最近現在\s]*$`)
 	recordedRe   = regexp.MustCompile(`飲食|運動|菜單|份量`)
 	// habitRe 改成的是一種習慣（每週三次、少油少鹽、清淡為主）；改成一個量、一種運動、一道菜都是在講紀錄.
-	habitRe = regexp.MustCompile(`每[天日週周月餐次]|少[油鹽糖甜量]|低[油脂糖醣鈉]|高[纖蛋]|多[蔬動]|清淡|規律|均衡|健康|為主`)
+	// 「低脂」「高蛋白」「少糖」後面接食物就是一道菜，所以只認整段都在講吃法的.
+	habitRe = regexp.MustCompile(`每[天日週周月餐次]|(?:少[油鹽糖甜量]|多[蔬菜水]|低[油脂糖醣鈉])+(?:$|[了的很，,])|清淡|規律|均衡|為主`)
+	// recordAmountRe 改成的是一個量：紀錄才有的東西.
+	recordAmountRe = regexp.MustCompile(`^[為成到至了約\s]*[\d.,]+\s*(?:大卡|千卡|卡|kcal|公里|km|分鐘|小時|公斤|kg|公克|克|份|組|下)`)
 	// oneRecordRe 講的是某一筆：帶日子、時間或「那筆」.
 	oneRecordRe  = regexp.MustCompile(`今[天日早晚]|昨|前天|剛|時間|時長|[這那][筆次餐個]`)
 	storedNounRe = regexp.MustCompile(`紀錄|記錄|資料|統計|數據`)
@@ -231,8 +234,8 @@ type doneClaim struct {
 	pre, verb, post, prevClause string
 	// onBehalf 連接詞是幫／為／替；recordVerb 動詞屬記錄類.
 	onBehalf, recordVerb bool
-	// advice 「已」和動詞之間是建議語氣.
-	advice bool
+	// advice 「已」和動詞之間是建議語氣. noun 動詞前是「的」，當名詞用（你已送出的修改）.
+	advice, noun bool
 }
 
 // exempt [F1225-04] 這一處是不是引用或敘述而非宣稱；替使用者做的事只剩假設與「得／裡／中」能豁免.
@@ -246,10 +249,18 @@ func (c *doneClaim) exempt() bool {
 	return !c.onBehalf && (c.advice || c.aboutOthers() || c.quotesRecords())
 }
 
+// lifeVerbs 使用者對自己的生活會做的事；更新、修改、刪除只有紀錄才有，主詞是誰都是宣稱.
+var lifeVerbs = []string{"調整", "改成", "改為"}
+
 // userActs 句子講的是使用者自己做的事，或在問使用者做了沒.
 func (c *doneClaim) userActs() bool {
-	return strings.Contains(c.pre, "客人") || strings.Contains(c.pre, "使用者") || userActsRe.MatchString(c.pre) ||
-		strings.ContainsAny(c.pre, "你您") && userAskedRe.MatchString(c.post)
+	if strings.Contains(c.pre, "客人") || strings.Contains(c.pre, "使用者") {
+		return true
+	}
+	if !c.recordVerb && !c.noun && (!slices.Contains(lifeVerbs, c.verb) || recordAmountRe.MatchString(c.post)) {
+		return false
+	}
+	return userActsRe.MatchString(c.pre) || strings.ContainsAny(c.pre, "你您") && userAskedRe.MatchString(c.post)
 }
 
 // aboutOthers 主詞是使用者、第三方，或講的是生活行為.
@@ -257,7 +268,7 @@ func (c *doneClaim) aboutOthers() bool {
 	if c.userActs() || thirdPartyRe.MatchString(c.pre) {
 		return true
 	}
-	if !slices.Contains([]string{"調整", "改成", "改為"}, c.verb) || storedNounRe.MatchString(c.pre) {
+	if !slices.Contains(lifeVerbs, c.verb) || storedNounRe.MatchString(c.pre) || recordAmountRe.MatchString(c.post) {
 		return false
 	}
 	// 作息與習慣沒有紀錄可改；運動、飲食、份量有，要是在講使用者自己的習慣才放行.
@@ -304,6 +315,7 @@ func judgeDone(n, prevN string, estimate bool) claimVerdict {
 			pre: n[:m[0]], verb: n[m[2]:m[3]], post: n[m[3]:], prevClause: prevN,
 			onBehalf: strings.ContainsAny(n[m[0]+len("已"):m[2]], "幫為替"), recordVerb: isRecord,
 			advice: adviceGapRe.MatchString(n[m[0]+len("已") : m[2]]),
+			noun:   strings.HasSuffix(n[m[0]+len("已"):m[2]], "的"),
 		}
 		switch {
 		case c.exempt():

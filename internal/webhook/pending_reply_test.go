@@ -1,6 +1,11 @@
 package webhook
 
 import (
+	"chatbot-go/internal/assistant/recordedit"
+	"chatbot-go/internal/conversation"
+	"chatbot-go/internal/intent"
+	"chatbot-go/internal/models"
+	"chatbot-go/internal/nutrition"
 	"context"
 	"errors"
 	"log/slog"
@@ -8,12 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"chatbot-go/internal/assistant/recordedit"
-	"chatbot-go/internal/conversation"
-	"chatbot-go/internal/intent"
-	"chatbot-go/internal/models"
-	"chatbot-go/internal/nutrition"
 )
 
 // [F1225-80] 反問之後使用者自己打字的測試；夾具重用 ai_t3e_route_test.go，期望字串照規格逐字寫.
@@ -347,6 +346,8 @@ func TestPendingReplySupplementClash(t *testing.T) {
 		{"half_marathon", "跑了全馬", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，不對是半馬"},
 		{"meal_day_card_not_that_day", "上週晚餐吃了牛肉麵", meal, prAnswer(intent.LogMeal, true, 2), "第二個，不是那天"},
 		{"meal_day_card_wrong_day", "上週晚餐吃了牛肉麵", meal, prAnswer(intent.LogMeal, true, 2), "第二個，日期不對"},
+		{"other_amount_negated", "我剛剛去跑步了", runCard, prAnswer(intent.LogWorkout, false, 2), "記運動，不是40分鐘是30分鐘"},
+		{"did_not_reach_the_amount", "我剛剛去跑步了", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，沒跑到40分鐘"},
 		{"meal_next_week_mentioned", "午餐吃了牛肉麵", runCard, prAnswer(intent.LogMeal, false, 1), "記第一個，下週還要去吃牛排"},
 		{"meal_other_day_other_food", "午餐吃了牛肉麵", runCard, prAnswer(intent.LogMeal, true, 1), "記第一個，昨天也吃了牛排"},
 		{"body_not_right", "我最近瘦到 65公斤", bodyCard, prAnswer(intent.UpdateProfile, true, 1), "更新，不對"},
@@ -401,7 +402,7 @@ func TestPendingReplySupplementClash(t *testing.T) {
 				t.Errorf("%q: workouts = %+v, want one of 30 minutes", answer, f.workouts.Items)
 			}
 		}
-		for _, answer := range []string{"第二個，就那天", "第二個，上週二那天"} {
+		for _, answer := range []string{"第二個，就那天", "第二個，上週二那天", "第二個日期"} {
 			f := prCard(t, "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2))
 			prSend(t, f, answer)
 			if len(f.workouts.Items) != 1 {
@@ -416,6 +417,15 @@ func TestPendingReplySupplementClash(t *testing.T) {
 		prSend(t, f, "記運動，40分鐘")
 		if want := []string{"我剛剛去跑步了（補充：記運動，40分鐘）"}; !slices.Equal(spy.texts, want) {
 			t.Errorf("route texts = %q, want %q", spy.texts, want)
+		}
+	})
+
+	t.Run("both_options_merge_what_was_not_flagged", func(t *testing.T) {
+		spy := aiT3eSpy(t, intent.LogMeal, true)
+		f := prCard(t, "午餐吃了牛肉麵然後去跑步", runCard, prAnswer(intent.LogMeal, false, 1, 2))
+		prSend(t, f, "兩個都記，還有一杯豆漿")
+		if want := "午餐吃了牛肉麵然後去跑步（補充：兩個都記，還有一杯豆漿）"; !slices.Contains(spy.texts, want) {
+			t.Errorf("route texts = %q, want one %q", spy.texts, want)
 		}
 	})
 
