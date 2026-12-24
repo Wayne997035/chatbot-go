@@ -253,7 +253,7 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "        announceStatus(\"已儲存\", false, ctrl.form);\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); });",
+        "find": "        announceStatus(\"已儲存\", false, ctrl.form);\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true, ctrl.form); });",
         "replace": "        announceStatus(\"已儲存\", false, ctrl.form);\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { showStatus(\"讀取失敗，請稍後再試\", true); });"
       }
     ],
@@ -269,7 +269,7 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "        announceStatus(\"已儲存\", false, ctrl.form);\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); });",
+        "find": "        announceStatus(\"已儲存\", false, ctrl.form);\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true, ctrl.form); });",
         "replace": "        announceStatus(\"已儲存\", false, ctrl.form);\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { showStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); });"
       }
     ],
@@ -1165,7 +1165,7 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "// [F39-11] 重新載入失敗是這次操作最後一則訊息，要宣讀（role=alert + 移焦點）.\n          loadAll().catch(function () { announceStatus(\"讀取失敗，請稍後再試\", true); });",
+        "find": "// [F39-11] 重新載入失敗是這次操作最後一則訊息，要宣讀（role=alert + 移焦點）.\n          loadAll().catch(function () { announceStatus(\"讀取失敗，請稍後再試\", true, ctrl.form); });",
         "replace": "// [F39-11] 重新載入失敗是這次操作最後一則訊息，要宣讀（role=alert + 移焦點）.\n          loadAll().catch(function () { showStatus(\"讀取失敗，請稍後再試\", true); });"
       }
     ],
@@ -1185,7 +1185,7 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "// [F39-11] 同 409：最後一則失敗訊息要宣讀.\n          loadAll().catch(function () { announceStatus(\"讀取失敗，請稍後再試\", true); });",
+        "find": "// [F39-11] 同 409：最後一則失敗訊息要宣讀.\n          loadAll().catch(function () { announceStatus(\"讀取失敗，請稍後再試\", true, ctrl.form); });",
         "replace": "// [F39-11] 同 409：最後一則失敗訊息要宣讀.\n          loadAll().catch(function () { showStatus(\"讀取失敗，請稍後再試\", true); });"
       }
     ],
@@ -1205,7 +1205,7 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "// [F39-11] 重新載入失敗是這次操作最後一則訊息，要宣讀（role=alert + 移焦點）.\n          loadAll().catch(function () { announceStatus(\"讀取失敗，請稍後再試\", true); });",
+        "find": "// [F39-11] 重新載入失敗是這次操作最後一則訊息，要宣讀（role=alert + 移焦點）.\n          loadAll().catch(function () { announceStatus(\"讀取失敗，請稍後再試\", true, ctrl.form); });",
         "replace": "// [F39-11] 重新載入失敗是這次操作最後一則訊息，要宣讀（role=alert + 移焦點）.\n          loadAll().catch(function () { showStatus(\"讀取失敗，請稍後再試\", true); statusEl.setAttribute(\"role\", \"alert\"); });"
       }
     ],
@@ -1225,7 +1225,7 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "// [F39-11] 同 409：最後一則失敗訊息要宣讀.\n          loadAll().catch(function () { announceStatus(\"讀取失敗，請稍後再試\", true); });",
+        "find": "// [F39-11] 同 409：最後一則失敗訊息要宣讀.\n          loadAll().catch(function () { announceStatus(\"讀取失敗，請稍後再試\", true, ctrl.form); });",
         "replace": "// [F39-11] 同 409：最後一則失敗訊息要宣讀.\n          loadAll().catch(function () { showStatus(\"讀取失敗，請稍後再試\", true); statusEl.setAttribute(\"role\", \"alert\"); });"
       }
     ],
@@ -1245,7 +1245,7 @@
     "patch": [
       {
         "file": "internal/liff/web/static/app.js",
-        "find": "        announceStatus(\"已儲存\", false, ctrl.form);\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); });",
+        "find": "        announceStatus(\"已儲存\", false, ctrl.form);\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true, ctrl.form); });",
         "replace": "        announceStatus(\"已儲存\", false, ctrl.form);\n        // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.\n        loadAll().catch(function () { showStatus(\"已儲存，但重新載入失敗，請稍後再試\", true); statusEl.setAttribute(\"role\", \"alert\"); });"
       }
     ],
@@ -1366,6 +1366,10 @@
       {
         "test": "T17f workout form: a 500 on save says to try again later inside the form and does not reload [F34-57]",
         "messageIncludes": "500 form error text, got"
+      },
+      {
+        "test": "T54 a refused save sent from an upper field shows its error inside the window [F1226-34]",
+        "messageIncludes": "the 500 sentence"
       }
     ]
   },
@@ -1742,6 +1746,10 @@
       {
         "test": "T41 an async failure does not steal focus from a field being typed in [F40-16]",
         "messageIncludes": "focus was stolen from the field being typed in"
+      },
+      {
+        "test": "T55 the answer to a save does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the focus was taken from the control the user moved to"
       }
     ]
   },
@@ -1790,6 +1798,90 @@
       {
         "test": "cleanup: node exits after a failed startChrome while a helper outside the group holds Chrome's stderr [F40-18]",
         "messageIncludes": "after a failed startChrome while a stray helper"
+      }
+    ]
+  },
+  "mutation:F1226-34-reload-steals-focus-success": {
+    "base": "HEAD",
+    "patch": [
+      {
+        "file": "internal/liff/web/static/app.js",
+        "find": "announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true, ctrl.form)",
+        "replace": "announceStatus(\"已儲存，但重新載入失敗，請稍後再試\", true)"
+      }
+    ],
+    "mustFail": [
+      {
+        "test": "T56 saved: a failed reload does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the failed reload took the focus from the control the user moved to"
+      }
+    ]
+  },
+  "mutation:F1226-34-reload-steals-focus-409": {
+    "base": "HEAD",
+    "patch": [
+      {
+        "file": "internal/liff/web/static/app.js",
+        "find": "（role=alert + 移焦點）.\n          loadAll().catch(function () { announceStatus(\"讀取失敗，請稍後再試\", true, ctrl.form)",
+        "replace": "（role=alert + 移焦點）.\n          loadAll().catch(function () { announceStatus(\"讀取失敗，請稍後再試\", true)"
+      }
+    ],
+    "mustFail": [
+      {
+        "test": "T56 409: a failed reload does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the failed reload took the focus from the control the user moved to"
+      }
+    ]
+  },
+  "mutation:F1226-34-reload-steals-focus-404": {
+    "base": "HEAD",
+    "patch": [
+      {
+        "file": "internal/liff/web/static/app.js",
+        "find": "最後一則失敗訊息要宣讀.\n          loadAll().catch(function () { announceStatus(\"讀取失敗，請稍後再試\", true, ctrl.form)",
+        "replace": "最後一則失敗訊息要宣讀.\n          loadAll().catch(function () { announceStatus(\"讀取失敗，請稍後再試\", true)"
+      }
+    ],
+    "mustFail": [
+      {
+        "test": "T56 404: a failed reload does not take the focus from a control outside the form [F1226-34]",
+        "messageIncludes": "the failed reload took the focus from the control the user moved to"
+      }
+    ]
+  },
+  "mutation:F1226-34-error-under-header": {
+    "base": "HEAD",
+    "patch": [
+      {
+        "file": "internal/liff/web/static/app.js",
+        "find": "    clearHeader(box);\n",
+        "replace": ""
+      }
+    ],
+    "mustFail": [
+      {
+        "test": "T57 a refused save answered after scrolling past the form shows its error below the header [F1226-34]",
+        "messageIncludes": "the error is under the header"
+      }
+    ]
+  },
+  "mutation:F1226-34-save-button-focus-lost": {
+    "base": "HEAD",
+    "patch": [
+      {
+        "file": "internal/liff/web/static/app.js",
+        "find": "        if (fromSave && document.activeElement === document.body) ctrl.save.focus({ preventScroll: true });\n",
+        "replace": ""
+      }
+    ],
+    "mustFail": [
+      {
+        "test": "T58 500: a refused save sent from its button leaves the focus on the button [F1226-34]",
+        "messageIncludes": "the focus must be back on the save button"
+      },
+      {
+        "test": "T58 400: a refused save sent from its button leaves the focus on the button [F1226-34]",
+        "messageIncludes": "the focus must be back on the save button"
       }
     ]
   }

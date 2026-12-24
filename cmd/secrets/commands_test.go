@@ -1231,13 +1231,13 @@ func TestKeysetPrune_RequiredLineIsNotPasteable(t *testing.T) {
 // 設定檔是空的，或必須加密的參數被多引用一次（不可加密）：清單變短，不能當成都查過了.
 func TestKeysetPrune_ShortConfigRefused(t *testing.T) {
 	f := newPruneFixture(t)
-	real, err := os.ReadFile(filepath.Join("..", "..", "configs", "production.yaml"))
+	prod, err := os.ReadFile(filepath.Join("..", "..", "configs", "production.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, tc := range map[string]struct{ yaml, absent string }{
 		"empty":            {"", "MONGO_URI"},
-		"referenced twice": {string(real) + "\nextra: ${ADMIN_TOKEN}\n", "ADMIN_TOKEN"},
+		"referenced twice": {string(prod) + "\nextra: ${ADMIN_TOKEN}\n", "ADMIN_TOKEN"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(f.k2)

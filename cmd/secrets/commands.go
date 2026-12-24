@@ -655,7 +655,8 @@ func (d *deps) pruneInput() (fields []config.SecretField, values map[string]stri
 	}
 	if absent := set.absentRequired(); len(absent) > 0 {
 		// 設定檔是空的或必須加密的參數不可加密時，清單會變短：這時不能拿它當「每個參數都查過」.
-		return nil, nil, d.fail(exitFail, "keyset prune: refused: %s does not list required parameters: %s", productionConfig, strings.Join(absent, ","))
+		return nil, nil, d.fail(exitFail, "keyset prune: refused: %s does not list required parameters: %s",
+			productionConfig, strings.Join(absent, ","))
 	}
 	if msg := set.missingLines(values); msg != "" {
 		return nil, nil, d.fail(exitUsage, "keyset prune: %s", msg)

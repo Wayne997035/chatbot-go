@@ -1112,6 +1112,86 @@ test("T55 the answer to a save does not take the focus from a control outside th
   });
 });
 
+// [F1226-34] The reload after a save fails: that last message must not take the focus from where the user went meanwhile either.
+for (const outcome of [
+  { name: "saved", notice: "已儲存", last: RELOAD_SAVED },
+  { name: "409", status: 409, notice: "這筆剛在其他地方被修改，已重新載入，請再編輯一次", last: RELOAD_READ_FAILED },
+  { name: "404", status: 404, notice: "這筆已經不存在，已重新載入", last: RELOAD_READ_FAILED },
+]) {
+  test(`T56 ${outcome.name}: a failed reload does not take the focus from a control outside the form [F1226-34]`, async () => {
+    await withPage(async (page) => {
+      await page.openApp();
+      await openForm(page, "meal-list");
+      await setMealInput(page, MEAL_CALORIES, 480);
+      if (outcome.status) await env.server.fail("/meals/", "PUT", outcome.status);
+      await env.server.fail("/day", "GET", 500);
+      await env.server.delay("/day", "GET", { late: false });
+      await submitForm(page, "meal-list");
+      try {
+        await page.waitFor(`document.getElementById("status").textContent === ${JSON.stringify(outcome.notice)}`, { describe: `status ${outcome.notice}` });
+        await env.server.waitHeld(1);
+        await page.eval(`document.getElementById("theme-toggle").focus()`);
+      } finally {
+        await env.server.release(); // a red step must not leave the held GET behind for the next test
+      }
+      const s = await waitStatus(page, outcome.last);
+      assert.equal(s.role, "alert", "the reload-failed status is not an alert");
+      assert.equal(s.active, "theme-toggle", `the failed reload took the focus from the control the user moved to, it is on "${s.active}"`);
+    });
+  });
+}
+
+// [F1226-34] The header is sticky: an error scrolled to the very top of the window would be covered by it.
+test("T57 a refused save answered after scrolling past the form shows its error below the header [F1226-34]", async () => {
+  await withPage(async (page) => {
+    await page.openApp();
+    await page.click('.tab[data-tab="records"]');
+    await openForm(page, "meal-list");
+    await env.server.fail("/meals/", "PUT", 500);
+    await env.server.delay("/meals/", "PUT", { late: false });
+    await submitForm(page, "meal-list");
+    let above;
+    try {
+      await env.server.waitHeld(1);
+      above = await page.eval(`(() => {
+        document.body.style.paddingBottom = "3000px";
+        window.scrollTo(0, document.body.scrollHeight);
+        return document.querySelector("#meal-list .edit-form").getBoundingClientRect().bottom;
+      })()`);
+    } finally {
+      await env.server.release(); // a red step must not leave the held PUT behind for the next test
+    }
+    assert.ok(above < 0, `the form must be above the window before the answer, its bottom is at ${above}`);
+    await page.waitFor(`document.querySelector("#meal-list .edit-error").textContent.includes("請稍後再試")`, { describe: "the 500 sentence" });
+    const box = await page.eval(`(() => { const r = document.querySelector("#meal-list .edit-error").getBoundingClientRect(); return { top: r.top, bottom: r.bottom, header: document.querySelector(".top").getBoundingClientRect().bottom, height: innerHeight }; })()`);
+    assert.ok(box.header > 0, `the header must be at the top of the window: ${JSON.stringify(box)}`);
+    assert.ok(box.top >= box.header && box.bottom <= box.height, `the error is under the header: ${JSON.stringify(box)}`);
+  });
+});
+
+// [F1226-34] The save button is disabled while the request is out, which drops its focus; the form stays open, so it gets it back.
+for (const status of [500, 400]) {
+  test(`T58 ${status}: a refused save sent from its button leaves the focus on the button [F1226-34]`, async () => {
+    await withPage(async (page) => {
+      await page.openApp();
+      await page.click('.tab[data-tab="records"]');
+      await openForm(page, "meal-list");
+      await env.server.fail("/meals/", "PUT", status);
+      await env.server.delay("/meals/", "PUT", { late: false });
+      await page.eval(`(() => { const b = document.querySelector("#meal-list .edit-form button[type=submit]"); b.focus(); b.click(); })()`);
+      try {
+        await env.server.waitHeld(1);
+        await page.waitFor(`document.activeElement === document.body`, { describe: "the disabled button to lose the focus" });
+      } finally {
+        await env.server.release(); // a red step must not leave the held PUT behind for the next test
+      }
+      await page.waitFor(`!document.querySelector("#meal-list .edit-error").hidden`, { describe: `the ${status} sentence` });
+      const back = await page.eval(`document.activeElement === document.querySelector("#meal-list .edit-form button[type=submit]")`);
+      assert.equal(back, true, `the focus must be back on the save button, it is on <${await activeTagName(page)}>`);
+    });
+  });
+}
+
 // [F1226-33] A workout saved with no duration shows 0 in the form and can be saved with only the calories changed.
 test("T48 a workout with 0 minutes can be saved after changing only the calories [F1226-33]", async () => {
   await withPage(async (page) => {

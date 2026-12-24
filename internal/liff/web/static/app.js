@@ -84,17 +84,22 @@
     statusEl.classList.toggle("error", !!isError);
   }
 
+  // clearHeader 頁首（.top）是 sticky 的：捲到視窗最上緣會被它蓋住，所以捲動前把 scroll-margin-top 設成頁首目前的高度 + 8px
+  // （高度隨字型與內容變，不寫死），元素落在頁首下方.
+  function clearHeader(node) {
+    var header = document.querySelector(".top");
+    node.style.scrollMarginTop = (header ? header.getBoundingClientRect().height : 0) + 8 + "px";
+  }
+
   // announceStatus [F34-57] 結果訊息出現時一定看得到、念得到：狀態列不黏頂，使用者捲到列表下方操作時 showStatus 只改文字；
-  // 這裡再把它捲進視窗並移焦點（螢幕閱讀器會念），錯誤時暫設 role=alert. 頁首（.top）是 sticky 的：捲到視窗最上緣會被它蓋住，
-  // 所以捲動前把 scroll-margin-top 設成頁首目前的高度 + 8px（高度隨字型與內容變，不寫死），訊息落在頁首下方.
+  // 這裡再把它捲進視窗並移焦點（螢幕閱讀器會念），錯誤時暫設 role=alert.
   // [F1226-34] form 是送出這次請求的表單：等回應時使用者已把焦點移到表單外的控制項，就不搬走.
   function announceStatus(text, isError, form) {
     if (isError) state.refocusMain = false; // [F1226-32] 有錯誤訊息時焦點歸狀態列，重畫清單後不再搬.
     showStatus(text, isError, isError ? "alert" : "status");
     if (!text) return;
     statusEl.tabIndex = -1;
-    var header = document.querySelector(".top");
-    statusEl.style.scrollMarginTop = (header ? header.getBoundingClientRect().height : 0) + 8 + "px";
+    clearHeader(statusEl);
     statusEl.scrollIntoView({ block: "nearest" });
     // [F40-16] 使用者正在欄位裡打字時不搶焦點（訊息仍由 role=alert 念出、也已捲進視窗）；其餘情況照舊移到狀態列.
     var active = document.activeElement;
@@ -590,7 +595,9 @@
   function showEditError(box, text) {
     box.textContent = text || "";
     box.hidden = !text;
-    if (text) box.scrollIntoView({ block: "nearest" }); // [F1226-34] 在上方欄位按 Enter 送出時，錯誤列可能在畫面外.
+    if (!text) return;
+    clearHeader(box);
+    box.scrollIntoView({ block: "nearest" }); // [F1226-34] 在上方欄位按 Enter 送出時，錯誤列可能在畫面外.
   }
 
   // scaleMacroFields 改熱量時，三大營養素依「新熱量 / 基準熱量」比例自動帶入（使用者仍可再手動改）.
@@ -638,31 +645,34 @@
     if (ctrl.busy) return;
     ctrl.busy = true;
     var gen = state.gen;
+    var fromSave = document.activeElement === ctrl.save;
     ctrl.save.disabled = true;
     api(path, { method: "PUT", body: body })
       .then(function () {
         if (gen !== state.gen) return;
         announceStatus("已儲存", false, ctrl.form);
         // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.
-        loadAll().catch(function () { announceStatus("已儲存，但重新載入失敗，請稍後再試", true); });
+        loadAll().catch(function () { announceStatus("已儲存，但重新載入失敗，請稍後再試", true, ctrl.form); });
         state.refocusMain = true; // [F1226-32] 在欄位裡按 Enter 送出時焦點留在欄位；表單被重畫掉後交給 <main>.
       })
       .catch(function (err) {
         ctrl.save.disabled = false;
         ctrl.busy = false; // 表單還開著的 400 / 500 要能再送；409 / 404 / 成功會重載清單，表單隨之重建
         if (gen !== state.gen) return;
+        // [F1226-34] 從儲存鈕送出時，等待中停用按鈕會讓焦點掉到整頁開頭：表單還開著就還給它.
+        if (fromSave && document.activeElement === document.body) ctrl.save.focus({ preventScroll: true });
         if (err && err.message === "http-409") {
           announceStatus(STALE_RECORD_TEXT, true, ctrl.form);
           state.refocusMain = true; // [F1226-32] 同儲存成功：表單會被重畫掉.
           // [F39-11] 重新載入失敗是這次操作最後一則訊息，要宣讀（role=alert + 移焦點）.
-          loadAll().catch(function () { announceStatus("讀取失敗，請稍後再試", true); });
+          loadAll().catch(function () { announceStatus("讀取失敗，請稍後再試", true, ctrl.form); });
           return;
         }
         if (err && err.message === "http-404") {
           announceStatus("這筆已經不存在，已重新載入", true, ctrl.form);
           state.refocusMain = true; // [F1226-32] 同 409.
           // [F39-11] 同 409：最後一則失敗訊息要宣讀.
-          loadAll().catch(function () { announceStatus("讀取失敗，請稍後再試", true); });
+          loadAll().catch(function () { announceStatus("讀取失敗，請稍後再試", true, ctrl.form); });
           return;
         }
         if (err && err.message === "http-400") {
