@@ -68,45 +68,139 @@ done
 # has one setup-go; and neither the workflow nor the job sets env: or defaults: (BASH_ENV or defaults.run.shell would
 # run repo code inside these steps); no line of the first five steps names scripts/ (a guarded call to a repo script
 # would be skipped by the Secret scan extraction test above, whose throwaway repos do not have it). "#" comment lines
-# never count.
-if ! awk '
-  /^(env|defaults):/ { bad = 1 }
-  !done && /^  check:$/ { job = 1; next }
-  job && /^  [^ #]/ { job = 0; done = 1 }
-  !job || /^ *#/ { next }
-  /^    (env|defaults):/ { bad = 1 }
-  /uses: actions\/setup-go@/ { sg++ }
-  /^      - / { n++; head[n] = $0; inwith = 0; inenv = 0; k = $0; sub(/^      - /, "", k); sub(/:.*/, "", k); keys[n] = k }
-  n <= 5 && /scripts\// { bad = 1 }
-  /^        [^ ]/ {
-    inwith = (n == 2 && $0 == "        with:")
-    inenv = (n == 4 && $0 == "        env:")
-    k = $0; sub(/^ +/, "", k); sub(/:.*/, "", k); keys[n] = keys[n] " " k
-    if (n == 3 || n == 5) run[n] = $0
-  }
-  inwith && /^          cache: false *$/ { cache = 1 }
-  inenv && /^          [^ ]/ { k = $0; sub(/^ +/, "", k); sub(/:.*/, "", k); envk = envk " " k }
-  END {
-    want[1] = "      - uses: actions/checkout@"; want[2] = "      - uses: actions/setup-go@"
-    want[3] = "      - name: Install gitleaks"; want[4] = "      - name: Secret scan"
-    want[5] = "      - name: Install govulncheck"; want[6] = "      - name: Govulncheck"
-    wk[1] = "uses with"; wk[2] = "uses with"; wk[3] = "name run"; wk[4] = "name env run"; wk[5] = "name run"; wk[6] = "name run"
-    ok = cache && n > 6 && !bad && sg == 1 && envk == " EVENT_NAME PR_BASE PR_HEAD PUSH_BEFORE"
-    if (run[3] !~ /^        run: GOMODCACHE="\$RUNNER_TEMP\/[a-z-]+" GOCACHE="\$RUNNER_TEMP\/[a-z-]+" go install github\.com\/zricethezav\/gitleaks\/v8@v[0-9.]+$/) ok = 0
-    if (run[5] !~ /^        run: GOMODCACHE="\$RUNNER_TEMP\/[a-z-]+" GOCACHE="\$RUNNER_TEMP\/[a-z-]+" go install golang\.org\/x\/vuln\/cmd\/govulncheck@v[0-9.]+$/) ok = 0
-    for (i = 1; i <= 6; i++) {
-      if (i <= 2 && index(head[i], want[i]) != 1) ok = 0
-      if (i > 2 && head[i] != want[i]) ok = 0
-      if (keys[i] != wk[i]) ok = 0
+# never count, except inside the Govulncheck run block.
+# [F1225-C0] The check and build jobs each carry exactly one job-level "cache-mode: none" and nothing else in the
+# workflow mentions cache-mode: these two jobs run the scanners, so they neither restore nor save Actions caches.
+# [F1225-C2] The Govulncheck run block must equal the three expected lines, so nothing can be slipped in around the gate.
+#
+# [F1225-C3] 未守住(下列改動不會讓本自測變紅,要靠看 diff):
+#   - Secret scan 區塊裡不含 "scripts/" 字面的 repo 呼叫(task、make、go run、"cd scripts && ./x")。
+#   - 前五步的多行字串裡以 "#" 開頭的行。
+#   - Secret scan 區塊的其他內容(只有下面的行為案例守)。
+#   - check job 第六步之後的步驟。
+#   - 新增的第三個掃描 job 沒有關快取(只守 check 與 build)。
+#   - workflow 本身可被 PR 改,連同本自測一起。
+#
+# [F1225-C1] scan_before_restore <ci_file>: prints one line per broken rule and returns non-zero if there is any.
+scan_before_restore() {
+  awk '
+    function why(msg) { print msg; bad = 1 }
+    !/^ *#/ && /^(env|defaults):/ { why("workflow-level env: or defaults:") }
+    /^[^ #]/ { section = "" }
+    /^  [^ #]/ { section = $0 }
+    !/^ *#/ && /cache-mode/ {
+      if ($0 == "    cache-mode: none" && section == "  check:") ccheck++
+      else if ($0 == "    cache-mode: none" && section == "  build:") cbuild++
+      else why("cache-mode: unexpected line " NR ": " $0)
     }
-    exit !ok
-  }
-' "$ci"; then
-  echo "FAIL scan-before-restore: in $ci the check job must start with checkout, setup-go (cache: false under with:), Install gitleaks, Secret scan, Install govulncheck, Govulncheck, with no extra step keys, bare install run lines, one setup-go, no workflow/job env: or defaults:, and no scripts/ anywhere in the job before Govulncheck"
+    ingv {
+      if ($0 ~ /^ *$/) { blank = blank "\n"; next }
+      if ($0 ~ /^          /) { l = $0; sub(/^          /, "", l); gv = gv blank l "\n"; blank = ""; next }
+      ingv = 0
+    }
+    !done && /^  check:$/ { job = 1; next }
+    job && /^  [^ #]/ { job = 0; done = 1 }
+    !job || /^ *#/ { next }
+    /^    (env|defaults):/ { why("check job has env: or defaults:") }
+    /uses: actions\/setup-go@/ { sg++ }
+    /^      - / { n++; head[n] = $0; inwith = 0; inenv = 0; k = $0; sub(/^      - /, "", k); sub(/:.*/, "", k); keys[n] = k }
+    n <= 5 && /scripts\// { why("step " n ": names scripts/") }
+    /^        [^ ]/ {
+      inwith = (n == 2 && $0 == "        with:")
+      inenv = (n == 4 && $0 == "        env:")
+      k = $0; sub(/^ +/, "", k); sub(/:.*/, "", k); keys[n] = keys[n] " " k
+      if (n == 3 || n == 5) run[n] = $0
+      if (n == 6 && $0 == "        run: |") ingv = 1
+    }
+    inwith && /^          cache: false *$/ { cache = 1 }
+    inenv && /^          [^ ]/ { k = $0; sub(/^ +/, "", k); sub(/:.*/, "", k); envk = envk " " k }
+    END {
+      want[1] = "      - uses: actions/checkout@"; want[2] = "      - uses: actions/setup-go@"
+      want[3] = "      - name: Install gitleaks"; want[4] = "      - name: Secret scan"
+      want[5] = "      - name: Install govulncheck"; want[6] = "      - name: Govulncheck"
+      wk[1] = "uses with"; wk[2] = "uses with"; wk[3] = "name run"; wk[4] = "name env run"; wk[5] = "name run"; wk[6] = "name run"
+      wgv = "set -euo pipefail\n"
+      wgv = wgv "\"$(go env GOPATH)/bin/govulncheck\" -format json ./cmd/... ./internal/... > \"$RUNNER_TEMP/govulncheck.json\"\n"
+      wgv = wgv "bash scripts/ci/govulncheck-gate.sh \"$RUNNER_TEMP/govulncheck.json\" scripts/ci/govulncheck-allow.txt\n"
+      if (ccheck != 1) why("cache-mode: job check has " ccheck + 0 " job-level \"cache-mode: none\" lines, want 1")
+      if (cbuild != 1) why("cache-mode: job build has " cbuild + 0 " job-level \"cache-mode: none\" lines, want 1")
+      if (!cache) why("step 2: setup-go cache not false")
+      if (sg != 1) why("check job has " sg + 0 " setup-go steps, want 1")
+      if (!(n >= 6)) why("check job has " n + 0 " steps, want at least 6")
+      if (envk != " EVENT_NAME PR_BASE PR_HEAD PUSH_BEFORE") why("step 4: env names \"" envk "\" differ")
+      if (run[3] !~ /^        run: GOMODCACHE="\$RUNNER_TEMP\/[a-z-]+" GOCACHE="\$RUNNER_TEMP\/[a-z-]+" go install github\.com\/zricethezav\/gitleaks\/v8@v[0-9.]+$/) why("step 3: run line is not the bare gitleaks go install")
+      if (run[5] !~ /^        run: GOMODCACHE="\$RUNNER_TEMP\/[a-z-]+" GOCACHE="\$RUNNER_TEMP\/[a-z-]+" go install golang\.org\/x\/vuln\/cmd\/govulncheck@v[0-9.]+$/) why("step 5: run line is not the bare govulncheck go install")
+      for (i = 1; i <= 6; i++) {
+        if ((i <= 2 && index(head[i], want[i]) != 1) || (i > 2 && head[i] != want[i])) why("step " i ": starts \"" head[i] "\", want \"" want[i] "\"")
+        if (keys[i] != wk[i]) why("step " i ": keys \"" keys[i] "\", want \"" wk[i] "\"")
+      }
+      if (gv != wgv) why("step 6: Govulncheck run block differs")
+      exit bad
+    }
+  ' "$1"
+}
+
+if ! reasons="$(scan_before_restore "$ci")"; then
+  printf '%s\n' "$reasons"
+  echo "FAIL scan-before-restore: in $ci the check job must start with checkout, setup-go (cache: false under with:), Install gitleaks, Secret scan, Install govulncheck, Govulncheck, with no extra step keys, bare install run lines, the pinned Govulncheck run block, one setup-go, no workflow/job env: or defaults:, no scripts/ anywhere in the job before Govulncheck, and cache-mode: none on the check and build jobs; broken: $(printf '%s' "$reasons" | tr '\n' ';')"
   exit 1
 fi
 
 fails=0
+
+# [F1225-C1] gate <name> <want: "pass" or a substring of the reason> <awk program>: the program rewrites a copy of the
+# real ci.yml, and scan_before_restore must accept it or reject it for that reason. A program that changes nothing
+# proves nothing, so an identical copy is a failure.
+gate() {
+  local name="$1" want="$2" prog="$3" f="$tmp/gate-$1.yml" out got=0
+  awk "$prog" "$ci" >"$f"
+  if cmp -s "$ci" "$f"; then
+    echo "FAIL gate-$name"
+    echo "  gate-$name: extract: the variant equals $ci" >&2
+    fails=$((fails + 1))
+    return
+  fi
+  out="$(scan_before_restore "$f")" || got=$?
+  if { [ "$want" = pass ] && [ "$got" = 0 ]; } ||
+    { [ "$want" != pass ] && [ "$got" != 0 ] && grep -Fq -- "$want" <<<"$out"; }; then
+    echo "PASS gate-$name"
+  else
+    echo "FAIL gate-$name"
+    echo "  gate-$name: want $want, got rc=$got reasons: $(tr '\n' ';' <<<"$out")" >&2
+    fails=$((fails + 1))
+  fi
+}
+
+# [F1225-C1] setup-go cache turned on, one step added before the scan, and a check job of exactly six steps.
+gate cache-on 'setup-go cache not false' '{ sub(/^          cache: false$/, "          cache: true"); print }'
+gate extra-step 'step 4:' '$0 == "      - name: Secret scan" { print "      - run: echo x" } { print }'
+gate six-steps pass '
+  /^  check:$/ { job = 1 }
+  /^  integration:$/ { job = 0; cut = 0 }
+  job && /^      - / && ++n == 7 { cut = 1 }
+  !cut { print }
+'
+
+# [F1225-C2] anything added to or removed from the Govulncheck run block.
+gv='/^      - name: / { step = ($0 == "      - name: Govulncheck") }'
+gate gv-exit 'Govulncheck run block differs' "$gv"'
+  step && /govulncheck"/ { print "          exit 0" } { print }'
+gate gv-nosete 'Govulncheck run block differs' "$gv"'
+  step && /^          set -euo pipefail$/ { next } { print }'
+gate gv-cd 'Govulncheck run block differs' "$gv"'
+  step && /govulncheck"/ { print "          cd scripts && ./x" } { print }'
+gate gv-hash 'Govulncheck run block differs' "$gv"'
+  step && /govulncheck"/ { print "          # x" } { print }'
+
+# [F1225-C0] either scanning job loses its cache-mode line, or one of them gets cache writes back.
+job='/^  [^ #]/ { job = $0 }'
+gate cache-check 'cache-mode: job check' "$job"'
+  job == "  check:" && /^    cache-mode: none$/ { next } { print }'
+gate cache-build 'cache-mode: job build' "$job"'
+  job == "  build:" && /^    cache-mode: none$/ { next } { print }'
+gate cache-write 'cache-mode: unexpected line' "$job"'
+  job == "  build:" { sub(/^    cache-mode: none$/, "    cache-mode: write") } { print }'
+
 token="$(python3 -c 'import secrets,string;a=string.ascii_letters+string.digits;print("ghp"+"_"+"".join(secrets.choice(a) for _ in range(36)))')"
 
 # make_repo <dir> <case>: base commit, then the PR commits the case needs; prints "<base> <head>".
