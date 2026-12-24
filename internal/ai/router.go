@@ -283,14 +283,15 @@ func (r *Router) walk(ctx context.Context, run *providerRun, req *Request, res *
 	waited := make(map[string]bool)
 	limit := min(ceiling, r.settings.MaxTotalAttempts)
 	anyFloored := false
-	errsBefore := len(res.Errors) // [F1209-32] 進 walk 時的原因數：這家這次一筆都沒留才補沉默原因
+	attemptsBefore := res.Attempts // 這家這次打過模型沒有：等完限流會從 tried 刪掉模型，所以用次數差.
+	errsBefore := len(res.Errors)  // [F1209-32] 進 walk 時的原因數：這家這次一筆都沒留才補沉默原因
 	for len(tried) < r.settings.MaxAttempts && res.Attempts < limit {
 		var floored bool
 		model, floored = r.nextModel(ctx, run, capability, res, attemptTimeout, deadline, req.MinParamsB)
 		anyFloored = anyFloored || floored
 		if model == "" {
 			if !run.again { // [F1224-02] 第二輪沒有候選時不加任何行：第一輪已留過原因.
-				noteExhausted(res, run, req.MinParamsB, anyFloored, len(res.Errors) == errsBefore)
+				noteExhausted(res, run, req.MinParamsB, anyFloored, len(res.Errors) == errsBefore, res.Attempts > attemptsBefore)
 			}
 			return "", ""
 		}
@@ -338,13 +339,16 @@ func (r *Router) reserveForLater(ctx context.Context, req *Request, later int, d
 	return deadline
 }
 
-// noteExhausted 這家第一輪挑不出模型時留下原因；silent 表示這家這次還沒留過任何一行.
-func noteExhausted(res *Result, run *providerRun, floor float64, floored, silent bool) {
+// noteExhausted 這家第一輪挑不出模型時留下原因；silent 表示這家這次還沒留過任何一行，called 表示這次打過它的模型.
+func noteExhausted(res *Result, run *providerRun, floor float64, floored, silent, called bool) {
 	name := run.provider.Name()
 	switch {
 	case run.skipped && silent: // [F1224-01] 被跳過的模型都在下限之上，原因是限流、不是下限或冷卻.
 		res.Errors = append(res.Errors, name+": 模型剛被限流，先試下一家")
 		slog.Info("AI models recently rate limited, trying the next provider first", "provider", name)
+	case floored && called: // 夠大的模型試過了才換下一家，不能寫成這家沒有夠大的模型.
+		res.Errors = append(res.Errors, fmt.Sprintf("%s: 沒有其他達 %gB 以上、可再試的模型，換下一家", name, floor))
+		slog.Info("AI provider has no other model above the size floor", "provider", name, "floor", floor)
 	case floored: // [F1209-21] 不能沉默：留下原因讓 log 看得到為什麼這家沒被打
 		res.Errors = append(res.Errors, fmt.Sprintf("%s: 沒有達 %gB 以上的可用模型，換下一家", name, floor))
 		slog.Warn("AI candidates all below size floor", "provider", name, "floor", floor)
