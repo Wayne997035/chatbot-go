@@ -136,11 +136,13 @@ yaml 裡還沒有的參數：`config.go` 加一個字串欄位（機密就順手
 
 名詞：K1 = 目前部署的 keyset；K2 = K1 加一把新主金鑰（舊鑰保留）；K3 = K2 移除舊鑰。
 
+開始前先把本機切到線上部署的那個 commit：工具用本機的 `production.yaml` 決定要檢查哪些參數，本機較舊就會漏掉線上才有的參數。Render 上每個 `ENC(` 開頭的值，名字都要出現在第 5 步的檢查裡；工具回 `unknown env` 代表版本不對，不要刪掉那一行了事。
+
 1. 複製 K1，`task secrets:keyset-rotate` → 剪貼簿是 K2；貼進密碼管理器（K1 保留）。未部署前不影響線上。
 2. Render `CRYPTO_KEYSET` 改成 K2 並部署；日誌會出現 `config secrets not on primary key`（預期）。回退：改回 K1。
 3. 複製 K2，`task secrets:reencrypt`，貼上 Render 目前的 `NAME=ENC(…)` 行，按 Ctrl-D；複製輸出。任一行錯就整批不輸出，Render 值不變。
 4. 把新的 `NAME=ENC(…)` 設進 Render 並部署；複製 K2，`task secrets:keyset-status`，貼上各行，確認全部 env 都在主金鑰、舊金鑰 `used=0`。
-5. 複製 K2，`task secrets:keyset-prune`，`production.yaml` 的每個可加密參數各貼一行（未設或沒加密的寫 `NAME=`；漏掉的工具會印成可直接貼的 `NAME=` 行；確定那個參數在 Render 上沒加密才貼），按 Ctrl-D；只有沒有任何一行依賴舊鑰、且 K3 解得開每一行才會通過，K3 在剪貼簿，貼進密碼管理器（K2 保留）。可指定單把：`task secrets:keyset-prune -- --key <id>`。被拒時剪貼簿不動。
+5. 複製 K2，`task secrets:keyset-prune`，`production.yaml` 的每個可加密參數各貼一行（未設或沒加密的寫 `NAME=`；漏掉必須加密的參數時要回 Render 複製那一行；其他漏掉的工具會印成可直接貼的 `NAME=` 行，確定那個參數在 Render 上沒加密才貼），按 Ctrl-D；只有沒有任何一行依賴舊鑰、且 K3 解得開每一行才會通過，K3 在剪貼簿，貼進密碼管理器（K2 保留）。可指定單把：`task secrets:keyset-prune -- --key <id>`。被拒時剪貼簿不動。
 6. Render `CRYPTO_KEYSET` 改成 K3 並部署；日誌無 `config secrets not on primary key`、無解密錯誤。回退：改回 K2。驗證一段時間後才從密碼管理器刪 K1、K2。
 
 ### decrypt 只在終端機

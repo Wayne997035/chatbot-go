@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -652,18 +653,52 @@ func (d *deps) pruneInput() (fields []config.SecretField, values map[string]stri
 	if err != nil {
 		return nil, nil, d.fail(exitFail, "keyset prune: %v", err)
 	}
-	var missing []string
-	for _, sf := range set.fields {
-		if _, ok := values[sf.Env]; !ok {
-			missing = append(missing, sf.Env)
-		}
+	if absent := set.absentRequired(); len(absent) > 0 {
+		// 設定檔是空的或必須加密的參數不可加密時，清單會變短：這時不能拿它當「每個參數都查過」.
+		return nil, nil, d.fail(exitFail, "keyset prune: refused: %s does not list required parameters: %s", productionConfig, strings.Join(absent, ","))
 	}
-	if len(missing) > 0 {
-		// 後面附可直接貼回 stdin 的行；只有名字與等號，不帶值.
-		return nil, nil, d.fail(exitUsage, "keyset prune: missing lines for: %s\nif these are not encrypted on Render, paste:\n%s=",
-			strings.Join(missing, ","), strings.Join(missing, "=\n"))
+	if msg := set.missingLines(values); msg != "" {
+		return nil, nil, d.fail(exitUsage, "keyset prune: %s", msg)
 	}
 	return set.fields, values, exitOK
+}
+
+// absentRequired 必須加密、但不在可加密清單裡的參數名.
+func (s *encryptableSet) absentRequired() []string {
+	var out []string
+	for _, sf := range config.SecretFields {
+		if !slices.ContainsFunc(s.fields, func(f config.SecretField) bool { return f.Env == sf.Env }) {
+			out = append(out, sf.Env)
+		}
+	}
+	return out
+}
+
+// missingLines 輸入少了哪些參數；都有回空字串. 必須加密的要去 Render 複製原行，其餘附可直接貼回 stdin 的行；只有名字，不帶值.
+func (s *encryptableSet) missingLines(values map[string]string) string {
+	var all, required, optional []string
+	for _, sf := range s.fields {
+		if _, ok := values[sf.Env]; ok {
+			continue
+		}
+		all = append(all, sf.Env)
+		if slices.ContainsFunc(config.SecretFields, func(f config.SecretField) bool { return f.Env == sf.Env }) {
+			required = append(required, sf.Env)
+		} else {
+			optional = append(optional, sf.Env)
+		}
+	}
+	if len(all) == 0 {
+		return ""
+	}
+	msg := "missing lines for: " + strings.Join(all, ",")
+	if len(required) > 0 {
+		msg += "\ncopy the NAME=ENC(...) line from Render for: " + strings.Join(required, ",")
+	}
+	if len(optional) > 0 {
+		msg += "\nif these are not encrypted on Render, paste:\n" + strings.Join(optional, "=\n") + "="
+	}
+	return msg
 }
 
 // pruneCheck 先看密文前綴有無依賴被移除的 key，再以 K3 實解每個非空行.

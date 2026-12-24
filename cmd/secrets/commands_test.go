@@ -1189,10 +1189,8 @@ func TestKeysetPrune_CoversUnlisted(t *testing.T) {
 	}
 
 	// [F1226-23] 缺行時印出的 `NAME=` 行原樣接到輸入後面就會通過；只印名字，不帶值.
-	given := envProxies + "=" + current + "\n"
 	for name, input := range map[string]string{
-		"paste one line":   everyNameLines(t, f.enc, envProxies),
-		"paste every line": given,
+		"paste one line": everyNameLines(t, f.enc, envProxies),
 	} {
 		t.Run(name, func(t *testing.T) {
 			first := newHarness(f.k2)
@@ -1211,6 +1209,46 @@ func TestKeysetPrune_CoversUnlisted(t *testing.T) {
 			again := newHarness(f.k2)
 			if code := again.run(input+pasted, "keyset", "prune"); code != exitOK {
 				t.Fatalf("exit after pasting = %d, stderr = %q", code, again.stderr.String())
+			}
+		})
+	}
+}
+
+// 必須加密的參數漏了，不附可直接貼的 NAME= 行：照貼就等於沒檢查那個值.
+func TestKeysetPrune_RequiredLineIsNotPasteable(t *testing.T) {
+	f := newPruneFixture(t)
+	h := newHarness(f.k2)
+	if code := h.run(everyNameLines(t, f.enc, "ADMIN_TOKEN"), "keyset", "prune"); code != exitUsage {
+		t.Fatalf("exit = %d, want %d", code, exitUsage)
+	}
+	got := h.stderr.String()
+	if !strings.Contains(got, "copy the NAME=ENC(...) line from Render for: ADMIN_TOKEN\n") || strings.Contains(got, "ADMIN_TOKEN=") {
+		t.Errorf("stderr = %q, want a copy-from-Render hint and no paste line", got)
+	}
+}
+
+// 設定檔是空的，或必須加密的參數被多引用一次（不可加密）：清單變短，不能當成都查過了.
+func TestKeysetPrune_ShortConfigRefused(t *testing.T) {
+	f := newPruneFixture(t)
+	real, err := os.ReadFile(filepath.Join("..", "..", "configs", "production.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct{ yaml, absent string }{
+		"empty":            {"", "MONGO_URI"},
+		"referenced twice": {string(real) + "\nextra: ${ADMIN_TOKEN}\n", "ADMIN_TOKEN"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(f.k2)
+			h.readConfig = func() ([]byte, error) { return []byte(tc.yaml), nil }
+			if code := h.run("\n", "keyset", "prune"); code != exitFail {
+				t.Fatalf("exit = %d, want %d (stderr %q)", code, exitFail, h.stderr.String())
+			}
+			if got := h.stderr.String(); !strings.Contains(got, "does not list required parameters: ") || !strings.Contains(got, tc.absent) {
+				t.Errorf("stderr = %q, want it to name %s", got, tc.absent)
+			}
+			if h.clip.copies != 0 || h.clip.content != f.k2 {
+				t.Error("refused prune must leave the clipboard untouched")
 			}
 		})
 	}

@@ -544,6 +544,19 @@ func TestLoad_MalformedENCRejectedWithoutValue(t *testing.T) {
 
 // [F34-38] 真實 production.yaml：標記欄位的值都是 ${<Env>}、Path 都解析得到可設定的 string 欄位；
 // 看起來像機密的 ${...} 欄位都要有 secret 標記.
+var secretish = regexp.MustCompile(`(?i)(secret|token|passw(or)?d|passphrase|credential|dsn|webhook|uri|addr|user_id|(^|_)key$)`)
+
+func TestSecretish_Names(t *testing.T) {
+	for name, want := range map[string]bool{
+		"signing_key": true, "private_key": true, "sentry_dsn": true, "credential": true, "webhook_url": true, "gemini_api_key": true,
+		"trusted_proxies": false, "qa_daily": false, "nvidia_models": false,
+	} {
+		if got := secretish.MatchString(name); got != want {
+			t.Errorf("secretish(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
 func TestSecretFields_MatchProductionYaml(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "configs", "production.yaml"))
 	if err != nil {
@@ -565,7 +578,6 @@ func TestSecretFields_MatchProductionYaml(t *testing.T) {
 	}
 
 	// [F1210-01] user_id 也算：使用者識別碼清單沒登記就加密不了，貼密文會讓部署起不來.
-	secretish := regexp.MustCompile(`(?i)(secret|token|password|api_key|auth_key|uri|addr|user_id)`)
 	for _, leaf := range yamlLeaves(doc, "") {
 		name := leaf.path[strings.LastIndex(leaf.path, ".")+1:]
 		if leaf.path == keysetPath || !strings.HasPrefix(leaf.value, "${") || !secretish.MatchString(name) {

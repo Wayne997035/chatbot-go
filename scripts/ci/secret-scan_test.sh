@@ -102,6 +102,7 @@ scan_before_restore() {
     job && /^  [^ #]/ { job = 0; done = 1 }
     !job || /^ *#/ { next }
     /^    (env|defaults):/ { why("check job has env: or defaults:") }
+    /^    [^ ]/ && !/^    (name|runs-on|cache-mode|steps|env|defaults):/ { why("check job: unexpected key " $0) }
     /uses: actions\/setup-go@/ { sg++ }
     /^      - / { n++; head[n] = $0; inwith = 0; inenv = 0; k = $0; sub(/^      - /, "", k); sub(/:.*/, "", k); keys[n] = k }
     n <= 5 && /scripts\// { why("step " n ": names scripts/") }
@@ -180,6 +181,11 @@ gate six-steps pass '
   job && /^      - / && ++n == 7 { cut = 1 }
   !cut { print }
 '
+
+# Anything that lets the check job pass without running, widens its token or moves it into another image.
+for key in 'continue-on-error: true' 'if: false' 'permissions: write-all' 'container: evil/image'; do
+  gate "job-${key%%:*}" 'check job: unexpected key' '{ print } $0 == "  check:" { print "    '"$key"'" }'
+done
 
 # [F1225-C2] anything added to or removed from the Govulncheck run block.
 gv='/^      - name: / { step = ($0 == "      - name: Govulncheck") }'
