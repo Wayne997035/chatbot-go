@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -541,8 +542,22 @@ func TestLoad_MalformedENCRejectedWithoutValue(t *testing.T) {
 	}
 }
 
-// [F34-38] 真實 production.yaml：12 個欄位的值都是 ${<Env>}、表內 Path 都解析得到可設定的 string 欄位；
-// 看起來像機密的 ${...} 欄位都要在表內（新增第 13 個機密沒進表 → 紅）.
+// [F34-38] 真實 production.yaml：標記欄位的值都是 ${<Env>}、Path 都解析得到可設定的 string 欄位；
+// 看起來像機密的 ${...} 欄位都要有 secret 標記.
+var secretish = regexp.MustCompile(`(?i)(secret|token|passw(or)?d|passphrase|credential|dsn|webhook|uri|addr|user_id|(^|_)keys?\d*(_|$))`)
+
+func TestSecretish_Names(t *testing.T) {
+	for name, want := range map[string]bool{
+		"signing_key": true, "private_key": true, "sentry_dsn": true, "credential": true, "webhook_url": true, "gemini_api_key": true,
+		"api_keys": true, "api_key_2": true, "auth_key_v2": true, "api_key_backup": true, "gemini_api_key2": true, "keyset": false,
+		"trusted_proxies": false, "qa_daily": false, "nvidia_models": false,
+	} {
+		if got := secretish.MatchString(name); got != want {
+			t.Errorf("secretish(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
 func TestSecretFields_MatchProductionYaml(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "configs", "production.yaml"))
 	if err != nil {
@@ -552,10 +567,6 @@ func TestSecretFields_MatchProductionYaml(t *testing.T) {
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		t.Fatalf("parse production.yaml: %v", err)
 	}
-	if len(SecretFields) != 12 {
-		t.Fatalf("len(SecretFields) = %d, want 12", len(SecretFields))
-	}
-
 	inTable := map[string]bool{}
 	for _, sf := range SecretFields {
 		inTable[sf.Path] = true
@@ -568,14 +579,13 @@ func TestSecretFields_MatchProductionYaml(t *testing.T) {
 	}
 
 	// [F1210-01] user_id 也算：使用者識別碼清單沒登記就加密不了，貼密文會讓部署起不來.
-	secretish := regexp.MustCompile(`(?i)(secret|token|password|api_key|auth_key|uri|addr|user_id)`)
 	for _, leaf := range yamlLeaves(doc, "") {
 		name := leaf.path[strings.LastIndex(leaf.path, ".")+1:]
 		if leaf.path == keysetPath || !strings.HasPrefix(leaf.value, "${") || !secretish.MatchString(name) {
 			continue
 		}
 		if !inTable[leaf.path] {
-			t.Errorf("%s (%s) looks like a secret but is not in SecretFields", leaf.path, leaf.value)
+			t.Errorf("%s (%s) looks like a secret: add a secret tag to its field", leaf.path, leaf.value)
 		}
 	}
 }
@@ -713,6 +723,157 @@ func TestLoad_Production_KMSPrefixKeysetFailsClosed(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// pinnedSecrets 是上線中密文所綁的 12 組 (環境變數名, yaml 路徑)；寫死字面值，不從 SecretFields 推導.
+var pinnedSecrets = []struct{ env, path, plain string }{
+	{"MONGO_URI", "database.mongo.uri", "mongodb://SENTINEL-mongo-host:27017/db"},
+	{"REDIS_ADDR", "database.redis.addr", "SENTINEL-redis-host:6379"},
+	{"REDIS_PASSWORD", "database.redis.password", "SENTINEL-redis-pw"},
+	{"LINE_CHANNEL_SECRET", "line.channel_secret", "SENTINEL-line-secret"},
+	{"LINE_CHANNEL_TOKEN", "line.channel_token", "SENTINEL-line-token"},
+	{"CWA_AUTH_KEY", "weather.cwa_auth_key", "SENTINEL-cwa-key"},
+	{"GEMINI_API_KEY", "ai.gemini_api_key", "SENTINEL-gemini-key"},
+	{"GROQ_API_KEY", "ai.groq_api_key", "SENTINEL-groq-key"},
+	{"NVIDIA_API_KEY", "ai.nvidia_api_key", "SENTINEL-nvidia-key"},
+	{"ANTHROPIC_API_KEY", "ai.anthropic_api_key", "SENTINEL-anthropic-key"},
+	{"ADMIN_TOKEN", "security.admin_token", "SENTINEL-admin-token-0123456789abcdef0123"},
+	{"AI_LOOKUP_USER_IDS", "ai.lookup_user_ids", "SENTINEL-lookup-user"},
+}
+
+// pinnedEnv 以寫死的路徑把 12 個值都加密，plainEnv 指名的那一個保持明文.
+func pinnedEnv(t *testing.T, ks, plainEnv string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, p := range pinnedSecrets {
+		if p.env == plainEnv {
+			out[p.env] = p.plain
+			continue
+		}
+		enc, err := crypto.EncryptValue(p.plain, ks, p.path)
+		if err != nil {
+			t.Fatalf("EncryptValue(%s): %v", p.env, err)
+		}
+		out[p.env] = enc
+	}
+	return out
+}
+
+// loadPinned 在強制模式下以 envs 啟動；呼叫前先 useProductionYAML（每個測試一次）.
+func loadPinned(t *testing.T, ks string, envs map[string]string) (*Config, error) {
+	t.Helper()
+	for _, p := range pinnedSecrets {
+		t.Setenv(p.env, envs[p.env])
+	}
+	t.Setenv("CRYPTO_KEYSET", ks)
+	t.Setenv("REQUIRE_ENCRYPTED_SECRETS", "true")
+	c, _, err := loadCaptured(t)
+	return c, err
+}
+
+// [F1226-22] 現有 12 個密文不必重新加密：路徑不變、都還在必須加密清單、工具給的路徑相同.
+func TestExistingSecretPathsUnchanged(t *testing.T) {
+	ks := newKeyset(t, 2)
+	encryptable, _, err := EncryptableFields(readProductionYAML(t))
+	if err != nil {
+		t.Fatalf("EncryptableFields: %v", err)
+	}
+	for _, p := range pinnedSecrets {
+		want := SecretField{Env: p.env, Path: p.path}
+		if !slices.Contains(SecretFields, want) {
+			t.Errorf("SecretFields is missing %v", want)
+		}
+		if !slices.Contains(encryptable, want) {
+			t.Errorf("EncryptableFields is missing %v", want)
+		}
+	}
+
+	useProductionYAML(t)
+	c, err := loadPinned(t, ks, pinnedEnv(t, ks, ""))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	for _, p := range pinnedSecrets {
+		field, ok := stringFieldByPath(reflect.ValueOf(c).Elem(), p.path)
+		if !ok || field.String() != p.plain {
+			t.Errorf("%s did not decrypt back", p.env)
+		}
+	}
+
+	envs := pinnedEnv(t, ks, "")
+	envs["MONGO_URI"] = envs["REDIS_ADDR"]
+	if _, err := loadPinned(t, ks, envs); err == nil || !strings.Contains(err.Error(), "authentication failed") {
+		t.Errorf("ciphertext of another path: err = %v, want authentication failed", err)
+	}
+}
+
+// [F1226-22] 強制模式下 12 個參數任一個填明文都擋啟動.
+func TestEnforceMode_EveryPinnedSecretRejectsPlaintext(t *testing.T) {
+	ks := newKeyset(t, 2)
+	useProductionYAML(t)
+	if _, err := loadPinned(t, ks, pinnedEnv(t, ks, "")); err != nil {
+		t.Fatalf("all encrypted: Load: %v", err)
+	}
+	for _, p := range pinnedSecrets {
+		t.Run(p.env, func(t *testing.T) {
+			_, err := loadPinned(t, ks, pinnedEnv(t, ks, p.env))
+			if err == nil || !strings.HasSuffix(err.Error(), "plaintext secrets: "+p.env) {
+				t.Fatalf("err = %v, want plaintext secrets: %s", err, p.env)
+			}
+		})
+	}
+}
+
+// [F1226-24] 沒標記的參數由舊金鑰加密時啟動會提醒：清單內列名字、其餘列 yaml 路徑，不帶值.
+func TestLoad_UnlistedOnOldKeyWarns(t *testing.T) {
+	k1 := newKeyset(t, 2)
+	k2, err := crypto.RotateKeySet(k1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlisted := []struct{ env, path, plain string }{
+		{"TRUSTED_PROXIES", "server.trusted_proxies", "SENTINEL-proxies"},
+		{"LIFF_ID", "liff.id", "SENTINEL-liff-id"},
+	}
+	tests := []struct {
+		name, ks, want string
+	}{
+		{"old key", k1, `fields=REDIS_PASSWORD,liff.id,server.trusted_proxies`},
+		{"primary key", k2, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			useProductionYAML(t)
+			plains := requiredPlain()
+			envs := buildEnv(t, k2, plains)
+			envs["REDIS_PASSWORD"] = encryptAs(t, tc.ks, "REDIS_PASSWORD", plains["REDIS_PASSWORD"])
+			for _, u := range unlisted {
+				enc, encErr := crypto.EncryptValue(u.plain, tc.ks, u.path)
+				if encErr != nil {
+					t.Fatalf("EncryptValue(%s): %v", u.env, encErr)
+				}
+				envs[u.env] = enc
+			}
+			setEnv(t, envs)
+			t.Setenv("CRYPTO_KEYSET", k2)
+
+			_, logs, loadErr := loadCaptured(t)
+			if loadErr != nil {
+				t.Fatalf("Load: %v", loadErr)
+			}
+			warned := 0
+			if tc.want != "" {
+				warned = 1
+				if !strings.Contains(logs, tc.want) {
+					t.Errorf("want %q in logs: %s", tc.want, logs)
+				}
+			}
+			if n := strings.Count(logs, msgNotPrimary); n != warned {
+				t.Errorf("not-on-primary warnings = %d, want %d; logs: %s", n, warned, logs)
+			}
+			assertNoSecrets(t, logs, plains, "SENTINEL-proxies", "SENTINEL-liff-id", envs["TRUSTED_PROXIES"])
+		})
 	}
 }
 

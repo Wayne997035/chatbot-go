@@ -20,6 +20,7 @@ export function withTimeout(promise, ms, what) {
 }
 
 const POLL_HUNG = Symbol("poll did not return");
+const FAIR_POLL_MS = 250;
 
 // Poll fn until it returns something truthy. Never a fixed sleep: on timeout the last value is printed so a red run says why.
 // [F40-12] Every poll is raced against the time left, so one poll that never returns (a browser that stopped answering)
@@ -30,8 +31,9 @@ export async function waitFor(fn, { timeout = 5000, interval = 25, describe = "c
   for (;;) {
     let timer;
     let hungOut = false;
+    const left = Math.max(deadline - Date.now(), 1);
     const hung = new Promise((resolve) => {
-      timer = setTimeout(resolve, Math.max(deadline - Date.now(), 1), POLL_HUNG);
+      timer = setTimeout(resolve, left, POLL_HUNG);
     });
     try {
       const pending = Promise.resolve().then(fn);
@@ -49,10 +51,11 @@ export async function waitFor(fn, { timeout = 5000, interval = 25, describe = "c
     } finally {
       clearTimeout(timer);
     }
-    if (hungOut) {
+    // A poll that began just before the deadline had no fair chance to answer; on a busy machine that is an ordinary timeout.
+    if (hungOut && left >= Math.min(timeout, FAIR_POLL_MS)) {
       throw new Error(`timed out after ${timeout}ms waiting for ${describe}; poll call did not return; last value: ${JSON.stringify(last)}`);
     }
-    if (Date.now() > deadline) {
+    if (hungOut || Date.now() > deadline) {
       throw new Error(`timed out after ${timeout}ms waiting for ${describe}; last value: ${JSON.stringify(last)}`);
     }
     await sleep(interval);

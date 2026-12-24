@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // 本檔的 keyset、明文與 ENC 值全部在執行期現產；不用 t.Log 印任何機密.
@@ -60,20 +62,84 @@ func loadWith(t *testing.T, ks string, lines map[string]string) (*config.Config,
 	return c, buf.String(), err
 }
 
-func loadedValues(c *config.Config) map[string]string {
-	return map[string]string{
-		"MONGO_URI":           c.Database.Mongo.URI,
-		"REDIS_ADDR":          c.Database.Redis.Addr,
-		"REDIS_PASSWORD":      c.Database.Redis.Password,
-		"LINE_CHANNEL_SECRET": c.Line.ChannelSecret,
-		"LINE_CHANNEL_TOKEN":  c.Line.ChannelToken,
-		"CWA_AUTH_KEY":        c.Weather.CWAAuthKey,
-		"GEMINI_API_KEY":      c.AI.GeminiAPIKey,
-		"GROQ_API_KEY":        c.AI.GroqAPIKey,
-		"NVIDIA_API_KEY":      c.AI.NVIDIAAPIKey,
-		"ANTHROPIC_API_KEY":   c.AI.AnthropicAPIKey,
-		"ADMIN_TOKEN":         c.Security.AdminToken,
-		"AI_LOOKUP_USER_IDS":  c.AI.LookupUserIDs,
+// loadedValues 依每個必須加密欄位的 yaml 路徑取出載入後的值.
+func loadedValues(t *testing.T, c *config.Config) map[string]string {
+	t.Helper()
+	data, err := yaml.Marshal(c)
+	if err != nil {
+		t.Fatalf("marshal config: %v", err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("unmarshal config: %v", err)
+	}
+	values := map[string]string{}
+	for _, sf := range config.SecretFields {
+		var cur any = doc
+		for _, part := range strings.Split(sf.Path, ".") {
+			m, ok := cur.(map[string]any)
+			if !ok {
+				t.Fatalf("path %s not found", sf.Path)
+			}
+			cur = m[part]
+		}
+		value, ok := cur.(string)
+		if !ok {
+			t.Fatalf("path %s is not a string", sf.Path)
+		}
+		values[sf.Env] = value
+	}
+	return values
+}
+
+// [F1226-20] production.yaml 上任何 ${NAME} 都能直接用工具加密，且啟動解得開.
+func TestEncryptAnyProductionRef_LoadsBack(t *testing.T) {
+	useProductionConfigs(t)
+	names := yamlRefNames(t)
+	if len(names) <= len(config.SecretFields) {
+		t.Fatalf("found %d names, want more than %d", len(names), len(config.SecretFields))
+	}
+	ks := mustKeyset(t, 2)
+
+	lines := map[string]string{}
+	for _, name := range names {
+		value := sentinelPrefix + strings.ToLower(name)
+		switch name {
+		case "REQUIRE_ENCRYPTED_SECRETS":
+			value = "true"
+		case "ADMIN_TOKEN":
+			value = sentinelPrefix + "admin-token-0123456789abcdef0123"
+		}
+		h := newHarness(ks)
+		h.prompt.answers[name] = []byte(value)
+		if code := h.run("", "encrypt", name); code != exitOK {
+			t.Fatalf("encrypt %s: exit = %d, stderr = %q", name, code, h.stderr.String())
+		}
+		enc, found := strings.CutPrefix(strings.TrimSpace(h.stdout.String()), name+"=")
+		if !found || !strings.HasPrefix(enc, "ENC(v1:") {
+			t.Fatalf("encrypt %s: output has the wrong shape", name)
+		}
+		lines[name] = enc
+	}
+
+	load := func(t *testing.T) error {
+		t.Helper()
+		for name, enc := range lines {
+			t.Setenv(name, enc)
+		}
+		_, _, err := loadWith(t, ks, lines)
+		return err
+	}
+	if err := load(t); err != nil {
+		t.Fatalf("Load with every value encrypted: %v", err)
+	}
+	for _, name := range names {
+		right := lines[name]
+		lines[name] = encAt(t, ks, "x.wrong", sentinelPrefix+"wrong-path")
+		if err := load(t); err == nil || !strings.Contains(err.Error(), "authentication failed") {
+			t.Errorf("%s encrypted for another path: err = %v, want authentication failed", name, err)
+		}
+		lines[name] = right
 	}
 }
 
@@ -84,8 +150,9 @@ func mustLoadOK(t *testing.T, step, ks string, lines, plain map[string]string) s
 	if err != nil {
 		t.Fatalf("%s: Load failed: %v", step, err)
 	}
+	got := loadedValues(t, c)
 	for env, want := range plain {
-		if got := loadedValues(c)[env]; got != want {
+		if got[env] != want {
 			t.Fatalf("%s: %s did not load back to its original value", step, env)
 		}
 	}

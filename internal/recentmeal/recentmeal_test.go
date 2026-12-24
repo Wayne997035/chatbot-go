@@ -131,11 +131,19 @@ func TestStoreCapacityBounded(t *testing.T) {
 	for i := 0; i < 20000; i++ {
 		bounded.Remember(ctx, "b"+strconv.Itoa(i), "m", "text")
 	}
-	hits := 0
-	for i := 0; i < 20000; i++ {
-		if _, ok := bounded.Get(ctx, "b"+strconv.Itoa(i)); ok {
-			hits++
+	countHits := func() int {
+		hits := 0
+		for i := 0; i < 20000; i++ {
+			if _, ok := bounded.Get(ctx, "b"+strconv.Itoa(i)); ok {
+				hits++
+			}
 		}
+		return hits
+	}
+	// 機器忙時背景淘汰會落後更多：等它追上再判，最多 5 秒；容量真的改大時怎麼等都不會降下來.
+	hits := countHits()
+	for deadline := time.Now().Add(5 * time.Second); hits > 10000 && time.Now().Before(deadline); hits = countHits() {
+		time.Sleep(20 * time.Millisecond)
 	}
 	if hits > 10000 {
 		t.Errorf("local hits = %d after 20000 distinct users, want <= 10000", hits)

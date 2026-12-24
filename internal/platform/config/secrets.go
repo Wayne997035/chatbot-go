@@ -5,33 +5,21 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 )
 
-// SecretField 是一個機敏設定欄位：Env 是 production.yaml 引用的環境變數名，Path 是它在設定檔的 yaml 路徑（同時是 ENC 的 AAD）.
+// SecretField 是一個可加密的設定欄位：Env 是 production.yaml 引用的環境變數名，Path 是它在設定檔的 yaml 路徑（同時是 ENC 的 AAD）.
 type SecretField struct {
 	Env  string
 	Path string
 }
 
-// SecretFields [F34-38] 機敏欄位表（唯一真相源，與 configs/production.yaml 對齊；cmd/secrets 也讀它）. 順序固定，警告訊息依此序列出.
-var SecretFields = []SecretField{
-	{Env: "MONGO_URI", Path: "database.mongo.uri"},
-	{Env: "REDIS_ADDR", Path: "database.redis.addr"},
-	{Env: "REDIS_PASSWORD", Path: "database.redis.password"},
-	{Env: "LINE_CHANNEL_SECRET", Path: "line.channel_secret"},
-	{Env: "LINE_CHANNEL_TOKEN", Path: "line.channel_token"},
-	{Env: "CWA_AUTH_KEY", Path: "weather.cwa_auth_key"},
-	{Env: "GEMINI_API_KEY", Path: "ai.gemini_api_key"},
-	{Env: "GROQ_API_KEY", Path: "ai.groq_api_key"},
-	{Env: "NVIDIA_API_KEY", Path: "ai.nvidia_api_key"},
-	{Env: "ANTHROPIC_API_KEY", Path: "ai.anthropic_api_key"},
-	{Env: "ADMIN_TOKEN", Path: "security.admin_token"},
-	// [F1210-01] 查紀錄白名單是使用者的 LINE userId：要能用 cmd/secrets 以這條路徑加密，正式環境填明文也要被點名.
-	{Env: "AI_LOOKUP_USER_IDS", Path: "ai.lookup_user_ids"},
-}
+// SecretFields [F34-38][F1226-22] 必須加密的清單：Config 裡帶 secret 標記的欄位，順序 = 欄位宣告順序，警告訊息依此序列出.
+var SecretFields = secretFieldsOf(reflect.TypeOf(Config{}))
 
 // keysetPath 是唯一不做 ENC 解密的欄位（keyset 本身不能被自己加密）.
 const keysetPath = "security.keyset"
@@ -149,22 +137,27 @@ func checkSecrets(c *Config, env string, st *decryptState) error {
 	return nil
 }
 
-// warnNotOnPrimary [F34-39] 由 ENC 解出的欄位若密文前綴的 key id 不是主金鑰 → 一則 Warn，只列 env 名；不影響啟動（強制模式也一樣）.
+// warnNotOnPrimary [F34-39][F1226-24] 由 ENC 解出的欄位若密文前綴的 key id 不是主金鑰 → 一則 Warn，不帶值；
+// 必須加密的欄位列 env 名、其餘列 yaml 路徑；不影響啟動（強制模式也一樣）.
 func warnNotOnPrimary(keysetBase64 string, st *decryptState) {
 	primary, err := crypto.PrimaryKeyID(keysetBase64)
 	if err != nil {
 		return
 	}
-	var names []string
-	for _, sf := range SecretFields {
-		enc, fromENC := st.encrypted[sf.Path]
-		if !fromENC {
-			continue
-		}
+	stale := map[string]bool{}
+	for path, enc := range st.encrypted {
 		if id, idErr := crypto.CiphertextKeyID(enc); idErr != nil || id != primary {
-			names = append(names, sf.Env)
+			stale[path] = true
 		}
 	}
+	var names []string
+	for _, sf := range SecretFields {
+		if stale[sf.Path] {
+			names = append(names, sf.Env)
+			delete(stale, sf.Path)
+		}
+	}
+	names = append(names, slices.Sorted(maps.Keys(stale))...)
 	if len(names) > 0 {
 		slog.Warn("config secrets not on primary key", "fields", strings.Join(names, ","))
 	}

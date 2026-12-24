@@ -28,7 +28,19 @@
     profileDirty: false,
     foregroundReload: false, // [F34-57] 回前景重載進行中：開著的紀錄編輯表單不重建
     gen: 0, // [F302-05] 刪除帳號的世代：刪除前送出的回應回來時世代已變，一律丟棄
+    refocusMain: false, // [F1226-32] 列上的操作成功了：清單重畫後，掉到 body 的焦點要交給 <main>
   };
+
+  // [F1226-32] 常駐的隱藏宣讀區：成功時畫面只有清單變化，螢幕閱讀器靠這裡知道做完了.
+  var srStatus = el("p", "sr-only");
+  srStatus.id = "sr-status";
+  srStatus.setAttribute("role", "status");
+  document.body.append(srStatus);
+
+  function announceDone(text) {
+    srStatus.textContent = text;
+    state.refocusMain = true;
+  }
 
   function el(tag, cls, text) {
     var node = document.createElement(tag);
@@ -62,28 +74,39 @@
     return d.toISOString().slice(0, 10);
   }
 
-  function showStatus(text, isError) {
+  function showStatus(text, isError, role) {
+    // [F1226-30] 先設 role 再寫字：role 在文字寫入當下就要是 alert，螢幕閱讀器才會照 alert 念；沒指定時換回 status.
+    statusEl.setAttribute("role", role || "status");
+    // [F1226-32] 要隱藏的狀態列正握著焦點：先交給 <main>，焦點才不會掉到整頁開頭.
+    if (!text && document.activeElement === statusEl) document.querySelector("main").focus({ preventScroll: true });
     statusEl.hidden = !text;
     statusEl.textContent = text || "";
     statusEl.classList.toggle("error", !!isError);
-    statusEl.setAttribute("role", "status"); // announceStatus 對錯誤暫設 alert，下一次一般更新就換回來
+  }
+
+  // clearHeader 頁首（.top）是 sticky 的：捲到視窗最上緣會被它蓋住，所以捲動前把 scroll-margin-top 設成頁首目前的高度 + 8px
+  // （高度隨字型與內容變，不寫死），元素落在頁首下方.
+  function clearHeader(node) {
+    var header = document.querySelector(".top");
+    node.style.scrollMarginTop = (header ? header.getBoundingClientRect().height : 0) + 8 + "px";
   }
 
   // announceStatus [F34-57] 結果訊息出現時一定看得到、念得到：狀態列不黏頂，使用者捲到列表下方操作時 showStatus 只改文字；
-  // 這裡再把它捲進視窗並移焦點（螢幕閱讀器會念），錯誤時暫設 role=alert. 頁首（.top）是 sticky 的：捲到視窗最上緣會被它蓋住，
-  // 所以捲動前把 scroll-margin-top 設成頁首目前的高度 + 8px（高度隨字型與內容變，不寫死），訊息落在頁首下方.
-  function announceStatus(text, isError) {
-    showStatus(text, isError);
+  // 這裡再把它捲進視窗並移焦點（螢幕閱讀器會念），錯誤時暫設 role=alert.
+  // [F1226-34] form 是送出這次請求的表單：等回應時使用者已把焦點移到表單外的控制項，就不搬走.
+  function announceStatus(text, isError, form) {
+    if (isError) state.refocusMain = false; // [F1226-32] 有錯誤訊息時焦點歸狀態列，重畫清單後不再搬.
+    showStatus(text, isError, isError ? "alert" : "status");
     if (!text) return;
-    if (isError) statusEl.setAttribute("role", "alert");
     statusEl.tabIndex = -1;
-    var header = document.querySelector(".top");
-    statusEl.style.scrollMarginTop = (header ? header.getBoundingClientRect().height : 0) + 8 + "px";
+    clearHeader(statusEl);
     statusEl.scrollIntoView({ block: "nearest" });
     // [F40-16] 使用者正在欄位裡打字時不搶焦點（訊息仍由 role=alert 念出、也已捲進視窗）；其餘情況照舊移到狀態列.
     var active = document.activeElement;
-    var typing = active && active !== statusEl && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT");
-    if (!typing) statusEl.focus({ preventScroll: true });
+    // 停用中的欄位不算在打字：清單馬上要重畫，焦點會掉到 body.
+    var typing = active && active !== statusEl && !active.disabled && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT");
+    var elsewhere = form && active && active !== document.body && active !== statusEl && active.tagName !== "MAIN" && !form.contains(active);
+    if (!typing && !elsewhere) statusEl.focus({ preventScroll: true });
   }
 
   function showBoot(text, isError) {
@@ -321,12 +344,14 @@
       if (!confirm("確定刪除「" + label + "」？")) return;
       var gen = state.gen;
       b.disabled = true;
+      srStatus.textContent = ""; // [F1226-32] 清掉上一次的宣讀，同一句話再寫一次才會再念.
       onDelete()
         .then(function () {
           if (gen !== state.gen) return;
           showStatus(""); // [F34-57] 清單的變化就是成功回饋；不留上一個動作的訊息被誤讀成這次的結果
           // [F293-01] 刪除已經成功：重新載入失敗不能落進下面的刪除失敗分支；[F37-13] 並明說刪除已成功，不讓人以為沒刪掉.
           loadAll().catch(function () { announceStatus("已刪除，但重新載入失敗，請稍後再試", true); });
+          announceDone("已刪除"); // [F1226-32] 宣讀寫在隱藏區，狀態列維持清空.
         })
         .catch(function () {
           b.disabled = false;
@@ -401,12 +426,14 @@
     select.addEventListener("change", function () {
       var gen = state.gen;
       select.disabled = true;
+      srStatus.textContent = ""; // [F1226-32] 同刪除：清掉上一次的宣讀.
       api("/meals/" + encodeURIComponent(m.id), { method: "PATCH", body: JSON.stringify({ scale: Number(select.value) }) })
         .then(function () {
           if (gen !== state.gen) return;
           showStatus(""); // [F34-57] 同刪除：清掉上一個動作留下的訊息
           // [F293-01] 份量已經改好：重新載入失敗不能把選單改回舊值、說修改失敗；選單留在新值並恢復可選；[F37-13] 並明說份量已更新.
           loadAll().catch(function () { select.disabled = false; announceStatus("已更新份量，但重新載入失敗，請稍後再試", true); });
+          announceDone("已更新份量"); // [F1226-32] 同刪除.
         })
         .catch(function (err) {
           if (err && err.message === "http-409") {
@@ -434,6 +461,14 @@
     });
     day.workouts.forEach(function (w) { burned += w.calories; });
     renderDayCard("dv", { intake: intake, burned: burned, macros: { protein_g: p, carbs_g: c, fat_g: f } }, state.base);
+    refocusAfterRedraw();
+  }
+
+  // [F1226-32] 剛按的按鈕或選單被停用又被重畫掉，焦點落在 body 才搬到 <main>；使用者已把焦點放到別處就不動.
+  function refocusAfterRedraw() {
+    if (!state.refocusMain) return;
+    state.refocusMain = false;
+    if (document.activeElement === document.body) document.querySelector("main").focus({ preventScroll: true });
   }
 
   // keepOpenForm [F34-57] 前景重載（state.foregroundReload）時，清單裡有開著的編輯表單就回傳一個拋棄用的 ul（呼叫端改畫進它），否則回傳 null.
@@ -519,7 +554,11 @@
       // 焦點放在表單本身而不是第一個欄位（user 決策 7ec908ae）：手機上不會立刻彈鍵盤，鍵盤與螢幕閱讀器使用者按一下 Tab 進第一欄.
       form.tabIndex = -1;
       form.setAttribute("aria-label", "編輯 " + label); // 焦點落在表單時，螢幕閱讀器念得出是在編輯哪一筆（同編輯鈕的名稱）
-      form.focus();
+      // [F1226-31] 瀏覽器預設的聚焦捲動會把這一列標題捲到頁首後面：自己捲，讓標題落在 sticky 頁首下方、表單接在其下.
+      form.focus({ preventScroll: true });
+      var header = document.querySelector(".top");
+      li.style.scrollMarginTop = (header ? header.getBoundingClientRect().height : 0) + 8 + "px";
+      li.scrollIntoView({ block: "start" });
     });
     box.append(deleteButton(label, onDelete), edit);
     return box;
@@ -556,6 +595,9 @@
   function showEditError(box, text) {
     box.textContent = text || "";
     box.hidden = !text;
+    if (!text) return;
+    clearHeader(box);
+    box.scrollIntoView({ block: "nearest" }); // [F1226-34] 在上方欄位按 Enter 送出時，錯誤列可能在畫面外.
   }
 
   // scaleMacroFields 改熱量時，三大營養素依「新熱量 / 基準熱量」比例自動帶入（使用者仍可再手動改）.
@@ -603,28 +645,34 @@
     if (ctrl.busy) return;
     ctrl.busy = true;
     var gen = state.gen;
+    var fromSave = document.activeElement === ctrl.save;
     ctrl.save.disabled = true;
     api(path, { method: "PUT", body: body })
       .then(function () {
         if (gen !== state.gen) return;
-        announceStatus("已儲存");
+        announceStatus("已儲存", false, ctrl.form);
         // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.
-        loadAll().catch(function () { announceStatus("已儲存，但重新載入失敗，請稍後再試", true); });
+        loadAll().catch(function () { announceStatus("已儲存，但重新載入失敗，請稍後再試", true, ctrl.form); });
+        state.refocusMain = true; // [F1226-32] 在欄位裡按 Enter 送出時焦點留在欄位；表單被重畫掉後交給 <main>.
       })
       .catch(function (err) {
         ctrl.save.disabled = false;
         ctrl.busy = false; // 表單還開著的 400 / 500 要能再送；409 / 404 / 成功會重載清單，表單隨之重建
         if (gen !== state.gen) return;
+        // [F1226-34] 從儲存鈕送出時，等待中停用按鈕會讓焦點掉到整頁開頭：表單還開著就還給它.
+        if (fromSave && document.activeElement === document.body) ctrl.save.focus({ preventScroll: true });
         if (err && err.message === "http-409") {
-          announceStatus(STALE_RECORD_TEXT, true);
+          announceStatus(STALE_RECORD_TEXT, true, ctrl.form);
+          state.refocusMain = true; // [F1226-32] 同儲存成功：表單會被重畫掉.
           // [F39-11] 重新載入失敗是這次操作最後一則訊息，要宣讀（role=alert + 移焦點）.
-          loadAll().catch(function () { announceStatus("讀取失敗，請稍後再試", true); });
+          loadAll().catch(function () { announceStatus("讀取失敗，請稍後再試", true, ctrl.form); });
           return;
         }
         if (err && err.message === "http-404") {
-          announceStatus("這筆已經不存在，已重新載入", true);
+          announceStatus("這筆已經不存在，已重新載入", true, ctrl.form);
+          state.refocusMain = true; // [F1226-32] 同 409.
           // [F39-11] 同 409：最後一則失敗訊息要宣讀.
-          loadAll().catch(function () { announceStatus("讀取失敗，請稍後再試", true); });
+          loadAll().catch(function () { announceStatus("讀取失敗，請稍後再試", true, ctrl.form); });
           return;
         }
         if (err && err.message === "http-400") {
@@ -773,27 +821,27 @@
         state.profileDirty = false;
         showStatus("已儲存");
         // [F293-01] 儲存已經成功：重新載入失敗不能落進下面的儲存失敗分支；[F37-13] 並明說已儲存. [F39-08] 失敗訊息用 announceStatus（alert + 移焦點）.
-        loadAll().catch(function () { announceStatus("已儲存，但重新載入失敗，請稍後再試", true); });
+        loadAll().catch(function () { announceStatus("已儲存，但重新載入失敗，請稍後再試", true, f); });
       })
       .catch(function (err) {
         // [F291-09][F292-06] 410 = 儲存送出後使用者刪除了資料，伺服器已補刪：不能顯示「已儲存」，也不是數值不合理；並重新載入，畫面跟著清空.
         if (err && err.message === "http-410") {
-          announceStatus("你的資料已經刪除，這筆沒有儲存", true);
+          announceStatus("你的資料已經刪除，這筆沒有儲存", true, f);
           state.profileDirty = false; // 資料已被刪除，畫面要跟著清空，不保留輸入
-          if (gen === state.gen) loadAll().catch(function () { announceStatus("讀取失敗，請稍後再試", true); });
+          if (gen === state.gen) loadAll().catch(function () { announceStatus("讀取失敗，請稍後再試", true, f); });
           return;
         }
         // [F293-03] 儲存在刪除之後才落地、補刪又失敗（5002）：照實說刪除沒做成，與聊天的回覆相同.
         if (err && err.code === "5002") {
-          announceStatus("部分資料刪除失敗，請稍後再試一次", true);
+          announceStatus("部分資料刪除失敗，請稍後再試一次", true, f);
           return;
         }
         // [F292-06] 只有數值被後端拒絕（400）才說數值不合理；伺服器與網路錯誤要說稍後再試.
         if (err && err.message === "http-400") {
-          announceStatus("儲存失敗，請確認數值是否合理", true);
+          announceStatus("儲存失敗，請確認數值是否合理", true, f);
           return;
         }
-        announceStatus("儲存失敗，請稍後再試", true);
+        announceStatus("儲存失敗，請稍後再試", true, f);
       });
   }
 
@@ -1191,6 +1239,8 @@
     renderAlerts();
     setAlertsMessage("");
     showStatus("");
+    srStatus.textContent = ""; // [F1226-32] 刪帳號後不留上一個動作的宣讀.
+    state.refocusMain = false;
     closeDialog(deleteBox, false);
     closePicker(false);
     showGate({ deleted: true });

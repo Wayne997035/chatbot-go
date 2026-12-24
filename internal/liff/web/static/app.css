@@ -146,6 +146,8 @@ h2 { font-size: 17px; margin: 24px 0 10px; }
 
 .status { color: var(--muted); text-align: center; margin: 32px 0; }
 .status.error { color: var(--danger); }
+/* [F1226-32] 只給螢幕閱讀器：留在畫面樹裡（display:none 不會被念），但不佔畫面. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: -1px; }
 
 .ring-card {
   position: relative;

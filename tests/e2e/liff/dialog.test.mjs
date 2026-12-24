@@ -218,7 +218,10 @@ test("T09c cancel and confirm unlock after a failed deletion, and cancel then cl
 test("T09d cancel is unlocked when the delete panel is reopened after a successful deletion [F37-14]", async () => {
   await withPage(async (page) => {
     await page.openApp();
+    await page.eval(`document.getElementById("sr-status").textContent = "已刪除"`);
     await deleteAccountViaUi(page);
+    // [F1226-32] Nothing of the erased account's last action is left in the hidden live region.
+    assert.equal(await page.eval(`document.getElementById("sr-status").textContent`), "", "the announcement was left behind after the account deletion");
     assert.equal(
       await page.eval(`document.getElementById("delete-cancel").disabled`),
       true,
