@@ -182,6 +182,11 @@ var (
 	// quotedDoneRe 成對引號裡提到「已」是在轉述字面，不是宣稱.
 	quotedDoneRe = regexp.MustCompile(`「[^「」]*已[^「」]*」|『[^『』]*已[^『』]*』`)
 
+	// recordSubjectRe [F1226-41] 「你／您」和「已」之間有「的」或紀錄類名詞：主詞是紀錄（你今天的熱量紀錄已更新），不是使用者做的事.
+	recordSubjectRe = regexp.MustCompile(`的|紀錄|記錄|資料|統計|數據|熱量|餐|點心|宵夜|運動|體重|身高`)
+	// adviceGapRe [F1226-42] 「已經偏高就要調整」：動詞前是建議語氣，不是做完了. 「視需要」「摘要」「你要修改」不算.
+	adviceGapRe = regexp.MustCompile(`^經[^你您把將依照按視順]*(?:[就才還也都標高低多量重少]要|應該|可以)$`)
+
 	addObjectRe  = regexp.MustCompile(`^[^。！？\n，,]{0,8}(?:紀錄|記錄|這筆|那筆|一筆|這餐|今天|今日|早餐|午餐|晚餐|點心|宵夜|飲食)`)
 	userSubjRe   = regexp.MustCompile(`客人|使用者|[你您](?:$|[^的])`)
 	condRe       = regexp.MustCompile(`若|如果|假如|只要`)
@@ -215,6 +220,8 @@ type doneClaim struct {
 	pre, verb, post, prevClause string
 	// onBehalf 連接詞是幫／為／替；recordVerb 動詞屬記錄類.
 	onBehalf, recordVerb bool
+	// advice 「已」和動詞之間是建議語氣.
+	advice bool
 }
 
 // exempt [F1225-04] 這一處是不是引用或敘述而非宣稱；替使用者做的事只剩假設與「得／裡／中」能豁免.
@@ -225,12 +232,21 @@ func (c *doneClaim) exempt() bool {
 	if slices.ContainsFunc([]string{"得", "裡", "裏", "中"}, func(p string) bool { return strings.HasPrefix(c.post, p) }) {
 		return true
 	}
-	return !c.onBehalf && (c.aboutOthers() || c.quotesRecords())
+	return !c.onBehalf && (c.advice || c.aboutOthers() || c.quotesRecords())
+}
+
+// userActs 句子講的是使用者自己做的事，或在問使用者.
+func (c *doneClaim) userActs() bool {
+	if strings.Contains(c.pre, "客人") || strings.Contains(c.pre, "使用者") || strings.Contains(c.post, "嗎") {
+		return true
+	}
+	i := strings.LastIndexAny(c.pre, "你您")
+	return i >= 0 && !recordSubjectRe.MatchString(c.pre[i:])
 }
 
 // aboutOthers 主詞是使用者、第三方，或講的是生活行為.
 func (c *doneClaim) aboutOthers() bool {
-	if userSubjRe.MatchString(c.pre) || thirdPartyRe.MatchString(c.pre) {
+	if c.userActs() || thirdPartyRe.MatchString(c.pre) {
 		return true
 	}
 	return behaviorRe.MatchString(c.pre) && !storedNounRe.MatchString(c.pre) && slices.Contains([]string{"調整", "改成", "改為"}, c.verb)
@@ -273,6 +289,7 @@ func judgeDone(n, prevN string, estimate bool) claimVerdict {
 		c := doneClaim{
 			pre: n[:m[0]], verb: n[m[2]:m[3]], post: n[m[3]:], prevClause: prevN,
 			onBehalf: strings.ContainsAny(n[m[0]+len("已"):m[2]], "幫為替"), recordVerb: isRecord,
+			advice: adviceGapRe.MatchString(n[m[0]+len("已") : m[2]]),
 		}
 		switch {
 		case c.exempt():

@@ -20,7 +20,8 @@ import (
 const (
 	prNotRecorded = "好，這句先不記錄"
 	prOneAtATime  = "一次只能選一個，請把剛剛那句再傳一次"
-	prExpired     = "這張卡片過期了，請把剛剛那句再傳一次"
+	prExpired     = "這張卡片已經用過或過期了；如果剛剛那句沒記到，再傳一次就好"
+	prClash       = "補充的內容我沒辦法一起算，這句先不記錄；請把要記的整句重新傳一次"
 	prNoMeal      = "這句我記不成一餐，請直接傳吃了什麼，例如「午餐吃了牛肉麵」"
 	prNoWorkout   = "這句我記不成運動，請直接打例如「跑步 30分鐘」"
 	prMixed       = "跑步 30分鐘 身高 175 30歲"
@@ -305,6 +306,130 @@ func TestPendingReplyDayCard(t *testing.T) {
 }
 
 // TestPendingReplyMixedCard [F1225-84] 混合卡只在 AI 路徑存狀態.
+// TestPendingReplySupplementClash [F1226-40] 打字回答帶了不同的數值、還沒到的或別天的事：0 筆，請使用者整句重傳.
+func TestPendingReplySupplementClash(t *testing.T) {
+	runCard, bodyCard := aiT3eLow(intent.LogMeal, intent.LogWorkout), aiT3eLow(intent.Chitchat, intent.UpdateProfile)
+	workout, meal := aiT3eHigh(intent.LogWorkout), aiT3eHigh(intent.LogMeal)
+	for _, tt := range []struct {
+		name, text   string
+		card, answer *intent.Decision
+		reply        string
+	}{
+		{"corrected_minutes", "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，不過是40分鐘才對"},
+		{"correction_not_flagged_as_added", "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, false, 2), "記運動，40分鐘"},
+		{"day_card_corrected_minutes", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2), "第二個，不過是跑了45分鐘"},
+		{"old_value_then_new", "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，不是30分鐘是45分鐘"},
+		{"new_value_without_unit", "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，是45才對"},
+		{"new_value_in_words", "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，其實只跑了二十"},
+		{"other_activity", "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，不過我是騎車不是跑步"},
+		{"plan_without_amount", "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，明天還要跑步"},
+		{"meal_plan", "午餐吃了牛肉麵", runCard, prAnswer(intent.LogMeal, true, 1), "記第一個，明天要吃牛排"},
+		{"day_card_old_value_then_new", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2), "第二個，不是30分鐘是45分鐘"},
+		{"day_card_corrected_day", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2), "第二個，不對，是昨天跑的"},
+		{"day_card_other_day_same_kind", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2), "第二個，昨天也跑了1小時"},
+		{"day_card_sets_plan", "上週深蹲 5組10下", workout, prAnswer(intent.LogWorkout, true, 2), "第二個，明天再做8組"},
+		{"mixed_card_corrected_day", prMixed, workout, prAnswer(intent.LogWorkout, true, 1), "第一個，是昨天跑的"},
+		{"mixed_card_old_value_then_new", prMixed, workout, prAnswer(intent.LogWorkout, true, 1), "第一個，不是30分鐘是45分鐘"},
+		{"one_digit", "跑步 8公里", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，打錯了是3"},
+		{"other_unit", "跑步 8公里", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，是8分鐘不是公里"},
+		{"unknown_unit", "跑步 8公里", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，是8英里"},
+		{"same_number_other_unit", "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，是30公里"},
+		{"same_number_seconds", "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，是30秒"},
+		{"body_number_in_words", "我最近瘦到 65公斤", bodyCard, prAnswer(intent.UpdateProfile, true, 1), "更新，不對，是一百二"},
+		{"height_in_words", "我身高 175公分", bodyCard, prAnswer(intent.UpdateProfile, true, 1), "更新，身高不對，是一百七"},
+		{"body_one_digit", "我最近瘦到 65公斤", bodyCard, prAnswer(intent.UpdateProfile, true, 1), "更新，打錯了是6"},
+		{"other_activity_not_flagged", "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, false, 2), "記運動，是騎車"},
+		{"ran_one_digit", "跑步 8公里", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，跑了2"},
+		{"did_one_digit", "跑步 8公里", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，做了2"},
+		{"ran_two_in_words", "跑步 8公里", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，就跑了兩"},
+		{"day_card_one_digit", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2), "第二個，跑了2"},
+		{"half_marathon", "跑了全馬", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，不對是半馬"},
+		{"meal_day_card_not_that_day", "上週晚餐吃了牛肉麵", meal, prAnswer(intent.LogMeal, true, 2), "第二個，不是那天"},
+		{"meal_day_card_wrong_day", "上週晚餐吃了牛肉麵", meal, prAnswer(intent.LogMeal, true, 2), "第二個，日期不對"},
+		{"day_card_two_days", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2), "第二個，不是上週二是上週三"},
+		{"day_card_two_dates", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2), "第二個，不是12/1是11/30"},
+		{"day_card_weekday", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2), "第二個，是禮拜天跑的"},
+		{"day_card_week_before", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2), "第二個，是上上週"},
+		{"day_card_last_month", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2), "第二個，是上個月"},
+		{"meal_day_card_last_month", "上週晚餐吃了牛肉麵", meal, prAnswer(intent.LogMeal, true, 2), "第二個，是上個月"},
+		{"day_card_plan", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2), "第二個，明天再跑1小時"},
+		{"day_card_plan_other_amount", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2), "第二個那天，明天還要跑10公里"},
+		{"day_card_other_day_other_amount", "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2), "第二個，昨天也騎了5公里"},
+		{"meal_day_card_plan", "上週晚餐吃了牛肉麵", meal, prAnswer(intent.LogMeal, true, 2), "第二個，明天要吃牛排"},
+		{"meal_day_card_other_day", "上週晚餐吃了牛肉麵", meal, prAnswer(intent.LogMeal, true, 2), "第二個，昨天也吃了牛排"},
+		{"corrected_weight", "我最近瘦到 65公斤", bodyCard, prAnswer(intent.UpdateProfile, true, 1), "更新，不對是66公斤"},
+		{"mixed_card_minutes", prMixed, workout, prAnswer(intent.LogWorkout, true, 1), "第一個，不過是40分鐘"},
+		{"mixed_card_height", prMixed, workout, prAnswer(intent.UpdateProfile, true, 2), "第二個，身高是176"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := prCard(t, tt.text, tt.card, tt.answer)
+			if got := prSend(t, f, tt.reply); got != prClash {
+				t.Errorf("reply = %q, want %q", got, prClash)
+			}
+			aiT3eWantNoWrites(t, f)
+			aiT3eWantNoState(t, f)
+		})
+	}
+
+	t.Run("both_options", func(t *testing.T) {
+		f := prCard(t, prMealBody, aiT3eLow(intent.LogMeal, intent.UpdateProfile), prAnswer(intent.LogMeal, true, 1, 2))
+		if got := prSend(t, f, "兩個都記，體重是51公斤"); got != prClash {
+			t.Errorf("reply = %q, want %q", got, prClash)
+		}
+		aiT3eWantNoWrites(t, f)
+	})
+
+	t.Run("only_a_choice_is_recorded_even_when_flagged_as_added", func(t *testing.T) {
+		for _, answer := range []string{"第二個", "2", "選2", "記運動 2", "第二個，謝謝"} {
+			f := prCard(t, "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, true, 2))
+			if prSend(t, f, answer); len(f.workouts.Items) != 1 || f.workouts.Items[0].DurationMin != 30 {
+				t.Errorf("%q: workouts = %+v, want one of 30 minutes", answer, f.workouts.Items)
+			}
+		}
+		for _, answer := range []string{"第二個，就那天", "第二個，上週二那天"} {
+			f := prCard(t, "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, true, 2))
+			if prSend(t, f, answer); len(f.workouts.Items) != 1 {
+				t.Errorf("%q: workouts = %d, want 1", answer, len(f.workouts.Items))
+			}
+		}
+	})
+
+	t.Run("missing_amount_is_merged", func(t *testing.T) {
+		spy := aiT3eSpy(t, intent.LogWorkout, true)
+		f := prCard(t, "我剛剛去跑步了", runCard, prAnswer(intent.LogWorkout, true, 2))
+		prSend(t, f, "記運動，40分鐘")
+		if want := []string{"我剛剛去跑步了（補充：記運動，40分鐘）"}; !slices.Equal(spy.texts, want) {
+			t.Errorf("route texts = %q, want %q", spy.texts, want)
+		}
+	})
+
+	t.Run("other_day_on_the_generic_card_is_merged", func(t *testing.T) {
+		spy := aiT3eSpy(t, intent.LogWorkout, true)
+		f := prCard(t, "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, true, 2))
+		prSend(t, f, "記運動，是昨天跑的")
+		if want := []string{"跑步 30分鐘（補充：記運動，是昨天跑的）"}; !slices.Equal(spy.texts, want) {
+			t.Errorf("route texts = %q, want %q", spy.texts, want)
+		}
+	})
+
+	t.Run("day_card_repeats_the_picked_day", func(t *testing.T) {
+		f := prCard(t, "上週跑步 30分鐘", workout, prAnswer(intent.LogWorkout, false, 2))
+		day := aiT3eState(t, f.h).DayClarify.Days[1]
+		prSend(t, f, "第二個，"+day+"那天")
+		if len(f.workouts.Items) != 1 || f.workouts.Items[0].DoneAt.In(f.now.Location()).Format("1/2") != day {
+			t.Errorf("workouts = %+v, want one on %s", f.workouts.Items, day)
+		}
+	})
+
+	t.Run("same_amount_repeated_is_recorded", func(t *testing.T) {
+		f := prCard(t, "跑步 30分鐘", runCard, prAnswer(intent.LogWorkout, false, 2))
+		prSend(t, f, "記運動，就是那30分鐘")
+		if len(f.workouts.Items) != 1 || f.workouts.Items[0].DurationMin != 30 {
+			t.Errorf("workouts = %+v, want one of 30 minutes", f.workouts.Items)
+		}
+	})
+}
+
 func TestPendingReplyMixedCard(t *testing.T) {
 	card := func(t *testing.T, next *intent.Decision) *aiT3eFix {
 		t.Helper()
