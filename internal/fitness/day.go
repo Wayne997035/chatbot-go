@@ -342,7 +342,7 @@ func scanDays(text string, now time.Time) *dayScan {
 	s.scanClueAgo()
 	s.scanWords(reToday, fragStd, 0)
 	s.scanWords(reYesterday, fragStd, -1)
-	s.scanWords(reDayBefore, fragStd, -2)
+	s.scanDayBefore()
 	s.applyRangeRule()
 	s.scanClues()
 	s.scanThisPeriod()
@@ -373,7 +373,7 @@ func maskDayCompounds(rs []rune) []rune {
 				i++
 			}
 		case "前天": // [F1215-31] 「出門前天氣很冷」的「前天」是「前」+「天氣」；[F1224-50] 「下週前天天跑步」是「前」+「天天」
-			if splitDayBefore(out[:i], out[i+2:]) {
+			if readDayBefore(out[:i], out[i+2:]) == dayBeforeNone {
 				out[i], out[i+1] = fillMask, fillMask
 				i++
 			}
@@ -382,32 +382,61 @@ func maskDayCompounds(rs []rune) []rune {
 	return out
 }
 
-// splitDayBefore [F1224-50] 「前天」後面接的字（rest）說明它其實不是前天：天氣、天候，或「…前」加「天天」.
-// 「天天」有兩種認法：後面接動作（「前天天跑步」），或前面緊接一件事（「比賽前天天重量訓練」）而後面不是在講天色.
-// 「前天天下雨」「我前天天黑後」仍是前天；「大前天天…」是大前天.
-func splitDayBefore(before, rest []rune) bool {
+// dayBeforeReading 句中「前天」兩個字的讀法.
+type dayBeforeReading int
+
+const (
+	dayBeforeDay     dayBeforeReading = iota // 就是前天
+	dayBeforeNone                            // 不是日期：天氣、天候，或「…前」加「天天做某事」
+	dayBeforeUnclear                         // 「前天」加「天…」與「…前」加「天天…」都說得通
+)
+
+// readDayBefore [F1224-50] 由前後的字判斷「前天」的讀法. 兩種都說得通時不猜，由呼叫端反問是哪一天：
+// 「因為前天天很好」是前天，「出國前天天伸展」是每天，只看字面分不出來.
+func readDayBefore(before, rest []rune) dayBeforeReading {
 	if len(rest) > 0 && strings.ContainsRune("氣气候", rest[0]) {
-		return true
+		return dayBeforeNone
 	}
 	if len(rest) < 2 || rest[0] != '天' {
-		return false
+		return dayBeforeDay
 	}
 	var prev rune
 	if len(before) > 0 {
 		prev = before[len(before)-1]
 	}
-	if prev == '大' {
-		return false
+	switch {
+	case prev == '大' || strings.ContainsRune("氣气", rest[1]): // 大前天天…、前天天氣很好
+		return dayBeforeDay
+	case everyDayAction.MatchString(string(rest)):
+		return dayBeforeNone
+	case unicode.Is(unicode.Han, prev) && !strings.ContainsRune("我你妳他她們们在從从是跟和與与及或", prev):
+		return dayBeforeUnclear // 前面緊接一件事
 	}
-	event := unicode.Is(unicode.Han, prev) && !strings.ContainsRune("我你妳他她在從从到是跟和與与及或", prev)
-	return everyDayAction.MatchString(string(rest)) || event && !skyWords.MatchString(string(rest))
+	return dayBeforeDay
+}
+
+// scanDayBefore 前天 / 前日 / 前晚 → 標準日期. 讀法不明的「前天天…」最後看：句中別處已經講了前天就不必再問，
+// 否則是線索（反問卡把前天與今天排最前面）；講了別的日子也要問，「今天腿好痠 因為前天天很冷還硬跑」是前天跑的.
+func (s *dayScan) scanDayBefore() {
+	s.find(reDayBefore, func(m []int) (int, rune) {
+		if string(s.orig[m[0]:m[1]]) == "前天" && readDayBefore(s.orig[:m[0]], s.orig[m[1]:]) == dayBeforeUnclear {
+			return -1, 0
+		}
+		s.add(fragStd, m[0], m[1], -2)
+		return m[1], fillStd
+	})
+	settled := slices.Contains(s.stdOffsets(), -2)
+	s.find(reDayBefore, func(m []int) (int, rune) {
+		if settled {
+			return m[1], fillExcl
+		}
+		s.mentioned = append(s.mentioned, -2, 0)
+		return s.clue(m[0], m[1])
+	})
 }
 
 // everyDayAction [F1224-50] 接在「前天」後面、要讀成「天天做某件事」的寫法；「天打雷」「天慢慢黑」講的是天色，不算.
 var everyDayAction = regexp.MustCompile(`^天[都也要會会得去有在]*(?:跑|走|游|練|练|做|運動|运动|騎|骑|健身|健走|深蹲|重訓|重训|重量|爬|慢跑|快走|跳|拉筋|吃|喝|戒|(?:熱|热)(?:身(?:[^體体]|$)|瑜)|打(?:球|拳|籃|篮|羽|桌|網|网))`)
-
-// skyWords [F1224-50] 「前天」後面的「天」是天空、天氣（幾個字內提到冷熱明暗或風雨：「天超熱」「天一直下大雨」），或「天」開頭的食物與店名.
-var skyWords = regexp.MustCompile(`^天(?:[^\s，,。；;、！!？?]{0,5}?[氣气候色黑亮冷熱热晴陰阴暗悶闷濕湿潮雨雪雷風风颱台]|[婦妇津丼貝贝使仁母然])`)
 
 // itemThenDayBefore [F1224-31] 「項目前天深蹲」是「項目」+「前天」，不是「目前」：前一字能和「目」組成詞、後面接完整的「前天」才算；
 // 「目前天天」「目前天氣」「目前天數」照舊當「目前」.

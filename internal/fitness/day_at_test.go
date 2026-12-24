@@ -243,6 +243,7 @@ func TestDayCandidatesAt(t *testing.T) {
 		{"week before last", "上上週跑步", dayAtMon, seqInts(-14, -8, 1)},
 		{"week before last on Sunday keeps only -14", "上上週跑步", dayAtSun, []int{-14}},
 		{"this weekend said on Sunday", "這週末跑步 30分鐘", time.Date(2026, 12, 20, 12, 0, 0, 0, nutrition.Taipei), []int{0, -1}},
+		{"the day before or every day", "因為前天天很好 跑步30分鐘", dayAtMon, append([]int{-2, 0, -1}, seqInts(-3, -11, -1)...)},
 		{"not vague", "上週三跑步", dayAtMon, nil},
 		{"no date", "跑步 30分鐘", dayAtMon, nil},
 	}
