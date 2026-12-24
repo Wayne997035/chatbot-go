@@ -303,6 +303,8 @@ func TestDayClarifyJoinDropsPlans(t *testing.T) {
 		{intent.LogMeal, "前幾天午餐吃了雞腿飯 明天要減肥了晚上只有一顆蘋果", ""},
 		{intent.LogMeal, "前幾天午餐吃了雞腿飯 明天要量體重還有一杯珍奶", ""},
 		{intent.LogMeal, "前幾天午餐吃了雞腿飯 明天要量體重只喝一杯拿鐵", ""},
+		{intent.LogMeal, "前幾天午餐吃了雞腿飯 明天要減肥了晚上一顆蘋果", ""},
+		{intent.LogWorkout, "前幾天跑步30分鐘明天跑步1小時", ""},
 		{intent.LogMeal, "前幾天晚餐吃了火鍋，明天要減肥了", "12/12 晚餐吃了火鍋"},
 		{intent.LogMeal, "前幾天 明天要出國 午餐吃牛肉麵", "12/12 要出國 午餐吃牛肉麵"},
 		{intent.LogMeal, "前幾天午餐吃雞腿飯 明天吃牛肉麵", "12/12 午餐吃雞腿飯"},
