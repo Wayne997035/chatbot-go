@@ -1026,7 +1026,6 @@ test("T48 a workout with 0 minutes can be saved after changing only the calories
       inputs[2].dispatchEvent(new Event("input", { bubbles: true }));
       return inputs[0].value;
     })()`);
-    assert.equal(shown, "0", `the duration field must show 0, got "${shown}"`);
     await submitForm(page, "workout-list");
     await page.waitFor(
       `document.getElementById("status").textContent !== "" || (document.querySelector("#workout-list .edit-error") && !document.querySelector("#workout-list .edit-error").hidden)`,
@@ -1036,5 +1035,6 @@ test("T48 a workout with 0 minutes can be saved after changing only the calories
     assert.equal(puts.length, 1, `the save of a 0-minute workout must send one PUT, sent ${puts.length}`);
     const body = JSON.parse(puts[0].body);
     assert.deepEqual([body.durationMin, body.distanceKm, body.calories], [0, 0, 250], `unexpected body ${puts[0].body}`);
+    assert.equal(shown, "0", `the duration field must show 0, got "${shown}"`);
   });
 });
