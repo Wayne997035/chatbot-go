@@ -66,6 +66,11 @@ type Decision struct {
 	AlsoAsk                 bool
 	Args                    map[string]string
 	Provider, Model         string
+	// Reply [F1225-21] 只在帶 Hints.Pending 時有值：ReplyAnswer 或 ReplyNew.
+	Reply string
+	// Pick 回答選到的選項編號（1 起算）；Add 這句另外補了選項以外的內容.
+	Pick []int
+	Add  bool
 }
 
 // args 長度上限（字元數）；任何 args 值超過就作廢，各鍵另有自己的範圍.

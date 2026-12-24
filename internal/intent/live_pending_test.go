@@ -1,0 +1,148 @@
+//go:build liveeval
+
+package intent
+
+// [F1225-20][F1225-21] 反問回答的真模型表；手動執行方式與金鑰設定同 live_eval_test.go：
+//   go test -tags liveeval ./internal/intent/ -run 'TestLivePending|TestLiveWeatherFollowUp' -v -count=1
+// 分類失敗不重試（算判錯）；天氣追問四句只印不斷言.
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+)
+
+const (
+	livePendingRuns    = 3
+	livePendingMinPass = 27
+	liveFollowUpRuns   = 5
+)
+
+// livePendingRow 一句打字回覆與它面對的反問；pick 與 class 只有回答句用.
+type livePendingRow struct {
+	say     string
+	pending PendingHint
+	reply   string
+	pick    []int
+	class   Class
+}
+
+var (
+	liveMealBodyCard = PendingHint{
+		Text: "我體重50公斤 午餐吃了牛肉麵", Question: "同時有身體資料和餐點，要我做哪一個？",
+		Options: []string{"記成一餐", "更新身體資料"},
+	}
+	liveMixedCard = PendingHint{
+		Text: "今天跑步30分鐘 晚餐吃雞腿便當", Question: "要我做哪一個？",
+		Options: []string{"記成運動", "記成一餐"},
+	}
+	liveMealAskCard = PendingHint{
+		Text: "牛肉麵一碗", Question: "要我做哪一個？",
+		Options: []string{"記成一餐", "只是問問"},
+	}
+	liveDietQuestionCard = PendingHint{
+		Text: "體重70是不是太重", Question: "要我做哪一個？",
+		Options: []string{"只是問問", "更新身體資料"},
+	}
+	liveEditCard = PendingHint{
+		Text: "便當熱量記錯了", Question: "你要改哪一筆？",
+		Options: []string{"午餐 雞腿便當", "晚餐 排骨便當"},
+	}
+)
+
+var livePendingRows = []livePendingRow{
+	{"兩個都要", liveMealBodyCard, ReplyAnswer, []int{1, 2}, ClassWrite},
+	{"第二個", liveEditCard, ReplyAnswer, []int{2}, ClassWrite},
+	{"是我弟吃的", liveMealAskCard, ReplyAnswer, []int{}, ClassWrite},
+	{"不用了", liveMealBodyCard, ReplyAnswer, []int{}, ClassWrite},
+	{"記成一餐就好", liveMealBodyCard, ReplyAnswer, []int{1}, ClassWrite},
+	{"只要運動那個", liveMixedCard, ReplyAnswer, []int{1}, ClassWrite},
+	{"都記起來", liveMixedCard, ReplyAnswer, []int{1, 2}, ClassWrite},
+	{"晚上那個排骨的", liveEditCard, ReplyAnswer, []int{2}, ClassWrite},
+	{"我只是問一下", liveDietQuestionCard, ReplyAnswer, []int{1}, ClassRead},
+	{"問問而已啦", liveDietQuestionCard, ReplyAnswer, []int{1}, ClassRead},
+
+	{"明天台北天氣", liveMealBodyCard, ReplyNew, nil, ClassRead},
+	{"我剛剛還跑步30分鐘", liveMealAskCard, ReplyNew, nil, ClassWrite},
+	{"你是誰", liveMealBodyCard, ReplyNew, nil, ClassRead},
+	{"最近有地震嗎", liveEditCard, ReplyNew, nil, ClassRead},
+	{"幫我開啟天氣特報", liveMixedCard, ReplyNew, nil, ClassWrite},
+	{"今天吃了多少熱量", liveEditCard, ReplyNew, nil, ClassRead},
+	{"早餐喝了一杯豆漿", liveDietQuestionCard, ReplyNew, nil, ClassWrite},
+	{"珍奶半糖大概幾大卡", liveMixedCard, ReplyNew, nil, ClassRead},
+	{"謝謝你喔", liveMealAskCard, ReplyNew, nil, ClassRead},
+	{"這個機器人可以做什麼", liveMealBodyCard, ReplyNew, nil, ClassRead},
+}
+
+// classifyOnce 分類一次，不重試.
+func classifyOnce(c *Classifier, text string, hints Hints) (Decision, error) {
+	liveIntentPace()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return c.Classify(ctx, text, hints)
+}
+
+// livePendingPass 這一次結果是否照預期：新話題只看 reply；回答句另比 pick 與意圖讀寫類.
+func livePendingPass(row *livePendingRow, d *Decision) bool {
+	if d.Reply != row.reply {
+		return false
+	}
+	if row.reply == ReplyNew {
+		return true
+	}
+	got := slices.Clone(d.Pick)
+	slices.Sort(got)
+	spec, ok := lookup(d.Intent)
+	return ok && spec.Class == row.class && slices.Equal(got, row.pick)
+}
+
+func TestLivePending(t *testing.T) {
+	c := liveQuakeClassifier(t)
+	pass := map[string]int{}
+	newAsAnswer := 0
+	for i := range livePendingRows {
+		row := &livePendingRows[i]
+		for run := range livePendingRuns {
+			pending := row.pending
+			d, err := classifyOnce(c, row.say, Hints{Pending: &pending})
+			if err != nil {
+				t.Logf("%q #%d 分類失敗：%v", row.say, run+1, err)
+				continue
+			}
+			t.Logf("%q #%d reply=%s pick=%v intent=%s", row.say, run+1, d.Reply, d.Pick, d.Intent)
+			if row.reply == ReplyNew && d.Reply == ReplyAnswer {
+				newAsAnswer++
+			}
+			if livePendingPass(row, &d) {
+				pass[row.reply]++
+			}
+		}
+	}
+	if newAsAnswer != 0 {
+		t.Errorf("新話題被判成回答 %d 次，要 0 次", newAsAnswer)
+	}
+	for _, reply := range []string{ReplyNew, ReplyAnswer} {
+		if pass[reply] < livePendingMinPass {
+			t.Errorf("reply=%s 判對 %d 次，至少要 %d 次", reply, pass[reply], livePendingMinPass)
+		}
+	}
+}
+
+// TestLiveWeatherFollowUp 剛查完天氣的四句追問：前兩句應判 weather_query、後兩句不應；只印，由人判讀.
+func TestLiveWeatherFollowUp(t *testing.T) {
+	c := liveQuakeClassifier(t)
+	today := classifyNow().In(taipei).Format(dateLayout)
+	for _, say := range []string{"明天會很冷嗎", "會下雨嗎", "明天要開會好煩", "明天要跑步"} {
+		for run := range liveFollowUpRuns {
+			d, err := classifyOnce(c, say, Hints{AfterWeather: true})
+			if err != nil {
+				t.Logf("%q #%d 分類失敗：%v", say, run+1, err)
+				continue
+			}
+			from, to := d.Args[ArgFrom], d.Args[ArgTo]
+			t.Logf("%q #%d intent=%s place=%q from=%q to=%q from/to 是今天=%t",
+				say, run+1, d.Intent, d.Args["place"], from, to, from == today && to == today)
+		}
+	}
+}
