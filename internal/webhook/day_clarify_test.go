@@ -294,6 +294,13 @@ func TestDayClarifyJoinDropsPlans(t *testing.T) {
 		{intent.LogWorkout, "上週有重訓 明天深蹲60公斤 5下 3組", "12/12 有重訓"},
 		{intent.LogMeal, "前幾天午餐吃了雞腿飯 怕明天胖 晚餐只吃了沙拉", ""},
 		{intent.LogMeal, "前幾天午餐吃了雞腿飯 晚餐因為明天健檢只喝了粥", ""},
+		{intent.LogWorkout, "前幾天跑步30分鐘 明天要比賽 還游了泳", ""},
+		{intent.LogWorkout, "前幾天有空，明天跑步，跑30分鐘", ""},
+		{intent.LogWorkout, "上週跑步30分鐘 明天跑步 1小時", "12/12 跑步30分鐘"},
+		{intent.LogMeal, "前幾天午餐吃了雞腿飯 明天要量體重 還有一杯珍奶", ""},
+		{intent.LogMeal, "前幾天晚餐吃了火鍋 明天要量體重所以只配了一杯拿鐵", ""},
+		{intent.LogMeal, "前幾天午餐吃了雞腿飯 明天要減肥了晚上只有一顆蘋果", ""},
+		{intent.LogMeal, "前幾天晚餐吃了火鍋，明天要減肥了", "12/12 晚餐吃了火鍋"},
 		{intent.LogMeal, "前幾天 明天要出國 午餐吃牛肉麵", "12/12 要出國 午餐吃牛肉麵"},
 		{intent.LogMeal, "前幾天午餐吃雞腿飯 明天吃牛肉麵", "12/12 午餐吃雞腿飯"},
 		{intent.LogMeal, "前幾天午餐 明天吃牛肉麵", "12/12 午餐"},
@@ -316,6 +323,24 @@ func TestDayClarifyJoinDropsPlans(t *testing.T) {
 				t.Errorf("workouts = %+v, want one 30-minute workout on 12/12", f.workouts.Items)
 			}
 		})
+	}
+}
+
+// TestDayClarifyVagueMealWithPlan 說不清哪天的那餐後面接著講明天：出卡、只記那餐；沒說吃了什麼就不出卡.
+func TestDayClarifyVagueMealWithPlan(t *testing.T) {
+	for text, want := range map[string]int{"前幾天晚餐吃火鍋，明天要減肥": 1, "前幾天晚餐 明天吃火鍋": 0, "上週說好 明天吃火鍋": 0} {
+		f := newAiT3eFix(t, aiT3eHigh(intent.LogMeal))
+		f.now = time.Date(2026, 12, 14, 12, 0, 0, 0, nutrition.Taipei)
+		f.say(t, text)
+		if got := dayCardCount(f.api); got != want || len(f.meals.Items) != 0 {
+			t.Fatalf("%q: cards = %d meals = %d, want %d cards and no meal (reply %q)", text, got, len(f.meals.Items), want, lastReplyText(t, f.api))
+		}
+		if want == 1 {
+			f.tapButton("12/12")
+			if len(f.meals.Items) != 1 {
+				t.Errorf("%q: meals = %d after the tap, want 1", text, len(f.meals.Items))
+			}
+		}
 	}
 }
 

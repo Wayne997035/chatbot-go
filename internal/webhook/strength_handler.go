@@ -69,6 +69,10 @@ func workoutDone(text string, now time.Time) (string, bool) {
 func mealDonePart(text string, now time.Time) (string, bool) {
 	done := text
 	before, found, anchored := fitness.SplitAtFuture(text, now)
+	if _, st := fitness.ParseDayAt(before, now); st == fitness.DayVague && nutrition.MentionsMeal(before) &&
+		nutrition.HasMealContent(fitness.ReplaceDateWords(before, now, "")) {
+		anchored = true // 「前幾天晚餐吃火鍋，明天要減肥」：說不清是哪天，但講的是過去那餐
+	}
 	cut := found && (anchored || nutrition.SaysEaten(before))
 	if cut {
 		done = before

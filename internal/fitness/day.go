@@ -569,15 +569,26 @@ func (s *dayScan) scanDayWordsBig() {
 	s.scanWords(reBigAfter, fragFuture, 0)
 }
 
-// scanTomorrowPart 明早、明晚、明下午 → 未來. 前一字是漢字時多半是「小明早上」「陽明早上」「說明晚餐」這種詞尾，只有人稱與虛字後面才算.
+// scanTomorrowPart 明早、明晚、明下午 → 未來；「小明早上」「陽明下午」「說明晚餐」的「明」是前一個詞的字尾，不算.
 func (s *dayScan) scanTomorrowPart() {
 	s.find(reTomorrowPart, func(m []int) (int, rune) {
-		if prev := s.at(m[0] - 1); unicode.Is(unicode.Han, prev) && !strings.ContainsRune("我你妳他她們们那就等在到但約约", prev) {
+		if s.nameBeforeDaypart(m[0], m[1]) {
 			return -1, 0
 		}
 		s.add(fragFuture, m[0], m[1], 0)
 		return m[1], fillStd
 	})
+}
+
+// nameBeforeDaypart 「明早／明晚」後面直接接動作（所以明早跑、30分鐘明晚再跑）就是未來；後面還有「上、餐」，或寫的是「明下午」，
+// 才可能是「小明」+「早上」：這時前一字要是人稱或虛字才算未來，其他漢字當名字的一部分.
+func (s *dayScan) nameBeforeDaypart(start, end int) bool {
+	prev := s.at(start - 1)
+	if !unicode.Is(unicode.Han, prev) || strings.ContainsRune("我你妳他她們们那就等在到但約约以後后計计改定算想要是鐘钟再", prev) {
+		return false
+	}
+	short := end-start == 2 && s.at(start+1) != '午'
+	return !short || strings.ContainsRune("上餐點点安", s.at(end))
 }
 
 // scanWords 日期字（今天、昨天、前天、明天…）：每個命中換成 kind 片段.

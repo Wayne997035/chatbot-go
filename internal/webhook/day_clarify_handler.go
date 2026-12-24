@@ -149,9 +149,9 @@ func (h *WebhookHandler) routeDayClarified(ctx context.Context, m *textMessage, 
 
 // joinClarifiedDate 把選到的日期接回原句；回 false = 做過的事和之後的計畫混在一起、分不出哪些該記，要請使用者分開傳.
 // 句中「明天…」那一段（到下一個空白或標點）是還沒做的事：
-//   - 後面沒有另一件事 → 從「明天」切掉（「上週跑步30分鐘 明天跑步1小時」只記 30 分鐘）.
-//   - 前面沒東西可記、「明天」那段也沒有量，後面才是做過的事 → 整句接（「前幾天 明天要比賽 跑步30分鐘」）.
-//   - 其餘不猜（「…雞腿飯 晚餐因為明天健檢只喝了粥」）.
+//   - 前面沒東西可記、「明天」那段也不是運動或餐點，後面才是做過的事 → 整句接（「前幾天 明天要比賽 跑步30分鐘」）.
+//   - 後面還有別的話，或那段自己就混著做過的事 → 不猜（「…雞腿飯 明天要量體重 還有一杯珍奶」）.
+//   - 其餘從「明天」切掉（「上週跑步30分鐘 明天跑步1小時」只記 30 分鐘）.
 //
 // 打字回答帶的「（補充：…）」留著.
 func joinClarifiedDate(name, text, reply string, now time.Time) (string, bool) {
@@ -160,25 +160,58 @@ func joinClarifiedDate(name, text, reply string, now time.Time) (string, bool) {
 	if !found {
 		return fitness.ReplaceDateWords(text, now, reply), true
 	}
-	plan, rest := cutPlanClause(strings.TrimPrefix(body, before))
+	later := strings.TrimPrefix(body, before)
+	plan, rest := cutPlanClause(later)
 	joined := fitness.ReplaceDateWords(before, now, reply)
-	hasRecord := func(part string) bool { return fitness.HasRecordSignal(part) }
-	ownRecord := func(part string) bool { return fitness.HasRecordSignal(part) && fitness.Parse(part).Activity != nil }
-	done := hasRecord(before)
+	c := workoutClauses
 	if name == intent.LogMeal {
-		hasRecord, ownRecord = nutrition.MentionsMeal, nutrition.MentionsMeal
-		done = nutrition.MentionsMeal(before) || nutrition.HasMealContent(strings.Replace(joined, reply, "", 1))
+		c = mealClauses
 	}
+	glued := strings.HasPrefix(later, plan)
 	switch {
-	case ownRecord(rest) && !done && !hasRecord(plan):
+	case c.record(rest) && !c.done(before, joined, reply) && !c.plans(plan):
 		return fitness.ReplaceDateWords(text, now, reply), true
-	case ownRecord(rest), partOfDoneClause(body, before, plan) && hasRecord(plan+rest):
+	case c.leftover(rest), mixesDone(plan), glued && c.plans(plan):
 		return "", false
 	}
 	if hasExtra {
 		joined += "（補充：" + extra
 	}
 	return joined, true
+}
+
+// clauseRules 接回日期時怎麼看一段話，運動與餐點各一份.
+type clauseRules struct {
+	record   func(part string) bool                  // 自己就是一筆紀錄
+	plans    func(plan string) bool                  // 「明天」那段講的是運動／餐點
+	leftover func(rest string) bool                  // 「明天」那段後面還有不能丟的話
+	done     func(before, joined, reply string) bool // 「明天」前面有東西可記
+}
+
+var workoutClauses = clauseRules{
+	record: func(part string) bool {
+		return fitness.HasRecordSignal(part) && fitness.Parse(part).Activity != nil
+	},
+	plans: func(plan string) bool {
+		return fitness.HasRecordSignal(plan) || fitness.Parse(plan).Activity != nil
+	},
+	leftover: func(rest string) bool { // 只剩量（明天跑步 1小時）是計畫的一部分
+		return hasWords(rest) && (!fitness.HasRecordSignal(rest) || fitness.Parse(rest).Activity != nil)
+	},
+	done: func(before, _, _ string) bool { return fitness.HasRecordSignal(before) },
+}
+
+var mealClauses = clauseRules{
+	record:   nutrition.MentionsMeal,
+	plans:    nutrition.MentionsMeal,
+	leftover: hasWords,
+	done: func(before, joined, reply string) bool {
+		return nutrition.MentionsMeal(before) || nutrition.HasMealContent(strings.Replace(joined, reply, "", 1))
+	},
+}
+
+func hasWords(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
 }
 
 // cutPlanClause 從「明天…」開頭的後段取出計畫那一段（到下一個空白或標點）與其餘.
@@ -191,7 +224,7 @@ func cutPlanClause(later string) (plan, rest string) {
 	return later, ""
 }
 
-// partOfDoneClause 「明天」緊接在別的字後面（因為明天、為了明天），或那段裡有「所以」這類轉折：同一段可能也講了做過的事.
-func partOfDoneClause(body, before, plan string) bool {
-	return strings.HasPrefix(strings.TrimPrefix(body, before), plan) || strings.Contains(plan, "所以") || strings.Contains(plan, "因此")
+// mixesDone 「明天」那段裡有「所以、因此」的轉折，或句中有「了」（明天要減肥了晚上只有一顆蘋果）：可能也講了做過的事.
+func mixesDone(plan string) bool {
+	return strings.Contains(plan, "所以") || strings.Contains(plan, "因此") || strings.Contains(strings.TrimSuffix(plan, "了"), "了")
 }
