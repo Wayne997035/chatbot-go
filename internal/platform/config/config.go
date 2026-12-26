@@ -31,7 +31,7 @@ type Config struct {
 type SecurityConfig struct {
 	// KeySet 儲存金鑰集合字串.
 	KeySet     string `yaml:"keyset"`
-	AdminToken string `yaml:"admin_token"`
+	AdminToken string `yaml:"admin_token" secret:"ADMIN_TOKEN"`
 	// RequireEncrypted 強制模式開關（env REQUIRE_ENCRYPTED_SECRETS）；必須是字串：`${...}` 在 Unmarshal 時不是合法 bool.
 	RequireEncrypted string `yaml:"require_encrypted"`
 }
@@ -50,19 +50,19 @@ type DatabaseConfig struct {
 }
 
 type MongoConfig struct {
-	URI  string `yaml:"uri"`
+	URI  string `yaml:"uri" secret:"MONGO_URI"`
 	Name string `yaml:"name"`
 }
 
 type RedisConfig struct {
-	Addr     string `yaml:"addr"`
-	Password string `yaml:"password"`
+	Addr     string `yaml:"addr" secret:"REDIS_ADDR"`
+	Password string `yaml:"password" secret:"REDIS_PASSWORD"`
 	DB       int    `yaml:"db"`
 }
 
 type LineConfig struct {
-	ChannelSecret string `yaml:"channel_secret"`
-	ChannelToken  string `yaml:"channel_token"`
+	ChannelSecret string `yaml:"channel_secret" secret:"LINE_CHANNEL_SECRET"`
+	ChannelToken  string `yaml:"channel_token" secret:"LINE_CHANNEL_TOKEN"`
 	ReplyURL      string `yaml:"reply_url"`
 	PushURL       string `yaml:"push_url"`
 	// ContentURL 下載使用者傳來的圖片（後面接 /{messageId}/content）.
@@ -98,11 +98,11 @@ type AIConfig struct {
 	VisionProviderOrder string `yaml:"vision_provider_order"`
 	// QAProviderOrder 自由問答的供應商順序；空白用預設（claude,groq,gemini,nvidia）.
 	QAProviderOrder string `yaml:"qa_provider_order"`
-	GeminiAPIKey    string `yaml:"gemini_api_key"`
-	GroqAPIKey      string `yaml:"groq_api_key"`
-	NVIDIAAPIKey    string `yaml:"nvidia_api_key"`
+	GeminiAPIKey    string `yaml:"gemini_api_key" secret:"GEMINI_API_KEY"`
+	GroqAPIKey      string `yaml:"groq_api_key" secret:"GROQ_API_KEY"`
+	NVIDIAAPIKey    string `yaml:"nvidia_api_key" secret:"NVIDIA_API_KEY"`
 	// AnthropicAPIKey Claude（付費）；只用在自由問答，其他功能維持免費供應商.
-	AnthropicAPIKey string `yaml:"anthropic_api_key"`
+	AnthropicAPIKey string `yaml:"anthropic_api_key" secret:"ANTHROPIC_API_KEY"`
 	// ClaudeModel 空白用 ai.DefaultClaudeModel.
 	ClaudeModel string `yaml:"claude_model"`
 	// [F33-10] 以下七個一律是字串（環境變數只展開字串欄位）；空 = 未設，用 ai 套件預設. 驗證見 sanitizeAI.
@@ -117,7 +117,8 @@ type AIConfig struct {
 	RateLimitWaitSeconds    string `yaml:"rate_limit_wait_seconds"`
 	// [F1209-12] LookupUserIDs 可用「AI 自己查紀錄」的 LINE userId 白名單，逗號分隔、保留大小寫；
 	// 空 = 沒有人能用（fail-closed）. 值只在 Render 環境變數，不進 repo / log；解析見 SplitUserIDs.
-	LookupUserIDs string `yaml:"lookup_user_ids"`
+	// [F1210-01] 是使用者的 LINE userId，必須加密.
+	LookupUserIDs string `yaml:"lookup_user_ids" secret:"AI_LOOKUP_USER_IDS"`
 }
 
 // defaultQAProviderOrder 自由問答預設先用 Claude，失敗再換免費供應商.
@@ -159,7 +160,7 @@ func SplitList(value string) []string {
 type WeatherConfig struct {
 	Cron            string `yaml:"cron"`
 	CWABaseURL      string `yaml:"cwa_base_url"`
-	CWAAuthKey      string `yaml:"cwa_auth_key"`
+	CWAAuthKey      string `yaml:"cwa_auth_key" secret:"CWA_AUTH_KEY"`
 	RateLimitMs     int    `yaml:"rate_limit_ms"`
 	CacheTTLSeconds int    `yaml:"cache_ttl_seconds"`
 }
@@ -320,36 +321,9 @@ func decryptConfig(c *Config) (*decryptState, error) {
 
 // walkAndDecrypt [F34-37] 帶 yaml 路徑往下走，路徑就是 ENC 的 AAD；只跳過 security.keyset（不再跳過整個 Security）.
 func walkAndDecrypt(v reflect.Value, path string, st *decryptState) error {
-	switch v.Kind() {
-	case reflect.Ptr:
-		if v.IsNil() {
-			return nil
-		}
-		return walkAndDecrypt(v.Elem(), path, st)
-	case reflect.Struct:
-		for i := range v.NumField() {
-			field := v.Type().Field(i)
-			name := yamlName(&field)
-			if name == "" {
-				continue
-			}
-			child := name
-			if path != "" {
-				child = path + "." + name
-			}
-			if child == keysetPath {
-				continue
-			}
-			if err := walkAndDecrypt(v.Field(i), child, st); err != nil {
-				return err
-			}
-		}
-	case reflect.String:
-		if v.CanSet() {
-			return decryptString(v, path, st)
-		}
-	}
-	return nil
+	return walkStringFields(v, path, func(p string, s reflect.Value) error {
+		return decryptString(s, p, st)
+	})
 }
 
 // decryptString 解開單一欄位；錯誤只帶欄位路徑與原因類別，不帶值、不帶密文.

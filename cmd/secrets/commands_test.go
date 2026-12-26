@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -100,14 +101,29 @@ type harness struct {
 	stdout       bytes.Buffer
 	stderr       bytes.Buffer
 	terminal     bool
+	readConfig   func() ([]byte, error)
 	decryptCalls int
 	enterSeen    bool
 	enterContent string
 	enterClears  int
 }
 
+// productionYAML 在任何 t.Chdir 之前算好絕對路徑.
+var productionYAML, productionYAMLErr = filepath.Abs(filepath.Join("..", "..", "configs", "production.yaml"))
+
+func readProductionYAML() ([]byte, error) {
+	if productionYAMLErr != nil {
+		return nil, productionYAMLErr
+	}
+	return os.ReadFile(productionYAML)
+}
+
 func newHarness(clipboard string) *harness {
-	return &harness{clip: &fakeClip{content: clipboard}, prompt: &fakePrompt{answers: map[string][]byte{}}}
+	return &harness{
+		clip:       &fakeClip{content: clipboard},
+		prompt:     &fakePrompt{answers: map[string][]byte{}},
+		readConfig: readProductionYAML,
+	}
 }
 
 func (h *harness) run(stdin string, args ...string) int {
@@ -124,9 +140,10 @@ func (h *harness) run(stdin string, args ...string) int {
 			h.decryptCalls++
 			return crypto.DecryptValue(enc, ks, path)
 		},
-		Stdin:  in,
-		Stdout: &h.stdout,
-		Stderr: &h.stderr,
+		ReadConfig: h.readConfig,
+		Stdin:      in,
+		Stdout:     &h.stdout,
+		Stderr:     &h.stderr,
 	})
 }
 
@@ -152,11 +169,13 @@ func mustRotate(t *testing.T, ks string) string {
 
 func pathOf(t *testing.T, env string) string {
 	t.Helper()
-	sf, ok := fieldByEnv(env)
-	if !ok {
-		t.Fatalf("unknown env %s", env)
+	for _, sf := range encryptableFields() {
+		if sf.Env == env {
+			return sf.Path
+		}
 	}
-	return sf.Path
+	t.Fatalf("unknown env %s", env)
+	return ""
 }
 
 func mustEnc(t *testing.T, ks, env, plain string) string {
@@ -219,10 +238,23 @@ func tamperENC(t *testing.T, enc string) string {
 	return marker + base64.StdEncoding.EncodeToString(raw) + ")"
 }
 
-// allEnvLines 產 11 行 `ENV=value`；overrides 蓋掉預設，空字串值印成 `ENV=`；skip 內的 env 整行省略.
+// encryptableFields 是真實 production.yaml 上可加密的參數；讀不到直接 panic.
+func encryptableFields() []config.SecretField {
+	data, err := readProductionYAML()
+	if err != nil {
+		panic(err)
+	}
+	fields, _, err := config.EncryptableFields(data)
+	if err != nil {
+		panic(err)
+	}
+	return fields
+}
+
+// allEnvLines 每個可加密參數產一行 `ENV=value`；overrides 蓋掉預設，空字串值印成 `ENV=`；skip 內的 env 整行省略.
 func allEnvLines(values map[string]string, skip ...string) string {
 	var b strings.Builder
-	for _, sf := range config.SecretFields {
+	for _, sf := range encryptableFields() {
 		omitted := false
 		for _, s := range skip {
 			omitted = omitted || s == sf.Env
@@ -574,13 +606,13 @@ func TestKeysetStatus(t *testing.T) {
 		used := 0
 		switch {
 		case info.Primary:
-			used = len(config.SecretFields) - 4 - 3 // 全部欄位減 4 個 AI 金鑰未設再減 3 個舊 key
+			used = len(config.SecretFields) - 4 - 3 // 必須加密欄位減 4 個 AI 金鑰未設再減 3 個舊 key
 		case info.ID == oldID[len(oldID)-1].ID:
 			used = 3
 		}
 		want.WriteString("key " + idString(info.ID) + " primary=" + strconv.FormatBool(info.Primary) + " used=" + strconv.Itoa(used) + "\n")
 	}
-	for _, sf := range config.SecretFields {
+	for _, sf := range encryptableFields() {
 		switch {
 		case enc[sf.Env] == "":
 			want.WriteString(sf.Env + " unset\n")
@@ -1080,5 +1112,270 @@ func TestReencrypt_StdinTooLarge(t *testing.T) {
 	exact.run(strings.Repeat("A", maxStdinBytes), "reencrypt")
 	if strings.Contains(exact.stderr.String(), "stdin too large") {
 		t.Fatal("exactly the limit must not be reported as too large")
+	}
+}
+
+const (
+	envProxies  = "TRUSTED_PROXIES"
+	pathProxies = "server.trusted_proxies"
+)
+
+// yamlRefNames 由測試自己從 production.yaml 取出每個 ${NAME}（keyset 除外）.
+func yamlRefNames(t *testing.T) []string {
+	t.Helper()
+	data, err := readProductionYAML()
+	if err != nil {
+		t.Fatalf("read production.yaml: %v", err)
+	}
+	var names []string
+	for _, m := range regexp.MustCompile(`\$\{([A-Za-z0-9_]+)\}`).FindAllStringSubmatch(string(data), -1) {
+		if m[1] != "CRYPTO_KEYSET" {
+			names = append(names, m[1])
+		}
+	}
+	return names
+}
+
+// everyNameLines 每個名字一行，沒給值的寫 `NAME=`；skip 指名的整行省略.
+func everyNameLines(t *testing.T, values map[string]string, skip string) string {
+	t.Helper()
+	var b strings.Builder
+	for _, name := range yamlRefNames(t) {
+		if name != skip {
+			b.WriteString(name + "=" + values[name] + "\n")
+		}
+	}
+	return b.String()
+}
+
+func encAt(t *testing.T, ks, path, plain string) string {
+	t.Helper()
+	enc, err := crypto.EncryptValue(plain, ks, path)
+	if err != nil {
+		t.Fatalf("EncryptValue(%s): %v", path, err)
+	}
+	return enc
+}
+
+// [F1226-23] 刪舊金鑰前 yaml 上每個參數都要一行，沒標記的參數一樣會被查.
+func TestKeysetPrune_CoversUnlisted(t *testing.T) {
+	f := newPruneFixture(t)
+	plain := sentinelPrefix + "proxies"
+	current := encAt(t, f.k2, pathProxies, plain)
+	tests := []struct {
+		name, value, skip string
+		code              int
+		wantErr           string
+	}{
+		{"missing line", "", envProxies, exitUsage, "keyset prune: missing lines for: " + envProxies + "\n"},
+		{"old key", encAt(t, f.k1, pathProxies, plain), "", exitFail, envProxies + " still uses key " + idString(mustPrimary(t, f.k1))},
+		{"broken primary ciphertext", tamperENC(t, current), "", exitFail, "keyset prune: " + envProxies + ": authentication failed\n"},
+		{"on primary", current, "", exitOK, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(f.k2)
+			code := h.run(everyNameLines(t, f.withEnc(envProxies, tc.value), tc.skip), "keyset", "prune")
+			if code != tc.code {
+				t.Fatalf("exit = %d, want %d (stderr %q)", code, tc.code, h.stderr.String())
+			}
+			if !strings.Contains(h.stderr.String(), tc.wantErr) {
+				t.Errorf("stderr = %q, want %q", h.stderr.String(), tc.wantErr)
+			}
+			if tc.code != exitOK && (h.clip.copies != 0 || h.clip.content != f.k2 || h.stdout.Len() != 0) {
+				t.Error("refused prune must leave the clipboard and stdout untouched")
+			}
+		})
+	}
+
+	// [F1226-23] 缺行時印出的 `NAME=` 行原樣接到輸入後面就會通過；只印名字，不帶值.
+	for name, input := range map[string]string{
+		"paste one line":  everyNameLines(t, f.enc, envProxies),
+		"paste two lines": strings.Replace(everyNameLines(t, f.enc, envProxies), "AI_PROVIDER_ORDER=\n", "", 1), // 多行之間的分隔也要能貼回
+	} {
+		t.Run(name, func(t *testing.T) {
+			first := newHarness(f.k2)
+			if code := first.run(input, "keyset", "prune"); code != exitUsage {
+				t.Fatalf("exit = %d, want %d", code, exitUsage)
+			}
+			_, pasted, found := strings.Cut(first.stderr.String(), "\nif these are not encrypted on Render, paste:\n")
+			if !found {
+				t.Fatalf("stderr = %q, want lines to paste", first.stderr.String())
+			}
+			for _, line := range strings.Split(strings.TrimSuffix(pasted, "\n"), "\n") {
+				if !strings.HasSuffix(line, "=") || strings.Count(line, "=") != 1 {
+					t.Fatalf("paste line %q, want `NAME=`", line)
+				}
+			}
+			again := newHarness(f.k2)
+			if code := again.run(input+pasted, "keyset", "prune"); code != exitOK {
+				t.Fatalf("exit after pasting = %d, stderr = %q", code, again.stderr.String())
+			}
+		})
+	}
+}
+
+// 必須加密的參數漏了，不附可直接貼的 NAME= 行：照貼就等於沒檢查那個值.
+func TestKeysetPrune_RequiredLineIsNotPasteable(t *testing.T) {
+	f := newPruneFixture(t)
+	h := newHarness(f.k2)
+	if code := h.run(everyNameLines(t, f.enc, "ADMIN_TOKEN"), "keyset", "prune"); code != exitUsage {
+		t.Fatalf("exit = %d, want %d", code, exitUsage)
+	}
+	got := h.stderr.String()
+	if !strings.Contains(got, "copy the NAME=ENC(...) line from Render (or type NAME= if it is not set there) for: ADMIN_TOKEN\n") || strings.Contains(got, "ADMIN_TOKEN=") {
+		t.Errorf("stderr = %q, want a copy-from-Render hint and no paste line", got)
+	}
+}
+
+// 設定檔是空的，或必須加密的參數被多引用一次（不可加密）：清單變短，不能當成都查過了.
+func TestKeysetPrune_ShortConfigRefused(t *testing.T) {
+	f := newPruneFixture(t)
+	prod, err := os.ReadFile(filepath.Join("..", "..", "configs", "production.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct{ yaml, absent string }{
+		"empty":            {"", "MONGO_URI"},
+		"referenced twice": {string(prod) + "\nextra: ${ADMIN_TOKEN}\n", "ADMIN_TOKEN"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(f.k2)
+			h.readConfig = func() ([]byte, error) { return []byte(tc.yaml), nil }
+			if code := h.run("\n", "keyset", "prune"); code != exitFail {
+				t.Fatalf("exit = %d, want %d (stderr %q)", code, exitFail, h.stderr.String())
+			}
+			if got := h.stderr.String(); !strings.Contains(got, "does not list required parameters: ") || !strings.Contains(got, tc.absent) {
+				t.Errorf("stderr = %q, want it to name %s", got, tc.absent)
+			}
+			if h.clip.copies != 0 || h.clip.content != f.k2 {
+				t.Error("refused prune must leave the clipboard untouched")
+			}
+		})
+	}
+}
+
+// [F1226-24] status / reencrypt / decrypt 認得沒標記的參數.
+func TestUnlistedField_StatusReencryptDecrypt(t *testing.T) {
+	k1 := mustKeyset(t, 2)
+	k2 := mustRotate(t, k1)
+	plain := sentinelPrefix + "proxies"
+	line := envProxies + "=" + encAt(t, k1, pathProxies, plain)
+
+	st := newHarness(k2)
+	if code := st.run(line+"\n", "keyset", "status"); code != exitOK {
+		t.Fatalf("status exit = %d, stderr = %q", code, st.stderr.String())
+	}
+	if want := envProxies + " key=" + idString(mustPrimary(t, k1)) + "\n"; !strings.Contains(st.stdout.String(), want) {
+		t.Errorf("status stdout = %q, want %q", st.stdout.String(), want)
+	}
+
+	re := newHarness(k2)
+	if code := re.run(line+"\n", "reencrypt"); code != exitOK {
+		t.Fatalf("reencrypt exit = %d, stderr = %q", code, re.stderr.String())
+	}
+	enc, found := strings.CutPrefix(strings.TrimSpace(re.stdout.String()), envProxies+"=")
+	if !found {
+		t.Fatalf("reencrypt output has the wrong shape")
+	}
+	if got, _, err := crypto.DecryptValue(enc, k2, pathProxies); err != nil || got != plain {
+		t.Fatalf("reencrypted value does not decrypt: %v", err)
+	}
+	if id, err := crypto.CiphertextKeyID(enc); err != nil || id != mustPrimary(t, k2) {
+		t.Errorf("reencrypted value is not on the primary key: %v", err)
+	}
+
+	dec := newHarness(k2)
+	dec.terminal = true
+	if code := dec.run(line+"\n", "decrypt", envProxies); code != exitOK {
+		t.Fatalf("decrypt exit = %d, stderr = %q", code, dec.stderr.String())
+	}
+	if dec.stdout.String() != plain+"\n" {
+		t.Error("decrypt did not print the value")
+	}
+
+	refusals := []struct {
+		name, stdin, want string
+		args              []string
+		code              int
+	}{
+		{"non-terminal", line, "need a terminal", []string{"decrypt", envProxies}, exitFail},
+		{"unknown name", line, "unknown env", []string{"decrypt", "NOT_A_FIELD"}, exitUsage},
+		{"status keyset line", "CRYPTO_KEYSET=", "keyset status: CRYPTO_KEYSET: not a decryptable field", []string{"keyset", "status"}, exitUsage},
+		{"reencrypt keyset line", "CRYPTO_KEYSET=", "reencrypt: CRYPTO_KEYSET: not a decryptable field", []string{"reencrypt"}, exitFail},
+	}
+	for _, tc := range refusals {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(k2)
+			if code := h.run(tc.stdin+"\n", tc.args...); code != tc.code {
+				t.Fatalf("exit = %d, want %d", code, tc.code)
+			}
+			if !strings.Contains(h.stderr.String(), tc.want) || h.stdout.Len() != 0 {
+				t.Errorf("stderr = %q, want %q and empty stdout", h.stderr.String(), tc.want)
+			}
+		})
+	}
+}
+
+// [F1226-21] 讀不到設定檔或名字不可加密時，在讀剪貼簿與提示輸入之前就停下.
+func TestEncrypt_ConfigErrorsStopEarly(t *testing.T) {
+	ks := mustKeyset(t, 2)
+	unreadable := func() ([]byte, error) { return nil, os.ErrNotExist }
+	broken := func() ([]byte, error) { return []byte("server: ["), nil }
+	duplicated := func() ([]byte, error) { return []byte("logging:\n  level: ${DUP}\n  file: ${DUP}\n"), nil }
+	const cannotRead = "cannot read configs/production.yaml"
+	tests := []struct {
+		name string
+		read func() ([]byte, error)
+		args []string
+		code int
+		want string
+	}{
+		{"unreadable", unreadable, []string{"encrypt", envToken}, exitFail, "encrypt: " + cannotRead},
+		{"broken yaml", broken, []string{"encrypt", envToken}, exitFail, "encrypt: " + cannotRead},
+		{"unreadable decrypt", unreadable, []string{"decrypt", envToken}, exitFail, "decrypt: " + cannotRead},
+		{"keyset name", readProductionYAML, []string{"encrypt", "CRYPTO_KEYSET"}, exitUsage, "encrypt: CRYPTO_KEYSET: not a decryptable field\n"},
+		{"used twice", duplicated, []string{"encrypt", "DUP"}, exitUsage, "encrypt: DUP: referenced more than once\n"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(ks)
+			h.readConfig = tc.read
+			h.terminal = true
+			if code := h.run("", tc.args...); code != tc.code {
+				t.Errorf("exit = %d, want %d", code, tc.code)
+			}
+			if !strings.Contains(h.stderr.String(), tc.want) {
+				t.Errorf("stderr = %q, want %q", h.stderr.String(), tc.want)
+			}
+			if h.clip.reads != 0 || len(h.prompt.labels) != 0 || h.stdout.Len() != 0 {
+				t.Errorf("clipboard reads = %d, prompts = %d, want nothing touched", h.clip.reads, len(h.prompt.labels))
+			}
+		})
+	}
+
+	lineCommands := map[string][]string{
+		"reencrypt":     {"reencrypt"},
+		"keyset status": {"keyset", "status"},
+		"keyset prune":  {"keyset", "prune"},
+	}
+	two := mustRotate(t, ks)
+	for name, args := range lineCommands {
+		t.Run("unreadable "+name, func(t *testing.T) {
+			h := newHarness(two)
+			h.readConfig = unreadable
+			if code := h.run(envToken+"=\n", args...); code != exitFail {
+				t.Errorf("exit = %d, want %d", code, exitFail)
+			}
+			if want := name + ": " + cannotRead; !strings.Contains(h.stderr.String(), want) || h.stdout.Len() != 0 {
+				t.Errorf("stderr = %q, want %q and empty stdout", h.stderr.String(), want)
+			}
+		})
+	}
+
+	h := newHarness(ks)
+	sentinelAnswers(h, envToken)
+	if code := h.run("", "encrypt", envToken); code != exitOK || h.clip.reads == 0 {
+		t.Errorf("control: exit = %d, clipboard reads = %d", code, h.clip.reads)
 	}
 }

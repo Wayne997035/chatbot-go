@@ -279,6 +279,30 @@ func TestTsunamiMessageCapsLabels(t *testing.T) {
 	}
 }
 
+// [F1225-C4] 報告種類與震央地名各自剛好 100 字時原樣保留,101 字時截成 99 字加「…」.
+func TestTsunamiLabelBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		runes int
+		want  string
+	}{
+		{"at the limit", 100, strings.Repeat("海", 100)},
+		{"one over", 101, strings.Repeat("海", 99) + "…"},
+	} {
+		in := strings.Repeat("海", tc.runes)
+		for _, field := range []struct{ name, got, want string }{
+			{"report type", tsunamiMessage(in, "短內文", "花蓮縣近海", 7.2), "[海嘯警報] " + tc.want + "\n"},
+			{"location", tsunamiMessage("海嘯警報", "短內文", in, 7.2), "\n震央：" + tc.want + "，規模 M7.2\n"},
+		} {
+			t.Run(field.name+" "+tc.name, func(t *testing.T) {
+				if !strings.Contains(field.got, field.want) {
+					t.Errorf("message = %q, want it to contain %q", field.got, field.want)
+				}
+			})
+		}
+	}
+}
+
 func TestTsunamiAgeAndGreenFilter(t *testing.T) {
 	feed := &cwaFeed{quakeTime: "2026-11-02 10:00:00", tsunami: true, tsunamiAge: "2026-11-02 20:55:00"}
 	n := newNotifier()
