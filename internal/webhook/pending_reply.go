@@ -207,31 +207,48 @@ var pickVerbs = map[string]*regexp.Regexp{
 }
 
 var (
-	// foodCountRe 食物的數量（一杯、2顆、半碗）.
-	foodCountRe = regexp.MustCompile(`[\d零一二兩两三四五六七八九十半]+\s*[杯碗個个顆颗份片瓶罐盤盘包條条根塊块粒支串盒]?`)
+	// foodCountRe 食物的數量（一杯、2顆、半碗）；要有量詞，「三明治」「八寶粥」不是.
+	foodCountRe = regexp.MustCompile(`(?:[\d.]+|[零一二兩两三四五六七八九十半]+)\s*[大中小]?[杯碗個个顆颗份片瓶罐盤盘包條条根塊块粒支串盒張张球匙隻只]半?`)
+	ordinalRe   = regexp.MustCompile(`第\d+[個项項]?`)
 	// samePortionRe 重講份量的字.
 	samePortionRe = regexp.MustCompile(`^[只吃喝了]*(?:[一1]半|半份|[兩两二2]倍|雙份)$`)
 )
 
-// repeats part 是不是在重講卡上那件事：加點要講到卡上全部的食物（只挑其中一樣不算，會連另一樣一起加進去），改份量要是原句講過的份量.
+// repeats part 是不是在重講卡上那件事：改份量要是原句講過的份量；加點要講到卡上全部的食物（只挑其中一樣不算，會連另一樣一起加進去），
+// 有講數量時也要和卡上的一樣（卡上一杯、回答「加兩杯」不算）.
 func (p *pendingAsk) repeats(name, part string) bool {
 	if name == intent.AdjustPortion {
 		return samePortionRe.MatchString(part) && strings.Contains(p.text, part)
 	}
-	bare := func(food string) string {
-		return strings.Join(strings.Fields(foodCountRe.ReplaceAllString(food, "")), "")
+	if p.intent == nil {
+		return false
 	}
-	food := bare(part)
-	return food != "" && p.intent != nil && food == bare(p.intent.Args["food"])
+	food, counts := splitFoodCounts(part)
+	want, wantCounts := splitFoodCounts(p.intent.Args["food"])
+	if len(counts) == 0 {
+		return food != "" && food == want
+	}
+	return (food == "" || food == want) && slices.Equal(counts, wantCounts)
+}
+
+// splitFoodCounts 食物去掉數量與空白後的字，與依序出現的數量（中文數字先轉成阿拉伯數字；「第一個」是在選，不是數量）.
+func splitFoodCounts(food string) (bare string, counts []string) {
+	s := strings.Join(strings.Fields(fitness.NormalizeNumbers(food)), "")
+	s = ordinalRe.ReplaceAllString(s, "")
+	return foodCountRe.ReplaceAllString(s, ""), foodCountRe.FindAllString(s, -1)
 }
 
 // onlyRepeats 回答除了選 name 的動詞與重講卡上那件事，沒有講別的；講了今天以外的日子也不算.
 func (p *pendingAsk) onlyRepeats(name, answer string, now time.Time) bool {
 	var rest strings.Builder
-	for _, part := range pickVerbs[name].Split(answer, -1) {
-		if !p.repeats(name, strings.Trim(part, "，,。！!～~ ")) {
-			rest.WriteString(part)
+	for i, part := range pickVerbs[name].Split(answer, -1) {
+		if p.repeats(name, strings.Trim(part, "，,。！!～~ ")) {
+			continue
 		}
+		if _, counts := splitFoodCounts(part); i > 0 && name == intent.AddToMeal && len(counts) > 0 {
+			return false // 「加兩個」：數量和卡上的不同.
+		}
+		rest.WriteString(part)
 	}
 	today := 0
 	return fitness.OnlyPicks(p.text, rest.String(), p.options, now, &today)

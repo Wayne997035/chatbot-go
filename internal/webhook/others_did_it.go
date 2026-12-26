@@ -4,6 +4,7 @@ import (
 	"chatbot-go/internal/intent"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -33,8 +34,11 @@ func othersDidIt(answer, name string) bool {
 	if !othersMatter[name] {
 		return false
 	}
-	clauses := strings.FieldsFunc(answer, func(r rune) bool { return strings.ContainsRune(thirdPersonClauseBreaks, r) })
+	clauses := strings.FieldsFunc(answer, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(thirdPersonClauseBreaks, r) })
 	return slices.ContainsFunc(clauses, func(clause string) bool {
+		if name == intent.LogWorkout {
+			clause = strings.ReplaceAll(clause, "做", "") // 運動的「我弟做的」就是他做的，不是他做給我的.
+		}
 		return notMe(clause) || slices.ContainsFunc(thirdPersonWords, func(w string) bool { return onlyOther(clause, w) })
 	})
 }
@@ -42,7 +46,8 @@ func othersDidIt(answer, name string) bool {
 // notMe 「不是我吃的」「不是我的」「不是我」；「不是我煮的」「不是我一個人吃的」「不是我弟吃的」不算.
 func notMe(clause string) bool {
 	return slices.ContainsFunc(strings.Split(clause, "不是我")[1:], func(after string) bool {
-		return !helped(after) && !strings.Contains(after, "一個人") && !hasThirdPersonWord("我"+after)
+		who, _, _ := strings.Cut(strings.ReplaceAll(after, "喝", "吃"), "吃")
+		return !helped(after) && !strings.Contains(after, "一個人") && !hasThirdPersonWord("我"+who)
 	})
 }
 
@@ -54,7 +59,7 @@ func onlyOther(clause, w string) bool {
 			return false
 		}
 		s = s[:end-len(w)]
-		if !strings.HasSuffix(strings.TrimRight(s, "我的男女"), "不是") && !togetherWithMe(s) && !helped(clause[end:]) {
+		if !strings.HasSuffix(strings.TrimRight(s, "我的男女"), "不是") && !togetherWithMe(s, w) && !helped(clause[end:]) {
 			return true
 		}
 	}
@@ -73,16 +78,19 @@ func helped(after string) bool {
 }
 
 // togetherWithMe before（人稱前面的字）以「跟、和…」帶出這個人，中間只有「兩個」「大學」這類修飾或另一個人（「跟爸爸媽媽吃的」）.
-// 隔著別的字就不是和他一起：「和牛被我弟吃了」「外帶那份被我弟吃了」. 「我爸跟我媽吃的」由前面那個人擋下.
-func togetherWithMe(before string) bool {
+// 隔著別的字就不是和他一起：「和牛被我弟吃了」「外帶那份被我弟吃了」「飯和那個我弟吃了」. 「我爸跟我媽吃的」由前面那個人擋下.
+func togetherWithMe(before, w string) bool {
 	i := strings.LastIndexAny(notWith.Replace(before), othersTogether)
 	if i < 0 {
 		return false
 	}
 	_, size := utf8.DecodeRuneInString(before[i:])
 	between := before[i+size:]
-	for _, w := range thirdPersonWords {
-		between = strings.ReplaceAll(between, w, "")
+	if strings.HasPrefix(w, "我") && strings.ContainsAny(between, "那這这") {
+		return false
+	}
+	for _, p := range thirdPersonWords {
+		between = strings.ReplaceAll(between, p, "")
 	}
 	return strings.Trim(between, togetherWho) == ""
 }
