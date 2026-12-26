@@ -39,13 +39,12 @@ const (
 	urlEnding = `(?i:com|net|org|edu|gov|info|biz|xyz|top|app|dev|shop|store|site|website|online|club|vip|link|click|live|life|icu|cyou|` +
 		`work|page|space|fun|pro|asia|cloud|today|buzz|io|co|cc|tv|me|ly|gg|ai|to|tw|cn|hk|jp|kr|sg|ru|uk|eu|us|au|nz|ca|de|fr)\b`
 	urlTail = `[\x21-\x7E／．\x{FF21}-\x{FF3A}\x{FF41}-\x{FF5A}\x{FF10}-\x{FF19}]*`
-	// hostChar 各國文字主機的一個字；wideChar 其中不是半形英數的字（不含標點與全形英數）.
+	// hostChar 主機的一個字，含各國文字.
 	hostChar = `[\p{L}\p{N}-]`
-	wideChar = `[\x{C0}-\x{2FF}\x{370}-\x{1FFF}\x{3040}-\x{D7FF}\x{F900}-\x{FAFF}\x{20000}-\x{3FFFF}]`
-	// wideHost 主機裡有各國文字的網址：中文結尾，或常見結尾. 只有英數的主機不走這裡，由 urlTail 整串拿掉，
+	// wideHost 可能夾著各國文字的主機：中文結尾，或常見結尾. 認到結尾後同一串剩下的字也要拿掉，
 	// 否則 abc.net.au 會停在 .net，把 .au 留在答案裡.
 	wideHost = `(?:` + hostChar + `+\.)+\p{Han}{2,3}(?:/[\p{Han}\x21-\x7E]*|[.:?#-]` + urlTail + `)?|` +
-		`(?:` + hostChar + `+\.)*` + hostChar + `*` + wideChar + hostChar + `*\.(?:` + hostChar + `+\.)*` + urlEnding + urlTail
+		`(?:` + hostChar + `+\.)+` + urlEnding + urlTail
 )
 
 // systemPromptSearch 上網查的系統指示.
