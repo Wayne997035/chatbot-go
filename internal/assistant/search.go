@@ -37,8 +37,15 @@ const (
 	urlLabel = `[A-Za-z0-9\x{FF21}-\x{FF3A}\x{FF41}-\x{FF5A}\x{FF10}-\x{FF19}-]`
 	// urlEnding 常見的網域結尾.
 	urlEnding = `(?i:com|net|org|edu|gov|info|biz|xyz|top|app|dev|shop|store|site|website|online|club|vip|link|click|live|life|icu|cyou|` +
-		`work|page|space|fun|pro|asia|cloud|today|buzz|io|co|cc|tv|me|ly|gg|ai|tw|cn|hk|jp|kr|sg|ru|uk|eu)\b`
+		`work|page|space|fun|pro|asia|cloud|today|buzz|io|co|cc|tv|me|ly|gg|ai|to|tw|cn|hk|jp|kr|sg|ru|uk|eu|us|au|nz|ca|de|fr)\b`
 	urlTail = `[\x21-\x7E／．\x{FF21}-\x{FF3A}\x{FF41}-\x{FF5A}\x{FF10}-\x{FF19}]*`
+	// hostChar 各國文字主機的一個字；wideChar 其中不是半形英數的字（不含標點與全形英數）.
+	hostChar = `[\p{L}\p{N}-]`
+	wideChar = `[\x{C0}-\x{2FF}\x{370}-\x{1FFF}\x{3040}-\x{D7FF}\x{F900}-\x{FAFF}\x{20000}-\x{3FFFF}]`
+	// wideHost 主機裡有各國文字的網址：中文結尾，或常見結尾. 只有英數的主機不走這裡，由 urlTail 整串拿掉，
+	// 否則 abc.net.au 會停在 .net，把 .au 留在答案裡.
+	wideHost = `(?:` + hostChar + `+\.)+\p{Han}{2,3}(?:/[\p{Han}\x21-\x7E]*|[.:?#-]` + urlTail + `)?|` +
+		`(?:` + hostChar + `+\.)*` + hostChar + `*` + wideChar + hostChar + `*\.(?:` + hostChar + `+\.)*` + urlEnding + urlTail
 )
 
 // systemPromptSearch 上網查的系統指示.
@@ -52,11 +59,11 @@ var (
 	// markdownLinkRe [字](網址)；只留下「字」.
 	markdownLinkRe = regexp.MustCompile(`\[([^\[\]\n]*)\]\([\x21-\x27\x2A-\x7E](?:[^\s()]|\([^\s()]*\))*(?:\s+"[^"\n]*")?\)`)
 	// urlRe 文字裡會被點開的寫法：任何協定、www.、常見網域結尾、帶路徑／埠／查詢的網域、IP；到第一個空白或中文為止.
-	urlRe = regexp.MustCompile(`(?i:[a-z][a-z0-9+-]{1,20})[:：][/／]{2}` +
-		`(?:(?:[\p{Han}A-Za-z0-9-]+\.)+\p{Han}{2,3}(?:/[\p{Han}\x21-\x7E]*)?|(?:[\p{L}\p{N}-]+\.)+` + urlEnding + `(?:[/?#:]` + urlTail + `)?|` + urlTail + `)|` +
-		`(?:\b(?i:www)|[ｗＷ]{3})[.．]` + urlTail + `|` +
+	// 認到常見結尾之後，同一串主機剩下的部分（evil.com.zzz、evil.com-login.zzz）也一起拿掉.
+	urlRe = regexp.MustCompile(`(?:(?i:[a-z][a-z0-9+-]{1,20})[:：][/／]{2}|(?:\b(?i:www)|[ｗＷ]{3})[.．])` +
+		`(?:` + wideHost + `|` + urlTail + `)|` +
 		`(?:` + urlLabel + `+[.．])+` +
-		urlEnding +
+		urlEnding + `(?:[.．]?` + urlLabel + `+)*` +
 		`(?:[.]?[/／?#:：]` + urlTail + `)?|` +
 		`(?:` + urlLabel + `+[.．])+` +
 		`(?:[A-Za-z]{2,}|xn--[A-Za-z0-9-]+|[\x{FF41}-\x{FF5A}\x{FF21}-\x{FF3A}]{2,})[.]?(?:[/／]|[:：]\d{2,5}|\?\w+=|#\w)` + urlTail + `|` +

@@ -155,14 +155,18 @@ func sanitizeAI(c *Config) {
 	warnLegacyNVIDIAModel(a)
 }
 
-// sanitizeSearch 上網查的次數填錯、或打開了卻沒有 Claude 金鑰，都記一行 warn（不含值）：否則站主以為設定生效了.
+// sanitizeSearch 上網查的次數填錯、開關填了看不懂的值、或打開了卻沒有 Claude 金鑰，都記一行 warn（不含值）：否則站主以為設定生效了.
 func sanitizeSearch(a *AIConfig) {
 	if _, reason := parseLimit(a.SearchMaxUses, minSearchUses, maxSearchUses); reason != "" {
 		slog.Warn("invalid AI setting, using default", "field", "ai.search_max_uses", "reason", reason)
 		a.SearchMaxUses = ""
 	}
-	if a.searchSwitch() && !a.SearchOn() {
+	raw := strings.TrimSpace(a.SearchEnabled)
+	switch {
+	case a.searchSwitch() && !a.SearchOn():
 		slog.Warn("web search is turned on but stays off", "field", "ai.search_enabled", "reason", "no_claude_key")
+	case raw != "" && !a.searchSwitch() && !strings.EqualFold(raw, "false"):
+		slog.Warn("web search stays off", "field", "ai.search_enabled", "reason", "not_true_or_false")
 	}
 }
 

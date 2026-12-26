@@ -104,6 +104,7 @@ func build(cfg *config.Config, db *mongo.Database, redisClient *redis.Client) (*
 
 	// AI（Gemini / Groq / NVIDIA / Claude 自動選模與故障切換；金鑰都沒設時停用）
 	aiRouter := newAIRouter(&cfg.AI)
+	searchOn := searchAvailable(cfg, redisClient)
 	var (
 		analyzer *nutrition.Analyzer
 		helper   *assistant.Assistant
@@ -129,7 +130,7 @@ func build(cfg *config.Config, db *mongo.Database, redisClient *redis.Client) (*
 			Order:     cfg.AI.QAOrder(),
 			// [F1209-12a] 查紀錄白名單（env AI_LOOKUP_USER_IDS）；空 = 沒有人能用.
 			LookupUsers: config.SplitUserIDs(cfg.AI.LookupUserIDs),
-			SearchOffer: cfg.AI.SearchOn(), // [F1227-41]
+			SearchOffer: searchOn, // [F1227-41]
 		})
 	}
 
@@ -146,7 +147,7 @@ func build(cfg *config.Config, db *mongo.Database, redisClient *redis.Client) (*
 		WithQuakeReports(repos.QuakeReport).          // [F1223-20] 問答讀排程存好的報告
 		WithAssistant(helper, locations).WithIntent(classify).
 		WithSearch(webhook.SearchConfig{ // [F1227-41] 關閉時也接：刪除資料要清得到先前留下的暫存.
-			Enabled: cfg.AI.SearchOn(), OwnerUserIDs: config.SplitUserIDs(cfg.AI.SearchOwnerUserIDs),
+			Enabled: searchOn, OwnerUserIDs: config.SplitUserIDs(cfg.AI.SearchOwnerUserIDs),
 			MaxUses: cfg.AI.SearchUses(), Redis: redisClient,
 		}).
 		WithRecordEdit(pendingedit.Select(redisClient, repos.PendingEdit)) // [F33-25] 啟動時依 Redis 有沒有連上選暫存後端
@@ -347,6 +348,20 @@ func newAIRouter(c *config.AIConfig) *ai.Router {
 		"gemini", len(settings.Models[ai.ProviderGemini]),
 	)
 	return router
+}
+
+// searchAvailable [F1227-41] 上網查這次啟動要不要開：設定開啟，而且設了 Redis 就要連得上.
+// 每日次數與待查問題都靠 Redis；啟動時沒連上會改用行程內的計數，重啟就歸零，付費的功能不這樣跑.
+// 沒有設定 Redis（單一行程）照常開.
+func searchAvailable(cfg *config.Config, redisClient *redis.Client) bool {
+	if !cfg.AI.SearchOn() {
+		return false
+	}
+	if cfg.Database.Redis.Addr != "" && redisClient == nil {
+		slog.Warn("web search stays off until the next start", "reason", "redis_not_connected")
+		return false
+	}
+	return true
 }
 
 // dependencyChecks /ready 要檢查的依賴：MongoDB 必要，Redis 非必要（沒有它只是功能變少）.

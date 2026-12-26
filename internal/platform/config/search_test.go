@@ -143,6 +143,9 @@ func TestSearchSettingsSanitized(t *testing.T) {
 			{"switched on without a key", AIConfig{SearchEnabled: "true"}, "field=ai.search_enabled reason=no_claude_key"},
 			{"on with a key", AIConfig{SearchEnabled: "true", AnthropicAPIKey: "SENTINEL", SearchMaxUses: "3"}, ""},
 			{"off", AIConfig{SearchEnabled: "false"}, ""},
+			{"off in capitals", AIConfig{SearchEnabled: " False "}, ""},
+			{"not set", AIConfig{AnthropicAPIKey: "SENTINEL"}, ""},
+			{"neither true nor false", AIConfig{SearchEnabled: "SENTINEL", AnthropicAPIKey: "SENTINEL"}, "field=ai.search_enabled reason=not_true_or_false"},
 		} {
 			logs := captureLogs(t)
 			c := &Config{AI: tt.ai}

@@ -60,6 +60,37 @@ func TestSearchWiring(t *testing.T) {
 	}
 }
 
+// 有設定 Redis 而啟動時沒連上：不出按鈕、按了也不查；沒有設定 Redis 照常開.
+func TestSearchNeedsConfiguredRedis(t *testing.T) {
+	on := config.AIConfig{AnthropicAPIKey: "SENTINEL-key", SearchEnabled: "true"}
+	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"})
+	for _, tc := range []struct {
+		name       string
+		addr       string
+		client     *redis.Client
+		wantOffer  bool
+		wantShared bool
+	}{
+		{"configured but not connected", "127.0.0.1:1", nil, false, false},
+		{"configured and connected", "127.0.0.1:1", client, true, true},
+		{"not configured", "", nil, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{AI: on}
+			cfg.Database.Redis.Addr = tc.addr
+			a, err := build(cfg, unreachableDB(t), tc.client)
+			if err != nil {
+				t.Fatal(err)
+			}
+			offer, uses, _, shared := a.webhook.SearchWiring()
+			if offer != tc.wantOffer || (uses > 0) != tc.wantOffer || shared != tc.wantShared {
+				t.Errorf("SearchWiring = (offer %v, uses %d, shared %v), want offer and open = %v, shared = %v",
+					offer, uses, shared, tc.wantOffer, tc.wantShared)
+			}
+		})
+	}
+}
+
 // 告知頁寫的次數要等於設定實際生效的每人上限.
 func TestConsentLimitWiring(t *testing.T) {
 	a, err := build(&config.Config{
