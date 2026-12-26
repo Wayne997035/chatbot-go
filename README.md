@@ -65,7 +65,7 @@ cd build && task richmenu           # 建立並設為預設選單（需要 LINE_
 | `GEMINI_API_KEY` | Gemini 金鑰 |
 | `GROQ_API_KEY` | Groq 金鑰 |
 | `NVIDIA_API_KEY` | NVIDIA 金鑰 |
-| `ANTHROPIC_API_KEY` | Claude 金鑰（僅用於 AI 問答） |
+| `ANTHROPIC_API_KEY` | Claude 金鑰（AI 問答與上網查共用）；只為了上網查而設時，先把 `AI_QA_PROVIDER_ORDER` 設成不含 `claude` 的順序，否則一般問答也會用到付費模型 |
 | `CLAUDE_MODEL` | AI 問答使用的 Claude 模型 |
 | `AI_PROVIDER_ORDER` | 文字類 AI 供應商順序 |
 | `AI_VISION_PROVIDER_ORDER` | 圖片類 AI 供應商順序 |
