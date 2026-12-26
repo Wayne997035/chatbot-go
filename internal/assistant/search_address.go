@@ -30,7 +30,8 @@ var (
 		urlEnding + `(?:[.．]?` + urlLabel + `+)*` +
 		`(?:[.]?(?:[/／?#:]|：\d{2,5}[/／])` + urlTail + `)?|` +
 		`(?:` + urlLabel + `+[.．])+` +
-		`(?:[A-Za-z]{2,}|xn--[A-Za-z0-9-]+|[\x{FF41}-\x{FF5A}\x{FF21}-\x{FF3A}]{2,})[.]?(?:[/／]|[:：]\d{2,5}|\?\w+=|#\w)` + urlTail + `|` +
+		`(?:[A-Za-z]{2,}|xn--[A-Za-z0-9-]+|[\x{FF41}-\x{FF5A}\x{FF21}-\x{FF3A}]{2,})` +
+		`[.]?(?:[/／]|[:：]\d{2,5}|\?\w+=|#\w)` + urlTail + `|` +
 		`(?:[/／]{2})?(?:\b\d{1,3}(?:\.\d{1,3}){3}\b|\[[0-9A-Fa-f:.]*::[0-9A-Fa-f:.]*\])(?::\d+)?(?:/` + urlTail + `)?`)
 	// fileNameRe 「Node.js/Express」「config.yaml/json」是檔名與技術名稱，不是網域.
 	fileNameRe = regexp.MustCompile(`^(?:[A-Za-z0-9-]+\.)+(?:js|json|ya?ml|txt|csv|pdf|html)/`)
