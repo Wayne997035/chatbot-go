@@ -288,7 +288,8 @@ func TestClaudeSearchCountryRejected(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var sent int
 			p, c := fakeSearch(t, func(w http.ResponseWriter, r *http.Request) {
-				if sent++; sent == 1 {
+				sent++
+				if sent == 1 {
 					replyJSON(http.StatusBadRequest, rejected)(w, r)
 					return
 				}

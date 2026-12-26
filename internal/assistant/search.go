@@ -34,8 +34,8 @@ const (
 
 // urlLabel 網域的一節；urlTail 網址其餘的字. 全形英數和半形一樣會被當成網址看.
 const (
-	urlLabel = `[A-Za-z0-9Ａ-Ｚａ-ｚ０-９-]`
-	urlTail  = `[\x21-\x7E／．Ａ-Ｚａ-ｚ０-９]*`
+	urlLabel = `[A-Za-z0-9\x{FF21}-\x{FF3A}\x{FF41}-\x{FF5A}\x{FF10}-\x{FF19}-]`
+	urlTail  = `[\x21-\x7E／．\x{FF21}-\x{FF3A}\x{FF41}-\x{FF5A}\x{FF10}-\x{FF19}]*`
 )
 
 // systemPromptSearch 上網查的系統指示.
@@ -54,7 +54,7 @@ var (
 		`(?:` + urlLabel + `+[.．])+` +
 		`(?i:com|net|org|edu|gov|info|biz|xyz|top|app|dev|shop|site|online|club|vip|link|io|co|cc|tv|me|tw|cn|hk|jp)\b` +
 		`(?:[.]?[/／?#:：]` + urlTail + `)?|` +
-		`(?:` + urlLabel + `+[.．])+(?:[A-Za-z]{2,}|xn--[A-Za-z0-9-]+|[ａ-ｚＡ-Ｚ]{2,})[.]?(?:[/／]|[:：]\d{2,5}|\?\w+=|#\w)` + urlTail + `|` +
+		`(?:` + urlLabel + `+[.．])+(?:[A-Za-z]{2,}|xn--[A-Za-z0-9-]+|[\x{FF41}-\x{FF5A}\x{FF21}-\x{FF3A}]{2,})[.]?(?:[/／]|[:：]\d{2,5}|\?\w+=|#\w)` + urlTail + `|` +
 		`(?:[/／]{2})?(?:\b\d{1,3}(?:\.\d{1,3}){3}\b|\[[0-9A-Fa-f:.]*::[0-9A-Fa-f:.]*\])(?::\d+)?(?:/` + urlTail + `)?`)
 	// fileNameRe 「Node.js/Express」「config.yaml/json」是檔名與技術名稱，不是網域.
 	fileNameRe = regexp.MustCompile(`^(?:[A-Za-z0-9-]+\.)+(?:js|json|ya?ml|txt|csv|pdf|html)/`)
