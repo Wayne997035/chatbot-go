@@ -133,6 +133,7 @@ func TestNegates(t *testing.T) {
 		"記運動，差點40分鐘":      true,
 		"記運動，別記40分鐘":      true,
 		"記運動，勿記40分鐘":      true,
+		"記運動，勿算那40分鐘":     true,
 		"記運動40分鐘❌":        true,
 		"記運動，40分鐘？":       true,
 	} {
