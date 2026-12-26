@@ -40,11 +40,11 @@ async function calls(method, pathPrefix) {
 // Open the edit form of the first row of a list the way a user does: press its "編輯" button.
 // [F34-57] 修改單 fix/r3/ci-e2e-t22-flake：剛打開頁面時清單可能再畫一次（回前景重載），點到被換掉的舊按鈕時表單開在已移除的 li 裡
 // （CI 偶發：T22 5 秒等不到表單，同 SHA 重跑綠）. 表單不在才重點，最多 3 次；三次都沒開照樣紅（表單真的開不了不會被吞掉）.
-async function openForm(page, listId) {
-  await page.waitFor(`!!document.querySelector("#${listId} li .edit-toggle")`, { describe: `an edit button in #${listId}` });
-  const formOpen = `!!document.querySelector("#${listId} li .edit-form")`;
+async function openForm(page, listId, row = "") {
+  await page.waitFor(`!!document.querySelector("#${listId} li${row} .edit-toggle")`, { describe: `an edit button in #${listId}` });
+  const formOpen = `!!document.querySelector("#${listId} li${row} .edit-form")`;
   for (let attempt = 1; ; attempt++) {
-    await page.click(`#${listId} li .edit-toggle`);
+    await page.click(`#${listId} li${row} .edit-toggle`);
     try {
       await page.waitFor(formOpen, { describe: `the edit form in #${listId}`, timeout: attempt < 3 ? 2000 : 5000 });
       return;
@@ -484,8 +484,8 @@ test("T26a a failed delete shows 刪除失敗 inside the window and focuses it a
     });
     const m = await statusSeen(page, "刪除失敗，請稍後再試");
     assert.ok(m.top >= 0 && m.bottom <= m.innerHeight, `the delete failure is outside the window: top ${m.top}, bottom ${m.bottom}, innerHeight ${m.innerHeight}`);
-      assert.ok(m.top >= m.headerBottom, `the delete failure: it sits under the sticky header (top ${m.top} < header bottom ${m.headerBottom})`);
-      assert.ok(m.hit, `the delete failure: something else covers its centre point`);
+    assert.ok(m.top >= m.headerBottom, `the delete failure: it sits under the sticky header (top ${m.top} < header bottom ${m.headerBottom})`);
+    assert.ok(m.hit, `the delete failure: something else covers its centre point`);
     assert.equal(m.active, "status", `the focus must be on #status, got "${m.active}"`);
   });
 });
@@ -502,8 +502,8 @@ test("T26b a 409 on a scale change shows its sentence inside the window and focu
     });
     const m = await statusSeen(page, "這筆剛在其他地方被修改，已重新載入，請再選一次份量");
     assert.ok(m.top >= 0 && m.bottom <= m.innerHeight, `the scale 409 sentence is outside the window: top ${m.top}, bottom ${m.bottom}, innerHeight ${m.innerHeight}`);
-      assert.ok(m.top >= m.headerBottom, `the scale 409 sentence: it sits under the sticky header (top ${m.top} < header bottom ${m.headerBottom})`);
-      assert.ok(m.hit, `the scale 409 sentence: something else covers its centre point`);
+    assert.ok(m.top >= m.headerBottom, `the scale 409 sentence: it sits under the sticky header (top ${m.top} < header bottom ${m.headerBottom})`);
+    assert.ok(m.hit, `the scale 409 sentence: something else covers its centre point`);
     assert.equal(m.active, "status", `the focus must be on #status, got "${m.active}"`);
   });
 });
@@ -834,5 +834,418 @@ test("T42 a profile save whose erasure was incomplete (5002) is read out and foc
     assert.equal(s.role, "alert", "the profile 5002 failure is not an alert");
     assert.equal(s.active, "status", `the profile 5002 failure focus must be on #status, got "${s.active}"`);
     assert.equal((await calls("PUT", "/profile")).length, 1, "the profile was not sent exactly once");
+  });
+});
+
+// [F1226-30] A screen reader reads an alert only when the role is there before the words are written.
+test("T43 a failure sentence is written into the status line after it became an alert [F1226-30]", async () => {
+  await withPage(async (page) => {
+    await page.openApp();
+    await page.eval(`(() => {
+      window.confirm = () => true;
+      const s = document.getElementById("status");
+      const text = Object.getOwnPropertyDescriptor(Node.prototype, "textContent");
+      window.__writes = [];
+      Object.defineProperty(s, "textContent", {
+        configurable: true,
+        get() { return text.get.call(this); },
+        set(v) { window.__writes.push({ text: v, role: this.getAttribute("role") }); text.set.call(this, v); },
+      });
+    })()`);
+    await env.server.fail("/meals/", "DELETE", 500);
+    await page.click("#meal-list li button");
+    await page.waitFor(`document.getElementById("status").textContent === "刪除失敗，請稍後再試"`, { describe: "the delete failure sentence" });
+    const roles = await page.eval(`window.__writes.filter((w) => w.text === "刪除失敗，請稍後再試").map((w) => w.role)`);
+    assert.deepEqual(roles, ["alert"], `the role at the moment the failure text was written must be alert, got ${JSON.stringify(roles)}`);
+    assert.equal(await page.eval(`document.getElementById("sr-status").textContent`), "", "a failed delete must not be announced as done");
+  });
+});
+
+// [F1226-31] Opening the form must leave the edited row's title and its form where the user can see them.
+test("T44 opening the edit form of a lower row shows its title under the header and the form in the window [F1226-31]", async () => {
+  await withPage(async (page) => {
+    await page.session.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 500, deviceScaleFactor: 1, mobile: false });
+    await page.openApp();
+    await page.click('.tab[data-tab="records"]');
+    await openForm(page, "meal-list", ":nth-child(2)");
+    const m = await page.eval(`(() => {
+      const row = document.querySelector("#meal-list li:nth-child(2)");
+      const title = row.querySelector(".item-title").getBoundingClientRect();
+      const form = row.querySelector(".edit-form");
+      return { top: title.top, bottom: title.bottom, formTop: form.getBoundingClientRect().top, formIsActive: document.activeElement === form,
+        headerBottom: document.querySelector(".top").getBoundingClientRect().bottom, innerHeight: window.innerHeight };
+    })()`);
+    assert.ok(m.top >= m.headerBottom, `the edited row's title is above the header's bottom edge: top ${m.top} < ${m.headerBottom}`);
+    assert.ok(m.bottom <= m.innerHeight, `the edited row's title is below the window: bottom ${m.bottom} > ${m.innerHeight}`);
+    assert.ok(m.formTop < m.innerHeight, `the edit form is below the window: top ${m.formTop} >= ${m.innerHeight}`);
+    assert.equal(m.formIsActive, true, "the focus must stay on the form");
+  });
+});
+
+// markRows / waitRedraw: the list is redrawn from scratch, so the marked rows disappear once the reload has rendered.
+function markRows(page) {
+  return page.eval(`document.querySelectorAll("#meal-list li").forEach((li) => { li.dataset.old = "1"; })`);
+}
+
+async function waitRedraw(page) {
+  await page.waitFor(`!document.querySelector("#meal-list li[data-old]")`, { describe: "the meal list redrawn" });
+  await page.settle();
+}
+
+function srStatus(page) {
+  return page.eval(`(() => {
+    const sr = document.getElementById("sr-status");
+    if (!sr) return null;
+    const r = sr.getBoundingClientRect();
+    return { text: sr.textContent, role: sr.getAttribute("role"), width: r.width, height: r.height };
+  })()`);
+}
+
+function changeScale(page, value) {
+  return page.eval(`(() => {
+    const select = document.querySelector("#meal-list li .scale select");
+    select.value = ${JSON.stringify(value)};
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+}
+
+function focusIsOnMain(page) {
+  return page.eval(`document.activeElement === document.querySelector("main")`);
+}
+
+function activeTagName(page) {
+  return page.eval(`document.activeElement ? document.activeElement.tagName : "none"`);
+}
+
+// [F1226-32] A successful delete or scale change is read out by a hidden live region; the screen gains no words.
+test("T45 a successful delete is announced to screen readers only [F1226-32]", async () => {
+  await withPage(async (page) => {
+    await page.openApp();
+    await page.eval("window.confirm = () => true");
+    const before = await srStatus(page);
+    assert.ok(before, "#sr-status must exist before the action");
+    assert.equal(before.role, "status", "#sr-status must be a live status region");
+    await markRows(page);
+    await page.eval(`document.querySelectorAll("#meal-list li")[1].querySelector("button").click()`);
+    await waitRedraw(page);
+    const after = await srStatus(page);
+    assert.equal(after.text, "已刪除", `the delete was not announced, #sr-status says "${after.text}"`);
+    assert.ok(after.width <= 1 && after.height <= 1, `#sr-status must take no room on screen, it is ${after.width}x${after.height}`);
+    assert.equal(await page.hidden("#status"), true, "the visible status line must stay hidden");
+
+    // The next delete fails: the words of the first one must be gone.
+    await env.server.fail("/meals/", "DELETE", 500);
+    await page.eval(`document.querySelector("#meal-list li button").click()`);
+    await page.waitFor(`document.getElementById("status").textContent === "刪除失敗，請稍後再試"`, { describe: "the delete failure sentence" });
+    assert.equal((await srStatus(page)).text, "", "a failed delete must not leave the announcement of the earlier success");
+  });
+});
+
+test("T46 a successful scale change is announced and a refused one is not [F1226-32]", async () => {
+  await withPage(async (page) => {
+    await page.openApp();
+    await markRows(page);
+    await changeScale(page, "1.5");
+    await waitRedraw(page);
+    const done = await srStatus(page);
+    assert.equal(done?.text, "已更新份量", `the scale change was not announced, #sr-status says "${done?.text}"`);
+
+    await env.server.fail("/meals/", "PATCH", 409);
+    await changeScale(page, "2");
+    await page.waitFor(`document.getElementById("status").textContent === "這筆剛在其他地方被修改，已重新載入，請再選一次份量"`, { describe: "the 409 sentence" });
+    await page.settle();
+    assert.equal((await srStatus(page)).text, "", "a refused scale change must not leave an announcement of success");
+  });
+});
+
+// [F1226-32] The status line holds the focus after a save; hiding it must hand the focus to <main>, before any redraw.
+test("T47 clearing a focused status line moves the focus to main [F1226-32]", async () => {
+  await withPage(async (page) => {
+    await page.openApp();
+    await page.eval("window.confirm = () => true");
+    await openForm(page, "meal-list");
+    await setMealInput(page, MEAL_NAME, "改過的名字");
+    await markRows(page);
+    await submitForm(page, "meal-list");
+    await page.waitFor(`document.getElementById("status").textContent === "已儲存"`, { describe: "status 已儲存 after the edit" });
+    await waitRedraw(page);
+    assert.equal(await page.eval("document.activeElement.id"), "status", "precondition: the focus is on the status line");
+    // Hold the day reload so that only the status line's own code can have moved the focus.
+    await page.eval(`(() => {
+      const real = window.fetch;
+      window.__held = [];
+      window.fetch = (url, options) => String(url).startsWith("/api/v1/me/day")
+        ? new Promise((resolve) => window.__held.push(() => resolve(real(url, options))))
+        : real(url, options);
+    })()`);
+    await page.eval(`document.querySelectorAll("#meal-list li")[1].querySelector("button").click()`);
+    await page.waitFor(`document.getElementById("status").hidden && window.__held.length > 0`, { describe: "the status line hidden while the reload is held" });
+    const onMain = await focusIsOnMain(page);
+    const tag = await activeTagName(page);
+    await page.eval("window.__held.forEach((release) => release())");
+    assert.equal(onMain, true, `hiding the focused status line must move the focus to main, it is on <${tag}>`);
+  });
+});
+
+// [F1226-32] The row's own button or select is disabled and then redrawn away: the focus must not end up on <body>.
+test("T49 deleting with the focus on the row's delete button leaves the focus on main [F1226-32]", async () => {
+  await withPage(async (page) => {
+    await page.openApp();
+    await page.eval("window.confirm = () => true");
+    await page.click('.tab[data-tab="records"]');
+    await markRows(page);
+    await page.eval(`(() => {
+      const button = document.querySelectorAll("#meal-list li")[1].querySelector("button");
+      button.focus();
+      button.click();
+    })()`);
+    await waitRedraw(page);
+    assert.equal(await focusIsOnMain(page), true, `after the delete the focus must be on main, it is on <${await activeTagName(page)}>`);
+  });
+});
+
+test("T50 changing a scale with the focus on the select leaves the focus on main [F1226-32]", async () => {
+  await withPage(async (page) => {
+    await page.openApp();
+    await page.click('.tab[data-tab="records"]');
+    await markRows(page);
+    await page.eval(`document.querySelector("#meal-list li .scale select").focus()`);
+    await changeScale(page, "1.5");
+    await waitRedraw(page);
+    assert.equal(await focusIsOnMain(page), true, `after the scale change the focus must be on main, it is on <${await activeTagName(page)}>`);
+  });
+});
+
+// [F1226-32] Enter in a field submits the form while the field keeps the focus; the reload removes the form with it.
+test("T51 saving with the focus in a field leaves the focus on main after the reload [F1226-32]", async () => {
+  for (const outcome of [{ name: "success" }, { name: "409", status: 409 }, { name: "404", status: 404 }]) {
+    await withPage(async (page) => {
+      await page.openApp();
+      await page.click('.tab[data-tab="records"]');
+      await openForm(page, "meal-list");
+      await page.eval(`document.querySelector("#meal-list .edit-form input").focus()`);
+      if (outcome.status) await env.server.fail("/meals/", "PUT", outcome.status);
+      await markRows(page);
+      await submitForm(page, "meal-list");
+      await waitRedraw(page);
+      assert.equal(await focusIsOnMain(page), true, `${outcome.name}: after the reload the focus must be on main, it is on <${await activeTagName(page)}>`);
+    });
+  }
+});
+
+// [F1226-32] A reload that failed drops the pending focus move: a later redraw must not pull the focus to main.
+test("T52 a failed reload after a delete does not move the focus on a later redraw [F1226-32]", async () => {
+  await withPage(async (page) => {
+    await page.openApp();
+    await page.eval("window.confirm = () => true");
+    await page.click('.tab[data-tab="records"]');
+    await page.eval(`(() => {
+      window.__fetch = window.fetch;
+      window.fetch = (url, options) => String(url).startsWith("/api/v1/me/day")
+        ? Promise.resolve(new Response("{}", { status: 500 }))
+        : window.__fetch(url, options);
+    })()`);
+    await page.eval(`document.querySelectorAll("#meal-list li")[1].querySelector("button").click()`);
+    await page.waitFor(`document.getElementById("status").textContent === "已刪除，但重新載入失敗，請稍後再試"`, { describe: "the reload failure sentence" });
+    await page.settle();
+    await page.eval("window.fetch = window.__fetch; document.activeElement.blur()");
+    await markRows(page);
+    await page.eval(`document.getElementById("day-prev").click()`);
+    await waitRedraw(page);
+    assert.equal(await activeTagName(page), "BODY", "the earlier delete must not move the focus on this redraw");
+  });
+});
+
+// [F1226-34] A refused scale change answered at once: the select is still the active element but disabled, and is about to be redrawn.
+test("T53 a 409 on a scale change with the focus on the select focuses the status line [F1226-34]", async () => {
+  await withPage(async (page) => {
+    await page.openApp();
+    await page.click('.tab[data-tab="records"]');
+    await env.server.fail("/meals/", "PATCH", 409);
+    await markRows(page);
+    await page.eval(`(() => {
+      const select = document.querySelector("#meal-list li .scale select");
+      const real = Object.getOwnPropertyDescriptor(Document.prototype, "activeElement").get;
+      select.focus();
+      // The browser drops the focus of a disabled select a moment later; hold it as an answer without any delay would see it.
+      Object.defineProperty(document, "activeElement", { configurable: true, get() { return select.isConnected && select.disabled && real.call(document) === document.body ? select : real.call(document); } });
+    })()`);
+    await changeScale(page, "1.5");
+    await waitRedraw(page);
+    assert.equal(await page.eval("document.activeElement.id"), "status", `the focus must be on the status line, it is on <${await activeTagName(page)}>`);
+  });
+});
+
+test("T54 a refused save sent from an upper field shows its error inside the window [F1226-34]", async () => {
+  await withPage(async (page) => {
+    await page.openApp();
+    await page.click('.tab[data-tab="records"]');
+    for (const status of [500, 400]) {
+      if (!(await page.eval(`!!document.querySelector("#meal-list .edit-form")`))) await openForm(page, "meal-list");
+      await page.eval(`(() => { const i = document.querySelector("#meal-list .edit-form input"); window.scrollTo(0, 0); i.focus({ preventScroll: true }); })()`);
+      await env.server.clear();
+      await env.server.fail("/meals/", "PUT", status);
+      await page.eval(`document.querySelector("#meal-list .edit-form").requestSubmit()`);
+      await page.waitFor(`document.querySelector("#meal-list .edit-error").textContent.includes(${status === 400 ? '"請確認欄位範圍"' : '"請稍後再試"'})`, { describe: `the ${status} sentence` });
+      const box = await page.eval(`(() => { const r = document.querySelector("#meal-list .edit-error").getBoundingClientRect(); return { top: r.top, bottom: r.bottom, height: innerHeight }; })()`);
+      assert.ok(box.top >= 0 && box.bottom <= box.height, `${status}: the error is outside the window: ${JSON.stringify(box)}`);
+    }
+  });
+});
+
+test("T55 the answer to a save does not take the focus from a control outside the form [F1226-34]", async () => {
+  await withPage(async (page) => {
+    await page.openApp();
+    await page.click('.tab[data-tab="records"]');
+    await openForm(page, "meal-list");
+    await markRows(page);
+    await env.server.delay("/meals/", "PUT", { ms: 600 });
+    await page.eval(`(() => {
+      const form = document.querySelector("#meal-list .edit-form");
+      form.querySelector("input").focus();
+      form.requestSubmit();
+      document.getElementById("theme-toggle").focus();
+    })()`);
+    await page.waitFor(`document.getElementById("status").textContent === "已儲存"`, { describe: "status 已儲存" });
+    await waitRedraw(page);
+    assert.equal(await page.eval("document.activeElement.id"), "theme-toggle", "the focus was taken from the control the user moved to");
+  });
+});
+
+// [F1226-34] The reload after a save fails: that last message must not take the focus from where the user went meanwhile either.
+for (const outcome of [
+  { name: "saved", notice: "已儲存", last: RELOAD_SAVED },
+  { name: "409", status: 409, notice: "這筆剛在其他地方被修改，已重新載入，請再編輯一次", last: RELOAD_READ_FAILED },
+  { name: "404", status: 404, notice: "這筆已經不存在，已重新載入", last: RELOAD_READ_FAILED },
+]) {
+  test(`T56 ${outcome.name}: a failed reload does not take the focus from a control outside the form [F1226-34]`, async () => {
+    await withPage(async (page) => {
+      await page.openApp();
+      await openForm(page, "meal-list");
+      await setMealInput(page, MEAL_CALORIES, 480);
+      if (outcome.status) await env.server.fail("/meals/", "PUT", outcome.status);
+      await env.server.fail("/day", "GET", 500);
+      await env.server.delay("/day", "GET", { late: false });
+      await submitForm(page, "meal-list");
+      try {
+        await page.waitFor(`document.getElementById("status").textContent === ${JSON.stringify(outcome.notice)}`, { describe: `status ${outcome.notice}` });
+        await env.server.waitHeld(1);
+        await page.eval(`document.getElementById("theme-toggle").focus()`);
+      } finally {
+        await env.server.release(); // a red step must not leave the held GET behind for the next test
+      }
+      const s = await waitStatus(page, outcome.last);
+      assert.equal(s.role, "alert", "the reload-failed status is not an alert");
+      assert.equal(s.active, "theme-toggle", `the failed reload took the focus from the control the user moved to, it is on "${s.active}"`);
+    });
+  });
+}
+
+// [F1226-34] The header is sticky: an error scrolled to the very top of the window would be covered by it.
+test("T57 a refused save answered after scrolling past the form shows its error below the header [F1226-34]", async () => {
+  await withPage(async (page) => {
+    await page.openApp();
+    await page.click('.tab[data-tab="records"]');
+    await openForm(page, "meal-list");
+    await env.server.fail("/meals/", "PUT", 500);
+    await env.server.delay("/meals/", "PUT", { late: false });
+    await submitForm(page, "meal-list");
+    let above;
+    try {
+      await env.server.waitHeld(1);
+      above = await page.eval(`(() => {
+        document.body.style.paddingBottom = "3000px";
+        window.scrollTo(0, document.body.scrollHeight);
+        return document.querySelector("#meal-list .edit-form").getBoundingClientRect().bottom;
+      })()`);
+    } finally {
+      await env.server.release(); // a red step must not leave the held PUT behind for the next test
+    }
+    assert.ok(above < 0, `the form must be above the window before the answer, its bottom is at ${above}`);
+    await page.waitFor(`document.querySelector("#meal-list .edit-error").textContent.includes("請稍後再試")`, { describe: "the 500 sentence" });
+    const box = await page.eval(`(() => { const r = document.querySelector("#meal-list .edit-error").getBoundingClientRect(); return { top: r.top, bottom: r.bottom, header: document.querySelector(".top").getBoundingClientRect().bottom, height: innerHeight }; })()`);
+    assert.ok(box.header > 0, `the header must be at the top of the window: ${JSON.stringify(box)}`);
+    assert.ok(box.top >= box.header && box.bottom <= box.height, `the error is under the header: ${JSON.stringify(box)}`);
+  });
+});
+
+// [F1226-34] The save button is disabled while the request is out, which drops its focus; the form stays open, so it gets it back.
+for (const status of [500, 400]) {
+  test(`T58 ${status}: a refused save sent from its button leaves the focus on the button [F1226-34]`, async () => {
+    await withPage(async (page) => {
+      await page.openApp();
+      await page.click('.tab[data-tab="records"]');
+      await openForm(page, "meal-list");
+      await env.server.fail("/meals/", "PUT", status);
+      await env.server.delay("/meals/", "PUT", { late: false });
+      await page.eval(`(() => { const b = document.querySelector("#meal-list .edit-form button[type=submit]"); b.focus(); b.click(); })()`);
+      try {
+        await env.server.waitHeld(1);
+        await page.waitFor(`document.activeElement === document.body`, { describe: "the disabled button to lose the focus" });
+      } finally {
+        await env.server.release(); // a red step must not leave the held PUT behind for the next test
+      }
+      await page.waitFor(`!document.querySelector("#meal-list .edit-error").hidden`, { describe: `the ${status} sentence` });
+      const back = await page.eval(`document.activeElement === document.querySelector("#meal-list .edit-form button[type=submit]")`);
+      assert.equal(back, true, `the focus must be back on the save button, it is on <${await activeTagName(page)}>`);
+    });
+  });
+}
+
+// [F1226-34] Same rule for the settings form: every sentence that can answer a profile save.
+for (const [name, status, code, reloadFails, last] of [
+  ["500", 500, undefined, false, PROFILE_SAVE_TEXT],
+  ["400", 400, undefined, false, PROFILE_400_TEXT],
+  ["410", 410, undefined, false, PROFILE_410_TEXT],
+  ["5002", 500, 5002, false, PROFILE_5002_TEXT],
+  ["410 then a failed reload", 410, undefined, true, RELOAD_READ_FAILED],
+  ["saved then a failed reload", 0, undefined, true, RELOAD_SAVED],
+]) {
+  test(`T59 ${name}: the answer to a profile save does not take the focus from a control outside the form [F1226-34]`, async () => {
+    await withPage(async (page) => {
+      await openSettings(page);
+      if (status) await env.server.fail("/profile", "PUT", status, code);
+      if (reloadFails) await env.server.fail("/day", "GET", 500);
+      await env.server.delay("/profile", "PUT", { late: false });
+      await submitProfile(page);
+      try {
+        await env.server.waitHeld(1);
+        await page.eval(`document.getElementById("theme-toggle").focus()`);
+      } finally {
+        await env.server.release(); // a red step must not leave the held PUT behind for the next test
+      }
+      const s = await waitStatus(page, last);
+      assert.equal(s.role, "alert", "the profile answer is not an alert");
+      assert.equal(s.active, "theme-toggle", `the answer to the profile save took the focus from the control the user moved to, it is on "${s.active}"`);
+    });
+  });
+}
+
+// [F1226-33] A workout saved with no duration shows 0 in the form and can be saved with only the calories changed.
+test("T48 a workout with 0 minutes can be saved after changing only the calories [F1226-33]", async () => {
+  await withPage(async (page) => {
+    const day = structuredClone(DAY);
+    Object.assign(day.workouts[0], { durationMin: 0, distanceKm: 0 });
+    page.override((url) => url.pathname === "/api/v1/me/day", day);
+    await page.openApp();
+    const title = await page.text("#workout-list li .item-title");
+    assert.ok(!title.includes("分鐘"), `a 0-minute workout must not show minutes, got "${title}"`);
+    await openForm(page, "workout-list");
+    const shown = await page.eval(`(() => {
+      const inputs = document.querySelector("#workout-list li .edit-form").querySelectorAll("input");
+      inputs[2].value = "250";
+      inputs[2].dispatchEvent(new Event("input", { bubbles: true }));
+      return inputs[0].value;
+    })()`);
+    await submitForm(page, "workout-list");
+    await page.waitFor(
+      `document.getElementById("status").textContent !== "" || (document.querySelector("#workout-list .edit-error") && !document.querySelector("#workout-list .edit-error").hidden)`,
+      { describe: "an answer to the save" },
+    );
+    const puts = await calls("PUT", "/workouts/");
+    assert.equal(puts.length, 1, `the save of a 0-minute workout must send one PUT, sent ${puts.length}`);
+    const body = JSON.parse(puts[0].body);
+    assert.deepEqual([body.durationMin, body.distanceKm, body.calories], [0, 0, 250], `unexpected body ${puts[0].body}`);
+    assert.equal(shown, "0", `the duration field must show 0, got "${shown}"`);
   });
 });
