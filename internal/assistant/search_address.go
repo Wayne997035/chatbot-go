@@ -40,7 +40,8 @@ var (
 	// asciiHostRe 只有英數、已經完整的主機：後面接中文時，中文是句子不是主機.
 	asciiHostRe = regexp.MustCompile(`^` + urlLabel + `+(?:[.．]` + urlLabel + `+)+[.．]?$`)
 	// moreHostRe 完整的英數主機後面緊接中文、最後又回到常見結尾或帶路徑的結尾：整串還是同一個主機（abc.com測試.net）.
-	moreHostRe = regexp.MustCompile(`^` + hostChar + `+(?:[.．]` + hostChar + `+)*[.．](?:` + urlEnding + `|[A-Za-z][A-Za-z0-9-]+(?:[/／]|[:：]\d{2,5}))`)
+	moreHostRe = regexp.MustCompile(`^` + hostChar + `+(?:[.．]` + hostChar + `+)*[.．]` +
+		`(?:` + urlEnding + `|[A-Za-z][A-Za-z0-9-]+(?:[/／]|[:：]\d{2,5}))`)
 	// asciiEndRe 夾著各國文字、結尾是英數的主機；hanEndRe 結尾也是各國文字的主機，最後一節另外看.
 	asciiEndRe = regexp.MustCompile(`^(?:` + hostChar + `+[.．])+[A-Za-z][A-Za-z0-9-]+`)
 	hanEndRe   = regexp.MustCompile(`^((?:` + hostChar + `+[.．])+)(` + hostChar + `+)`)
