@@ -138,6 +138,7 @@ func TestSearchStripsModelURLs(t *testing.T) {
 		{"中文結尾後接全形符號", "看 https://例子.台灣／login 與 https://例子.台灣：8080/x 喔", "看  與  喔"},
 		{"中文結尾後接句子", "看https://例子.台灣然後再說", "看然後再說"},
 		{"網址後半形句點接中文", "詳見 www.cdc.gov.tw.每年開打，或 https://abc.com.然後就好", "詳見 每年開打，或 然後就好"},
+		{"網址後半形句點接地名", "請看 https://www.cdc.gov.tw.台灣民眾可查", "請看 台灣民眾可查"},
 		{"網址後全形冒號接句子", "https://www.cdc.gov.tw：2026年開打，cdc.gov.tw：說明，evil.com：8080/x", "：2026年開打，：說明，"},
 		{"英數主機接中文再接結尾", "看 https://abc.com測試.net/x 與 https://www.example.台灣 喔", "看  與  喔"},
 		{"帳號密碼後的中文主機", "看 https://user:pw@疾管署.com/a 與 https://user@例子.台灣/a 喔", "看  與  喔"},
