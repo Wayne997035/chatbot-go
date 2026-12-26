@@ -357,7 +357,7 @@ func TestPendingReplySupplementClash(t *testing.T) {
 		{"meal_told_not_to_record", "午餐吃了牛肉麵", runCard, prAnswer(intent.LogMeal, false, 1), "記第一個，別記"},
 		{"meal_picked_then_declined", "午餐吃了牛肉麵", runCard, prAnswer(intent.LogMeal, false, 1), "記第一個，不要"},
 		{"meal_asked_back", "午餐吃了牛肉麵", runCard, prAnswer(intent.LogMeal, false, 1), "記第一個？"},
-		{"workout_amount_cancelled", "我剛剛去跑步了", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，取消40分鐘"},
+		{"workout_amount_canceled", "我剛剛去跑步了", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，取消40分鐘"},
 		{"workout_told_not_to_record_yet", "我剛剛去跑步了", runCard, prAnswer(intent.LogWorkout, true, 2), "記運動，先別幫我記40分鐘"},
 		{"meal_next_week_mentioned", "午餐吃了牛肉麵", runCard, prAnswer(intent.LogMeal, false, 1), "記第一個，下週還要去吃牛排"},
 		{"meal_other_day_other_food", "午餐吃了牛肉麵", runCard, prAnswer(intent.LogMeal, true, 1), "記第一個，昨天也吃了牛排"},
