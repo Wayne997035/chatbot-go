@@ -97,12 +97,12 @@ func TestSearchRedactsQuestion(t *testing.T) {
 	c := &searchCompleter{answer: "好的。", sources: []ai.Source{goodSource}}
 	a, _ := searchAssistant(c)
 
-	a.Search(context.Background(), "U1", "寄到 SENTINEL-u@example.com，用 sk-SENTINEL-0000000000000000", 1)
+	a.Search(context.Background(), "U1", "寄到 SENTINEL-u@example.com，用 sk-SENTINEL-0000000000000000，U"+strings.Repeat("1", 32)+" 電話 0912345678 王小明", 1)
 
 	if len(c.reqs) != 1 {
 		t.Fatalf("calls = %d, want 1", len(c.reqs))
 	}
-	if want := "今天是 2026-11-02（台灣時間）。\n問題：寄到 [email]，用 ***"; c.reqs[0].Prompt != want {
+	if want := "今天是 2026-11-02（台灣時間）。\n問題：寄到 [email]，用 ***，U*** 電話 0912345678 王小明"; c.reqs[0].Prompt != want {
 		t.Errorf("Prompt = %q, want %q", c.reqs[0].Prompt, want)
 	}
 }
@@ -134,6 +134,13 @@ func TestSearchStripsModelURLs(t *testing.T) {
 		{"沒有協定的仿冒主機", "看 google.com-login.evil.zzz 與 www.gov.cn.evil.zzz 喔", "看  與  喔"},
 		{"中文主機的仿冒", "看 https://疾管署.com.evil.zzz 與 http://例子.台灣.evil.zzz/x 喔", "看  與  喔"},
 		{"中文夾在主機中間", "看 https://www.疾管署.com 與 www.例え.com/x 喔", "看  與  喔"},
+		{"四個字以上的中文主機", "看 https://www.衛生福利部.gov.tw、https://www.中華電信.com/x?y=1 與 https://mail.測試中文網.zzz/login 喔", "看 、 與  喔"},
+		{"中文結尾後接全形符號", "看 https://例子.台灣／login 與 https://例子.台灣：8080/x 喔", "看  與  喔"},
+		{"中文結尾後接句子", "看https://例子.台灣然後再說", "看然後再說"},
+		{"網址後半形句點接中文", "詳見 www.cdc.gov.tw.每年開打，或 https://abc.com.然後就好", "詳見 每年開打，或 然後就好"},
+		{"網址後全形冒號接句子", "https://www.cdc.gov.tw：2026年開打，cdc.gov.tw：說明，evil.com：8080/x", "：2026年開打，：說明，"},
+		{"英數主機接中文再接結尾", "看 https://abc.com測試.net/x 與 https://www.example.台灣 喔", "看  與  喔"},
+		{"帳號密碼後的中文主機", "看 https://user:pw@疾管署.com/a 喔", "看  喔"},
 		{"常見國碼的裸網域", "請到 evil.us 或 evil.to 查詢", "請到  或  查詢"},
 		{"照抄的標記", "十月開打。[[SEARCH]]", "十月開打。"},
 		{"只有 com 結尾", "請到 evil.com 查詢", "請到  查詢"},

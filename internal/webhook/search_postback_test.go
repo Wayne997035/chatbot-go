@@ -248,6 +248,9 @@ func TestSearchButtonOffered(t *testing.T) {
 		!regexp.MustCompile(`^ws1:[A-Za-z0-9_-]{22}$`).MatchString(data) {
 		t.Errorf("first button = %v", first)
 	}
+	if f.ai.calls != 0 {
+		t.Errorf("searches before the press = %d, want 0", f.ai.calls)
+	}
 	if strings.Contains(text, "[[SEARCH]]") || !f.mr.Exists(searchPendingKey) {
 		t.Errorf("text = %q, pending = %v", text, f.mr.Exists(searchPendingKey))
 	}
