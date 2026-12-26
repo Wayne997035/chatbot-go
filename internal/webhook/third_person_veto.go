@@ -90,6 +90,35 @@ func hasThirdPersonWord(s string) bool {
 	return false
 }
 
+// othersVerbs 各項目裡「自己做了」的動詞；「媽媽煮的」「老闆送的」不是在說誰吃的.
+var othersVerbs = map[string]string{
+	intent.LogMeal:    "吃喝",
+	intent.LogWorkout: "跑走做練练動动騎骑游打",
+}
+
+// othersDidIt [F1226-40] answer 是否在說 name 這件事是別人做的（「是我弟吃的」「不是我跑的」）：第三人詞或「不是我」後面緊接動詞.
+// 和那個人一起的（「跟我弟吃的」）不算.
+func othersDidIt(answer, name string) bool {
+	did := func(rest string) bool {
+		r, _ := utf8.DecodeRuneInString(strings.TrimPrefix(rest, "自己"))
+		return strings.ContainsRune(othersVerbs[name], r)
+	}
+	if _, rest, ok := strings.Cut(answer, "不是我"); ok && did(rest) {
+		return true
+	}
+	for _, w := range thirdPersonWords {
+		end := lastThirdPersonWordEnd(answer, w)
+		if end < 0 || !did(answer[end:]) {
+			continue
+		}
+		r, _ := utf8.DecodeLastRuneInString(strings.TrimRight(answer[:end-len(w)], "我的男女"))
+		if !strings.ContainsRune("跟和與与同陪", r) {
+			return true
+		}
+	}
+	return false
+}
+
 // selfSpeaking [F1208-32][F1208-37] rest（詞之後到 region 結尾）最後一個「我」是自述 → true；
 // 沒有「我」（「自己」不算，「我媽自己量」指媽），或「我」前一個字屬 selfObjectMarkers
 // （「朋友比我重」「沒我重」「不像我」是比較句）→ false.

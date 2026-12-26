@@ -86,14 +86,19 @@ func (h *WebhookHandler) saveAsk(ctx context.Context, userID, replyToken string,
 }
 
 // runPendingAnswer [F1225-80] 分類器判定這句在回答反問：依選到的項目數執行；一定會回覆.
+// [F1226-40] 說那是別人吃的、別人做的，分類器選了也當作都不要.
 func (h *WebhookHandler) runPendingAnswer(ctx context.Context, m *textMessage, d *intent.Decision) {
-	switch len(d.Pick) {
+	pick := d.Pick
+	if slices.ContainsFunc(pick, func(n int) bool { return n > 0 && othersDidIt(m.text, m.pending.candidate(n-1)) }) {
+		pick = nil
+	}
+	switch len(pick) {
 	case 0:
 		h.answerWithoutPick(ctx, m, d)
 	case 1:
-		h.runPicked(ctx, m, d.Pick[0]-1, d.Add)
+		h.runPicked(ctx, m, pick[0]-1, d.Add)
 	case 2:
-		h.runBothPicked(ctx, m, d.Pick, d.Add)
+		h.runBothPicked(ctx, m, pick, d.Add)
 	default:
 		h.replyOneAtATime(ctx, m)
 	}
