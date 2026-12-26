@@ -7,7 +7,7 @@
   var bootEl = document.getElementById("boot-status");
 
   // [F30-20] 告知內容版本：只有告知內容真的改了才換字串（換了所有人都會重看一次）.
-  var PRIVACY_VERSION = "2026-12-25";
+  var PRIVACY_VERSION = "2026-12-26";
   var CONSENT_KEY = "consentVersion";
   var THEME_KEY = "theme";
 

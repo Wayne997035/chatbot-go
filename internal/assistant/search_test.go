@@ -122,6 +122,9 @@ func TestSearchStripsModelURLs(t *testing.T) {
 		{"整行只有網址", "第一段。\nhttps://evil.example/a\n第二段。", "第一段。\n第二段。"},
 		{"原有空行保留", "第一段。\n\n第二段。", "第一段。\n\n第二段。"},
 		{"常見結尾的裸網域", "請到evil.com.tw查詢，或看 evil.xyz。", "請到查詢，或看 。"},
+		{"新的網域結尾", "請到 evil.icu、evil.store、evil.live、evil.click 或 evil.ru 查詢", "請到 、、、 或  查詢"},
+		{"中文主機加 com", "請看 https://疾管署.com/登入 與 https://例え.com然後再說", "請看 登入 與 然後再說"},
+		{"照抄的標記", "十月開打。[[SEARCH]]", "十月開打。"},
 		{"只有 com 結尾", "請到 evil.com 查詢", "請到  查詢"},
 		{"改變方向的字", "請看\u202eevil\u200f.com 喔", "請看 喔"},
 		{"網域帶埠", "請開 evil.example:8080 看", "請開  看"},
@@ -245,7 +248,7 @@ func TestSearchFailureIsFixedText(t *testing.T) {
 		{"回答不可用", "問題", "<lyrics>", 1},
 		{"清洗後沒有問題", " \n\x00 ", "回答。", 0},
 	}
-	want := SearchReply{Text: "上網查暫時失敗了，請晚一點再試。"}
+	want := SearchReply{Text: "上網查暫時失敗了，請晚一點把問題再問一次。"}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := &searchCompleter{answer: tt.answer, sources: []ai.Source{goodSource}}

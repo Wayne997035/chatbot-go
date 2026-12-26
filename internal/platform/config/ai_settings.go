@@ -151,7 +151,19 @@ func sanitizeAI(c *Config) {
 			*raw = "" // 全部被丟 = 自動排名
 		}
 	}
+	sanitizeSearch(a)
 	warnLegacyNVIDIAModel(a)
+}
+
+// sanitizeSearch 上網查的次數填錯、或打開了卻沒有 Claude 金鑰，都記一行 warn（不含值）：否則站主以為設定生效了.
+func sanitizeSearch(a *AIConfig) {
+	if _, reason := parseLimit(a.SearchMaxUses, minSearchUses, maxSearchUses); reason != "" {
+		slog.Warn("invalid AI setting, using default", "field", "ai.search_max_uses", "reason", reason)
+		a.SearchMaxUses = ""
+	}
+	if a.searchSwitch() && !a.SearchOn() {
+		slog.Warn("web search is turned on but stays off", "field", "ai.search_enabled", "reason", "no_claude_key")
+	}
 }
 
 // warnLegacyNVIDIAModel [F33-37] 決策 01af1a6f D-01：舊的單數 NVIDIA_MODEL 從來沒有程式讀過，

@@ -120,32 +120,27 @@ func testSearchConcurrentTake(t *testing.T, s *searchStore) {
 	}
 }
 
-// [F1227-34] 寫入時 Redis 掛掉走本機，恢復後仍取得到最新那一顆；取出時掛掉回錯誤；log 不帶使用者資料.
-func TestSearchStoreRedisDownFallsBack(t *testing.T) {
+// [F1227-34] 有設定 Redis 而寫不進去：沒存成、本機不留，恢復後那顆按鈕也查不到東西；log 不含使用者與問題.
+func TestSearchStoreRedisDown(t *testing.T) {
 	ctx := context.Background()
 	s, mr := newRedisSearchStore(t)
 	logs := captureDailyLog(t)
 
-	s.put(ctx, searchUser, searchNonceA, searchQ, searchNow)
 	mr.SetError("SENTINEL-down")
-	s.put(ctx, searchUser, searchNonceB, searchQ2, searchNow)
-	wantTake(ctx, t, s, searchUser, searchNonceB, searchNow, searchQ2, "taken while down")
-	if q, found, err := s.take(ctx, searchUser, searchNonceB, searchNow); err == nil || found || q != "" {
-		t.Errorf("redis down, no local item: take = %q, %v, %v; want error", q, found, err)
+	if s.put(ctx, searchUser, searchNonceA, searchQ, searchNow) {
+		t.Error("put = true while Redis is down, want false")
 	}
-
-	s.put(ctx, searchUser, searchNonceB, searchQ2, searchNow)
+	if q, found, err := s.take(ctx, searchUser, searchNonceA, searchNow); err == nil || found || q != "" {
+		t.Errorf("redis down: take = %q, %v, %v; want an error", q, found, err)
+	}
 	mr.SetError("")
-	wantTake(ctx, t, s, searchUser, searchNonceB, searchNow, searchQ2, "taken after recovery")
-	wantTake(ctx, t, s, searchUser, searchNonceB, searchNow, "", "second take after recovery")
-	wantTake(ctx, t, s, searchUser, searchNonceA, searchNow, "", "stale redis item after local take")
+	wantTake(ctx, t, s, searchUser, searchNonceA, searchNow, "", "nothing kept from the failed write")
 
-	mr.SetError("SENTINEL-down")
-	s.put(ctx, searchUser, searchNonceA, searchQ, searchNow)
-	mr.SetError("")
-	s.put(ctx, searchUser, searchNonceB, searchQ2, searchNow)
-	wantTake(ctx, t, s, searchUser, searchNonceA, searchNow, "", "local item replaced by redis write")
-	wantTake(ctx, t, s, searchUser, searchNonceB, searchNow, searchQ2, "redis item after local one")
+	if !s.put(ctx, searchUser, searchNonceB, searchQ2, searchNow) {
+		t.Error("put = false after recovery, want true")
+	}
+	wantTake(ctx, t, newSearchStore(s.rdb), searchUser, searchNonceB, searchNow, searchQ2, "taken by another process")
+	wantTake(ctx, t, s, searchUser, searchNonceB, searchNow, "", "already used in the other process")
 
 	out := logs.String()
 	if !strings.Contains(out, "WARN") {

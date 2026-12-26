@@ -28,14 +28,17 @@ const (
 // 固定句與歷史紀錄用字.
 const (
 	searchNoSourceReply = "這次沒有查到可以附來源的資料，換個說法再問我一次。"
-	searchFailedReply   = "上網查暫時失敗了，請晚一點再試。"
+	searchFailedReply   = "上網查暫時失敗了，請晚一點把問題再問一次。"
 	searchHistoryNote   = "（上一則是上網查的回覆）"
 )
 
 // urlLabel 網域的一節；urlTail 網址其餘的字. 全形英數和半形一樣會被當成網址看.
 const (
 	urlLabel = `[A-Za-z0-9\x{FF21}-\x{FF3A}\x{FF41}-\x{FF5A}\x{FF10}-\x{FF19}-]`
-	urlTail  = `[\x21-\x7E／．\x{FF21}-\x{FF3A}\x{FF41}-\x{FF5A}\x{FF10}-\x{FF19}]*`
+	// urlEnding 常見的網域結尾.
+	urlEnding = `(?i:com|net|org|edu|gov|info|biz|xyz|top|app|dev|shop|store|site|website|online|club|vip|link|click|live|life|icu|cyou|` +
+		`work|page|space|fun|pro|asia|cloud|today|buzz|io|co|cc|tv|me|ly|gg|ai|tw|cn|hk|jp|kr|sg|ru|uk|eu)\b`
+	urlTail = `[\x21-\x7E／．\x{FF21}-\x{FF3A}\x{FF41}-\x{FF5A}\x{FF10}-\x{FF19}]*`
 )
 
 // systemPromptSearch 上網查的系統指示.
@@ -50,10 +53,10 @@ var (
 	markdownLinkRe = regexp.MustCompile(`\[([^\[\]\n]*)\]\([\x21-\x27\x2A-\x7E](?:[^\s()]|\([^\s()]*\))*(?:\s+"[^"\n]*")?\)`)
 	// urlRe 文字裡會被點開的寫法：任何協定、www.、常見網域結尾、帶路徑／埠／查詢的網域、IP；到第一個空白或中文為止.
 	urlRe = regexp.MustCompile(`(?i:[a-z][a-z0-9+-]{1,20})[:：][/／]{2}` +
-		`(?:(?:[\p{Han}A-Za-z0-9-]+\.)+\p{Han}{2,3}(?:/[\p{Han}\x21-\x7E]*)?|` + urlTail + `)|` +
+		`(?:(?:[\p{Han}A-Za-z0-9-]+\.)+\p{Han}{2,3}(?:/[\p{Han}\x21-\x7E]*)?|(?:[\p{L}\p{N}-]+\.)+` + urlEnding + `(?:[/?#:]` + urlTail + `)?|` + urlTail + `)|` +
 		`(?:\b(?i:www)|[ｗＷ]{3})[.．]` + urlTail + `|` +
 		`(?:` + urlLabel + `+[.．])+` +
-		`(?i:com|net|org|edu|gov|info|biz|xyz|top|app|dev|shop|site|online|club|vip|link|io|co|cc|tv|me|tw|cn|hk|jp)\b` +
+		urlEnding +
 		`(?:[.]?[/／?#:：]` + urlTail + `)?|` +
 		`(?:` + urlLabel + `+[.．])+` +
 		`(?:[A-Za-z]{2,}|xn--[A-Za-z0-9-]+|[\x{FF41}-\x{FF5A}\x{FF21}-\x{FF3A}]{2,})[.]?(?:[/／]|[:：]\d{2,5}|\?\w+=|#\w)` + urlTail + `|` +
@@ -101,7 +104,7 @@ func (a *Assistant) Search(ctx context.Context, userID, question string, maxUses
 		return failed
 	}
 	answer, _, _ := finalize(res.Text)
-	answer = stripURLs(answer)
+	answer, _ = splitSearchMarker(stripURLs(answer)) // 網頁裡的標記被照抄時也拿掉.
 	sources := searchSources(search.Out.Sources)
 	slog.Info("assistant search answered", "searches", search.Out.Searches, "sources", len(sources),
 		"provider", res.Provider, "model", res.Model)

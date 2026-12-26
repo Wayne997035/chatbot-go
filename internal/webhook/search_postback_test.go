@@ -72,6 +72,7 @@ func (c *searchCompleter) Complete(ctx context.Context, req *ai.Request) ai.Resu
 // searchLine 假 LINE API 的控制與紀錄.
 type searchLine struct {
 	loading    []float64
+	slow       time.Duration // 「輸入中」多久才回
 	failReply  bool
 	beforeFail func()
 }
@@ -96,6 +97,7 @@ func newSearchLineAPI(t *testing.T) (*lineAPI, *searchLine) {
 		case "/loading":
 			seconds, _ := payload["loadingSeconds"].(float64)
 			ctl.loading = append(ctl.loading, seconds)
+			time.Sleep(ctl.slow)
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -265,6 +267,17 @@ func TestSearchNotOfferedForWeather(t *testing.T) {
 	f.wantNoSearchKeys(t)
 }
 
+// [F1227-34] 問題存不進 Redis：答案照送，不出按鈕、不附說明.
+func TestSearchNotOfferedWhenRedisIsDown(t *testing.T) {
+	f := newSearchFixture(t)
+	f.mr.SetError("SENTINEL-broken")
+	f.ask(searchQ)
+	text := f.text(t)
+	if !strings.Contains(text, "十月開打") || strings.Contains(text, searchNoteHead) || f.buttonData(t) != "" {
+		t.Errorf("reply = %q, button = %q; want the answer alone", text, f.buttonData(t))
+	}
+}
+
 // [F1227-33] 記錄又問的合併回覆不出按鈕、不附首次說明、不寫暫存.
 func TestSearchNotOfferedWhenCaptured(t *testing.T) {
 	f := newSearchFixture(t)
@@ -360,7 +373,7 @@ func TestSearchOwnerLimit(t *testing.T) {
 
 // [F1227-36] 全站上限；次數計不出來就不查，沒設定 Redis 用行程內計數.
 func TestSearchTotalLimit(t *testing.T) {
-	const failed = "上網查暫時失敗了，請晚一點再試。"
+	const failed = "上網查暫時失敗了，請晚一點把問題再問一次。"
 	tests := []struct {
 		name      string
 		arrange   func(t *testing.T, f *searchFixture)
@@ -450,7 +463,7 @@ func TestSearchNoTimeNotCharged(t *testing.T) {
 		wantCount string
 		want      string
 	}{
-		{"18 seconds left", 18 * time.Second, 0, "", "上網查暫時失敗了，請晚一點再試。"},
+		{"18 seconds left", 18 * time.Second, 0, "", "上網查暫時失敗了，請晚一點把問題再問一次。"},
 		{"55 seconds left", 55 * time.Second, 1, "1", searchFound},
 	}
 	for _, tt := range tests {
@@ -476,6 +489,24 @@ func TestSearchNoTimeNotCharged(t *testing.T) {
 				t.Errorf("search deadline = %v, want within (0, 45s]", f.ai.remaining)
 			}
 		})
+	}
+}
+
+// 「輸入中」很慢時，查詢的時限跟著縮短：查完還留得下回覆的時間.
+func TestSearchLeavesTimeToReply(t *testing.T) {
+	f := newSearchFixture(t)
+	data := f.offer(t)
+	f.line.slow = 600 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var left time.Duration
+	f.ai.onSearch = func() {
+		deadline, _ := ctx.Deadline()
+		left = time.Until(deadline) - f.ai.remaining
+	}
+	f.press(ctx, data)
+	if f.ai.calls != 1 || left < 3700*time.Millisecond {
+		t.Errorf("calls = %d, time left after the search = %v, want about 4s", f.ai.calls, left)
 	}
 }
 

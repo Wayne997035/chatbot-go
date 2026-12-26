@@ -29,9 +29,10 @@ const (
 	// searchLoadingSeconds 「輸入中」動畫秒數（LINE 限 5 的倍數，最多 60）.
 	searchLoadingSeconds = 50
 
-	searchDisabledMessage    = "上網查目前沒有開放。"
-	searchExpiredMessage     = "這個按鈕已經用過或過期了；剛按過的話請等一下結果，否則請再問一次。"
-	searchUnavailableMessage = "上網查暫時失敗了，請晚一點再試。"
+	searchDisabledMessage = "上網查目前沒有開放。"
+	searchExpiredMessage  = "這個按鈕已經用過或過期了；剛按過的話請等一下結果，否則請再問一次。"
+	// searchUnavailableMessage 按鈕按過就會消失，要重來只能把問題再問一次.
+	searchUnavailableMessage = "上網查暫時失敗了，請晚一點把問題再問一次。"
 	searchUserLimitMessage   = "今天的上網查已達 %d 次上限，明天再來喔！"
 	searchTotalLimitMessage  = "今天大家的上網查次數用完了，明天再試。"
 	searchNoticeMessage      = "上網查只會把你這一句問題送給 AI 供應商，每天最多 %d 次。"
@@ -42,7 +43,7 @@ type SearchConfig struct {
 	Enabled      bool
 	OwnerUserIDs []string
 	MaxUses      int
-	Redis        *redis.Client // 可為 nil（暫存只用本機）
+	Redis        *redis.Client // 可為 nil（暫存放本機）
 }
 
 // searchFeature 上網查的設定與暫存；功能關閉時仍建立，刪除資料才清得到先前留下的 key.
@@ -76,13 +77,13 @@ func (h *WebhookHandler) searchOpen() bool {
 	return h.search != nil && h.search.enabled && h.assistant != nil
 }
 
-// SearchWiring [F1227-41] 接線測試用：問答是否會出按鈕；開啟時另回一次查詢次數與站主人數.
-func (h *WebhookHandler) SearchWiring() (offer bool, maxUses, owners int) {
+// SearchWiring [F1227-41] 接線測試用：問答是否會出按鈕；開啟時另回一次查詢次數、站主人數與暫存有沒有接上 Redis.
+func (h *WebhookHandler) SearchWiring() (offer bool, maxUses, owners int, shared bool) {
 	offer = h.assistant.SearchOfferEnabled()
 	if !h.searchOpen() {
-		return offer, 0, 0
+		return offer, 0, 0, false
 	}
-	return offer, h.search.maxUses, len(h.search.owners)
+	return offer, h.search.maxUses, len(h.search.owners), h.search.store.rdb != nil
 }
 
 // searchUserLimit [F1227-36] 這位使用者的每日上限.
@@ -114,7 +115,9 @@ func (h *WebhookHandler) stashSearch(ctx context.Context, userID, question strin
 		slog.Warn("search button nonce", "error", redact.Error(err))
 		return ""
 	}
-	h.search.store.put(ctx, userID, nonce, question, h.dailyNow())
+	if !h.search.store.put(ctx, userID, nonce, question, h.dailyNow()) {
+		return ""
+	}
 	return nonce
 }
 
@@ -172,8 +175,7 @@ func (h *WebhookHandler) handleSearchPostback(ctx context.Context, event *models
 		_ = h.line.ReplyText(ctx, replyToken, searchExpiredMessage)
 		return
 	}
-	timeout, ok := ai.StageTimeout(ctx, searchCallTimeout, 0)
-	if !ok || timeout < searchMinRemaining {
+	if left, ok := ai.StageTimeout(ctx, searchCallTimeout, 0); !ok || left < searchMinRemaining {
 		_ = h.line.ReplyText(ctx, replyToken, searchUnavailableMessage)
 		return
 	}
@@ -181,7 +183,7 @@ func (h *WebhookHandler) handleSearchPostback(ctx context.Context, event *models
 		_ = h.line.ReplyText(ctx, replyToken, refusal)
 		return
 	}
-	h.runSearch(ctx, userID, replyToken, question, timeout)
+	h.runSearch(ctx, userID, replyToken, question)
 }
 
 // chargeSearch [F1227-36] 記一次查詢次數；可以查回空字串，否則回要送給使用者的固定句.
@@ -223,10 +225,12 @@ func (h *WebhookHandler) underSearchLimit(ctx context.Context, kind, userID stri
 }
 
 // runSearch [F1227-40] 查一次，結果只當文字送出：不附按鈕、不寫任何資料.
-func (h *WebhookHandler) runSearch(ctx context.Context, userID, replyToken, question string, timeout time.Duration) {
+func (h *WebhookHandler) runSearch(ctx context.Context, userID, replyToken, question string) {
 	if err := h.line.StartLoading(ctx, userID, searchLoadingSeconds); err != nil {
 		slog.Debug("start loading animation", "error", err)
 	}
+	// 「輸入中」可能很慢：送出之後才算剩下的時間，查完仍來得及回覆.
+	timeout, _ := ai.StageTimeout(ctx, searchCallTimeout, 0)
 	sctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	reply := h.assistant.Search(sctx, userID, question, h.search.maxUses)

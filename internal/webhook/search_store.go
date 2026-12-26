@@ -51,7 +51,7 @@ type pendingSearch struct {
 	data  searchData
 }
 
-// searchStore [F1227-34] 待查問題（每人一份）與首次說明旗標；Redis 不可用時退到本機.
+// searchStore [F1227-34] 待查問題（每人一份）與首次說明旗標；沒有設定 Redis 才放本機.
 type searchStore struct {
 	rdb *redis.Client
 	// mu 讓本機的「讀到再刪除」成為一步.
@@ -69,23 +69,21 @@ func newSearchStore(rdb *redis.Client) *searchStore {
 	}
 }
 
-// put [F1227-34] 存下待查問題，蓋掉該使用者的舊項；Redis 寫失敗改存本機.
-// question 由呼叫端先清洗.
-func (s *searchStore) put(ctx context.Context, userID, nonce, question string, now time.Time) {
+// put [F1227-34] 存下待查問題，蓋掉該使用者的舊項；沒存成回 false. question 由呼叫端先清洗.
+// 有設定 Redis 就只存 Redis：另外在本機留一份的話，兩台同時在跑時同一顆按鈕查得到兩次，刪除資料也清不到別台的那份.
+func (s *searchStore) put(ctx context.Context, userID, nonce, question string, now time.Time) bool {
 	item := pendingSearch{nonce: nonce, data: searchData{Question: question, ExpiresAt: now.Add(searchPendingTTL)}}
 	if s.rdb != nil {
-		err := s.putRedis(ctx, userID, item)
-		if err == nil {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			s.pending.Delete(userID)
-			return
+		if err := s.putRedis(ctx, userID, item); err != nil {
+			slog.Warn("pending search write failed, no search button", "error", redact.Error(err))
+			return false
 		}
-		slog.Warn("pending search write failed", "error", redact.Error(err))
+		return true
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pending.Set(userID, item)
+	return true
 }
 
 // putRedis [F1227-34] DEL + HSET + EXPIRE 在同一個 MULTI/EXEC 內.
@@ -108,19 +106,18 @@ func (s *searchStore) putRedis(ctx context.Context, userID string, item pendingS
 	return nil
 }
 
-// take [F1227-34] 原子取出並刪除；找不到、過期、nonce 不符回 found=false；Redis 出錯且本機沒有才回 err.
-// 本機有項代表上次 Redis 寫失敗，它比 Redis 的新，所以先看本機.
+// take [F1227-34] 原子取出並刪除；找不到、過期、nonce 不符回 found=false；Redis 出錯回 err.
 func (s *searchStore) take(ctx context.Context, userID, nonce string, now time.Time) (question string, found bool, err error) {
 	if userID == "" || !recordedit.ValidNonce(nonce) {
 		return "", false, nil
 	}
-	data, ok := s.takeLocal(userID, nonce)
-	if ok {
-		s.dropRedis(ctx, userID)
+	var data searchData
+	if s.rdb == nil {
+		data, found = s.takeLocal(userID, nonce)
 	} else {
-		data, ok, err = s.takeRedis(ctx, userID, nonce)
+		data, found, err = s.takeRedis(ctx, userID, nonce)
 	}
-	if err != nil || !ok || !now.Before(data.ExpiresAt) {
+	if err != nil || !found || !now.Before(data.ExpiresAt) {
 		return "", false, err
 	}
 	return data.Question, true, nil
@@ -138,11 +135,8 @@ func (s *searchStore) takeLocal(userID, nonce string) (searchData, bool) {
 	return item.data, true
 }
 
-// takeRedis [F1227-34] 以 searchTakeScript 取出；rdb 為 nil 視為找不到.
+// takeRedis [F1227-34] 以 searchTakeScript 取出.
 func (s *searchStore) takeRedis(ctx context.Context, userID, nonce string) (searchData, bool, error) {
-	if s.rdb == nil {
-		return searchData{}, false, nil
-	}
 	rctx, cancel := context.WithTimeout(ctx, dailyLimiterTimeout)
 	defer cancel()
 	res, err := searchTakeScript.Run(rctx, s.rdb, []string{searchPendingPrefix + userID}, nonce).Text()
@@ -157,18 +151,6 @@ func (s *searchStore) takeRedis(ctx context.Context, userID, nonce string) (sear
 		return searchData{}, false, fmt.Errorf("decode pending search: %w", err)
 	}
 	return data, true, nil
-}
-
-// dropRedis [F1227-34] 本機項消耗後，盡力刪掉 Redis 上殘留的舊項.
-func (s *searchStore) dropRedis(ctx context.Context, userID string) {
-	if s.rdb == nil {
-		return
-	}
-	rctx, cancel := context.WithTimeout(ctx, dailyLimiterTimeout)
-	defer cancel()
-	if err := s.rdb.Del(rctx, searchPendingPrefix+userID).Err(); err != nil {
-		slog.Warn("pending search delete failed", "error", redact.Error(err))
-	}
 }
 
 // firstTime [F1227-38] 該使用者 30 天內第一次回 true；Redis 出錯回 true.

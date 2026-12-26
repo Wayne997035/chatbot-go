@@ -137,8 +137,10 @@ const (
 )
 
 // SearchOn [F1227-12] 上網查是否開啟：開關是 true（不分大小寫）且有 Claude 金鑰.
-func (c *AIConfig) SearchOn() bool {
-	return strings.EqualFold(strings.TrimSpace(c.SearchEnabled), "true") && c.AnthropicAPIKey != ""
+func (c *AIConfig) SearchOn() bool { return c.searchSwitch() && c.AnthropicAPIKey != "" }
+
+func (c *AIConfig) searchSwitch() bool {
+	return strings.EqualFold(strings.TrimSpace(c.SearchEnabled), "true")
 }
 
 // SearchUses [F1227-16] 一次回答最多查詢次數；空、非整數、超出範圍一律用預設.

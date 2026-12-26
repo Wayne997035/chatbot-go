@@ -3,8 +3,14 @@ package app
 import (
 	"chatbot-go/internal/ai"
 	"chatbot-go/internal/platform/config"
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/redis/go-redis/v9"
 )
 
 // [F1227-41] 開關為 true 且有金鑰才有供應商與按鈕；其他組合一律關閉.
@@ -39,14 +45,33 @@ func TestSearchWiring(t *testing.T) {
 			if got := slices.Contains(router.Configured(), ai.ProviderClaudeSearch); got != tc.wantProvider {
 				t.Errorf("claude-search configured = %v, want %v", got, tc.wantProvider)
 			}
-			a, err := build(&config.Config{AI: tc.ai}, unreachableDB(t), nil)
+			a, err := build(&config.Config{AI: tc.ai}, unreachableDB(t), redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"}))
 			if err != nil {
 				t.Fatal(err)
 			}
-			offer, uses, n := a.webhook.SearchWiring()
+			offer, uses, n, shared := a.webhook.SearchWiring()
+			if shared != tc.wantOffer {
+				t.Errorf("pending questions in Redis = %v, want %v", shared, tc.wantOffer)
+			}
 			if offer != tc.wantOffer || uses != tc.wantUses || n != tc.wantOwners {
 				t.Errorf("SearchWiring = (%v, %d, %d), want (%v, %d, %d)", offer, uses, n, tc.wantOffer, tc.wantUses, tc.wantOwners)
 			}
 		})
+	}
+}
+
+// 告知頁寫的次數要等於設定實際生效的每人上限.
+func TestConsentLimitWiring(t *testing.T) {
+	a, err := build(&config.Config{
+		LIFF:   config.LIFFConfig{ID: "1234567890-AbCdEfGh", ChannelID: "1234567890"},
+		Limits: config.LimitsConfig{SearchDaily: "7"},
+	}, unreachableDB(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	a.echo.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/liff", http.NoBody))
+	if want := "每人每天最多 7 次。"; rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("/liff = %d, the notice must say %q", rec.Code, want)
 	}
 }

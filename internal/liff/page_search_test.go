@@ -5,20 +5,19 @@ import (
 	"testing"
 )
 
-// [F1227-10] 告知第 4 點要說明上網查，且放在「對象與方式」之後、同一份清單內.
+// [F1227-10] 告知第 4 點要說明上網查；放在「對象與方式」前面，AI 供應商名單才會緊接在說「下列 AI 供應商」的那一條下面.
 func TestConsentMentionsWebSearch(t *testing.T) {
-	const item = "<li>上網查：你按下「上網查這題」時，只把那一句問題送給 AI 供應商，由它查詢網路後回答；每人每天最多 20 次。</li>"
-	body := renderPage(t)
-	_, rest, ok := strings.Cut(body, "<li>對象與方式：")
+	const item = "<li>上網查：你按下「上網查這題」時，只把那一句問題送給 AI 供應商（Claude），由它查詢網路後回答；每人每天最多 20 次。</li>"
+	before, after, ok := strings.Cut(renderPage(t), "<li>對象與方式：")
 	if !ok {
 		t.Fatal("「對象與方式」item missing from page")
 	}
-	list, _, ok := strings.Cut(rest, "</ul>")
-	if !ok {
-		t.Fatal("list after 「對象與方式」 is not closed")
-	}
-	if !strings.Contains(list, item) {
+	if list := before[strings.LastIndex(before, "<ul>"):]; !strings.Contains(list, item) {
 		t.Errorf("section 4 list does not mention web search, got: %q", list)
+	}
+	rest, _, _ := strings.Cut(after, `<div class="providers"`)
+	if strings.Count(rest, "</li>") != 1 {
+		t.Errorf("the provider list must follow 「對象與方式」 directly, got between them: %q", rest)
 	}
 }
 
@@ -28,7 +27,7 @@ func TestPrivacyVersionBumped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read app.js: %v", err)
 	}
-	const want = `var PRIVACY_VERSION = "2026-12-25";`
+	const want = `var PRIVACY_VERSION = "2026-12-26";`
 	if !strings.Contains(string(js), want) {
 		t.Errorf("app.js must declare %s", want)
 	}

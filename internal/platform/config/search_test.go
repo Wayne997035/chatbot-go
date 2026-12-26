@@ -132,6 +132,36 @@ func TestSearchSettingsSanitized(t *testing.T) {
 		}
 	})
 
+	t.Run("a setting that does not take effect is named once", func(t *testing.T) {
+		for _, tt := range []struct {
+			name string
+			ai   AIConfig
+			want string
+		}{
+			{"uses out of range", AIConfig{SearchMaxUses: "10"}, "field=ai.search_max_uses reason=out_of_range"},
+			{"uses not a number", AIConfig{SearchMaxUses: "SENTINEL"}, "field=ai.search_max_uses reason=not_integer"},
+			{"switched on without a key", AIConfig{SearchEnabled: "true"}, "field=ai.search_enabled reason=no_claude_key"},
+			{"on with a key", AIConfig{SearchEnabled: "true", AnthropicAPIKey: "SENTINEL", SearchMaxUses: "3"}, ""},
+			{"off", AIConfig{SearchEnabled: "false"}, ""},
+		} {
+			logs := captureLogs(t)
+			c := &Config{AI: tt.ai}
+			sanitizeAI(c)
+			var got []string
+			for _, line := range strings.Split(logs.String(), "\n") {
+				if strings.Contains(line, "ai.search_") {
+					got = append(got, line)
+				}
+			}
+			if want := min(len(tt.want), 1); len(got) != want || want == 1 && !strings.Contains(got[0], tt.want) {
+				t.Errorf("%s: log = %q, want one line with %q", tt.name, got, tt.want)
+			}
+			if strings.Contains(logs.String(), "SENTINEL") {
+				t.Errorf("%s: log leaks the value: %s", tt.name, logs)
+			}
+		}
+	})
+
 	t.Run("owner list logs counts only", func(t *testing.T) {
 		logs := captureLogs(t)
 		shaped := "U" + strings.Repeat("1", 32)

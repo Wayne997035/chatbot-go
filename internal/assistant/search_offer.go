@@ -2,8 +2,13 @@ package assistant
 
 import "regexp"
 
-// searchMarkerRe [F1227-30] 上網查標記：完整、缺右括號、單括號、任意大小寫，以及結尾截斷到 [[S 以上.
-var searchMarkerRe = regexp.MustCompile(`(?i)\[\[\s*SEARCH\s*\]{0,2}|\[\s*SEARCH\s*\]|\[\[\s*S(?:E(?:A(?:R(?:C)?)?)?)?\s*$`)
+// searchMarkerRe [F1227-30] 上網查標記：完整、缺右括號、單括號、全形括號、帶關鍵字（[[SEARCH：流感]]）、任意大小寫，
+// 以及結尾截斷到 [[S 以上；外面包的反引號一起拿掉.
+var searchMarkerRe = regexp.MustCompile("(?i)`?(?:" +
+	`[\[［【]{2}\s*SEARCH(?:\s*[:：][^\]］】\n]*)?\s*[\]］】]{0,2}|` +
+	`[\[［【]\s*SEARCH(?:\s*[:：][^\]］】\n]*)?\s*(?:[\]］】]{1,2}|$)|` +
+	`[\[［【]{2}\s*S(?:E(?:A(?:R(?:C)?)?)?)?\s*$` +
+	")`?")
 
 // systemPromptSearchOffer [F1227-31] 開啟上網查按鈕時的 System 後綴（接在最後；NEVER 改 systemPrompt 字面）.
 const systemPromptSearchOffer = "\n" + `13. 你自己沒有辦法上網。只有當問題需要近期的或外部的事實（例如今年的時程、最新公告、價格、活動、新聞、營業資訊），而且你沒有把握時，` +

@@ -40,6 +40,8 @@ type pageData struct {
 	AIProviders []string
 	// SearchDaily 告知寫的上網查每人每日次數.
 	SearchDaily int64
+	// SearchProvider 上網查那一句問題只送給哪一家.
+	SearchProvider string
 }
 
 // defaultSearchDaily 沒有設定時的上網查每人每日次數；和 webhook 的預設上限相同.
@@ -81,7 +83,7 @@ func Page(liffID string, opts ...PageOption) (page, static echo.HandlerFunc, err
 	if err != nil {
 		return nil, nil, err
 	}
-	data := &pageData{LIFFID: liffID, SearchDaily: defaultSearchDaily}
+	data := &pageData{LIFFID: liffID, SearchDaily: defaultSearchDaily, SearchProvider: providerNames[ai.ProviderClaudeSearch]}
 	for _, opt := range opts {
 		opt(data)
 	}
