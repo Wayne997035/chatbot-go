@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"time"
 
@@ -68,7 +69,12 @@ func (c *claudeSearch) Call(ctx context.Context, model string, req *Request) (st
 	if req.Search == nil || req.Search.MaxUses <= 0 { // [F1227-05]
 		return "", errNoSearchOptions
 	}
-	msg, err := c.client.Beta.Messages.New(ctx, searchParams(model, req))
+	params := searchParams(model, req)
+	msg, err := c.client.Beta.Messages.New(ctx, params)
+	if countryRejected(err) {
+		params.Tools[0].OfWebSearchTool20250305.UserLocation.Country = param.Opt[string]{}
+		msg, err = c.client.Beta.Messages.New(ctx, params)
+	}
 	if err != nil {
 		return "", toAPIError(err)
 	}
@@ -82,6 +88,14 @@ func (c *claudeSearch) Call(ctx context.Context, model string, req *Request) (st
 	}
 	req.Search.Out = SearchOutcome{Sources: sources, Searches: int(msg.Usage.ServerToolUse.WebSearchRequests)}
 	return text, nil
+}
+
+// countryRejected [F1227-05] 國家代碼不在搜尋工具的支援清單時整個請求回 400，而清單沒有公開
+// （https://github.com/anthropics/anthropic-sdk-python/issues/995）：呼叫端拿掉國家、只留時區再送一次.
+func countryRejected(err error) bool {
+	var apiErr *APIError
+	return errors.As(toAPIError(err), &apiErr) && apiErr.Status == http.StatusBadRequest &&
+		strings.Contains(strings.ToLower(apiErr.Message), "country code")
 }
 
 // searchParams [F1227-01] 組出請求：只有一個 web_search 工具，不帶圖片、effort 與 fallback.

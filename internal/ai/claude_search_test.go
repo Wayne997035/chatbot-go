@@ -258,12 +258,57 @@ func TestClaudeSearchFailures(t *testing.T) {
 			if tt.req.Search != nil && !reflect.DeepEqual(tt.req.Search.Out, SearchOutcome{}) {
 				t.Errorf("out = %+v, want empty", tt.req.Search.Out)
 			}
-			if tt.unsent && c.calls.Load() != 0 {
-				t.Errorf("sent %d requests", c.calls.Load())
+			want := int32(1) // 失敗不重送.
+			if tt.unsent {
+				want = 0
+			}
+			if c.calls.Load() != want {
+				t.Errorf("sent %d requests, want %d", c.calls.Load(), want)
 			}
 		})
 	}
 	if NewClaudeSearch("", "") != nil {
 		t.Error("no key means no provider")
+	}
+}
+
+// [F1227-05] 國家代碼不被支援時拿掉國家再送一次，只送一次；其他 400 不重送.
+func TestClaudeSearchCountryRejected(t *testing.T) {
+	const rejected = `{"type":"error","error":{"type":"invalid_request_error","message":"tools.0.web_search_20250305: Country code TW is not supported."}}`
+	tests := []struct {
+		name   string
+		second func(http.ResponseWriter, *http.Request)
+		text   string
+		status int
+	}{
+		{name: "works without the country", second: replyJSON(http.StatusOK, searchJSON("end_turn", citedBlocks)), text: "根據資料，第一點。第二點。"},
+		{name: "still rejected", second: replyJSON(http.StatusBadRequest, rejected), status: http.StatusBadRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var sent int
+			p, c := fakeSearch(t, func(w http.ResponseWriter, r *http.Request) {
+				if sent++; sent == 1 {
+					replyJSON(http.StatusBadRequest, rejected)(w, r)
+					return
+				}
+				tt.second(w, r)
+			})
+
+			text, err := p.Call(context.Background(), DefaultClaudeSearchModel, searchRequest(3))
+			var apiErr *APIError
+			if errors.As(err, &apiErr) != (tt.status != 0) || (apiErr != nil && apiErr.Status != tt.status) || text != tt.text {
+				t.Fatalf("text=%q err=%v", text, err)
+			}
+			if c.calls.Load() != 2 {
+				t.Errorf("calls = %d, want 2", c.calls.Load())
+			}
+			tools, _ := c.body["tools"].([]any)
+			tool, _ := tools[0].(map[string]any)
+			want := map[string]any{"type": "approximate", "timezone": "Asia/Taipei"}
+			if !reflect.DeepEqual(tool["user_location"], want) || tool["max_uses"] != float64(3) {
+				t.Errorf("second request tool = %v", tool)
+			}
+		})
 	}
 }
