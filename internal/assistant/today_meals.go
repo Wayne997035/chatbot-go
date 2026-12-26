@@ -64,20 +64,42 @@ func todayMealLines(meals []*meal.Meal, maxItems int) []string {
 	return lines
 }
 
-// todayMealLine 例：第 1 餐 早餐 08:00：蛋餅 250 大卡、豆漿 80 大卡（合計 330 大卡）.
-func todayMealLine(n int, m *meal.Meal, maxItems int) string {
+// todayMealTag [F1225-10] 第幾餐、餐別、時間，例：第 2 餐 午餐 12:00；餐別不合法時用用餐時間推.
+// 問答的分餐區塊與改紀錄規劃器的編號表共用.
+func todayMealTag(n int, m *meal.Meal) string {
 	mealType := nutrition.MealType(m.MealType)
 	if !mealType.Valid() {
 		mealType = nutrition.MealTypeAt(m.EatenAt)
 	}
+	return fmt.Sprintf("第 %d 餐 %s %s", n, mealType.LabelAt(m.EatenAt), m.EatenAt.In(nutrition.Taipei).Format("15:04"))
+}
+
+// todayMealTags [F1225-11] 紀錄 ID → 今天第幾餐；用 userID 本人 since 之後的全部餐點編號（截斷前），ID 為空的照樣佔號但不列.
+func todayMealTags(meals []meal.Meal, userID string, since time.Time) map[string]string {
+	var own []meal.Meal
+	for i := range meals {
+		if meals[i].UserID == userID {
+			own = append(own, meals[i])
+		}
+	}
+	tags := map[string]string{}
+	for i, m := range mealsSince(own, since) {
+		if m.ID != "" {
+			tags[m.ID] = todayMealTag(i+1, m)
+		}
+	}
+	return tags
+}
+
+// todayMealLine 例：第 1 餐 早餐 08:00：蛋餅 250 大卡、豆漿 80 大卡（合計 330 大卡）.
+func todayMealLine(n int, m *meal.Meal, maxItems int) string {
 	items := itemDescs(m)
 	var more string
 	if maxItems > 0 && len(items) > maxItems {
 		more = fmt.Sprintf("等 %d 項", len(items))
 		items = items[:maxItems]
 	}
-	line := fmt.Sprintf("第 %d 餐 %s %s：%s%s", n, mealType.LabelAt(m.EatenAt),
-		m.EatenAt.In(nutrition.Taipei).Format("15:04"), strings.Join(items, "、"), more)
+	line := fmt.Sprintf("%s：%s%s", todayMealTag(n, m), strings.Join(items, "、"), more)
 	if m.Total.Calories > 0 {
 		line += fmt.Sprintf("（合計 %.0f 大卡）", m.Total.Calories)
 	}

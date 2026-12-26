@@ -8,7 +8,8 @@ import (
 	weatherstore "chatbot-go/internal/storage/database/weather"
 )
 
-func TestFormatSingleForecast(t *testing.T) {
+// [F1225-47] 測試名對上 formatOne.
+func TestFormatOne(t *testing.T) {
 	forecast := &weatherstore.WeatherForecast{
 		City:     "台北市",
 		District: "信義區",
@@ -67,7 +68,8 @@ func TestFormatForecasts_Multiple(t *testing.T) {
 	}
 }
 
-func TestFormatSingleForecast_EmptyValue(t *testing.T) {
+// [F1225-47] 空值欄位.
+func TestFormatOne_EmptyValue(t *testing.T) {
 	forecast := &weatherstore.WeatherForecast{
 		City:     "台北市",
 		District: "信義區",

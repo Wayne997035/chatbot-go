@@ -128,7 +128,7 @@ func TestDayClarifyUserTypesInstead(t *testing.T) {
 			if len(f.workouts.Items) != 1 || taipeiDay(&f.workouts.Items[0]) != c.day {
 				t.Fatalf("workouts = %+v, want 1 workout on %s", f.workouts.Items, c.day)
 			}
-			if text, _ := lastMessage(t, f.api)["text"].(string); len(f.api.replies) != before+1 || text == "是哪一天？" {
+			if text, _ := lastMessage(t, f.api)["text"].(string); len(f.api.replies) != before+1 || prUnquoted(text) == "是哪一天？" {
 				t.Errorf("replies = %d (before %d), want exactly one more and no second card", len(f.api.replies), before)
 			}
 			if f.cls.count() != 0 {
@@ -215,7 +215,7 @@ func TestDayClarifyBadFormatHint(t *testing.T) {
 	if len(f.workouts.Items) != 0 {
 		t.Fatalf("workouts = %+v, want 0 before a day is picked", f.workouts.Items)
 	}
-	if text, _ := lastMessage(t, f.api)["text"].(string); text != "是哪一天？日期請寫成 12/10 這樣" {
+	if text, _ := lastMessage(t, f.api)["text"].(string); text != "「12-10 跑步30分鐘」是哪一天？日期請寫成 12/10 這樣" {
 		t.Fatalf("card text = %q, want the bad-format hint", text)
 	}
 	if texts := quickReplyTexts(t, f.api); len(texts) != 13 || texts[0] != "12/14" || texts[12] != "取消" {
@@ -242,7 +242,7 @@ func TestDayClarifyBareDayNumberHint(t *testing.T) {
 	if len(f.workouts.Items) != 0 {
 		t.Fatalf("workouts = %+v, want 0 before a day is picked", f.workouts.Items)
 	}
-	if text, _ := lastMessage(t, f.api)["text"].(string); text != "是哪一天？" {
+	if text, _ := lastMessage(t, f.api)["text"].(string); text != "「10號跑步30分鐘」是哪一天？" {
 		t.Fatalf("card text = %q, want the plain question (no bad-format hint)", text)
 	}
 	if texts := quickReplyTexts(t, f.api); len(texts) == 0 || texts[0] != "12/13" {
@@ -263,7 +263,7 @@ func dayCardCount(api *lineAPI) int {
 			continue
 		}
 		m, _ := msgs[0].(map[string]any)
-		if text, _ := m["text"].(string); strings.HasPrefix(text, dayClarifyPrompt) {
+		if text, _ := m["text"].(string); strings.HasPrefix(prUnquoted(text), dayClarifyPrompt) {
 			n++
 		}
 	}
@@ -275,6 +275,94 @@ func lastReplyText(t *testing.T, api *lineAPI) string {
 	t.Helper()
 	text, _ := lastMessage(t, api)["text"].(string)
 	return text
+}
+
+// TestDayClarifyJoinDropsPlans 接回日期時切掉「明天…」那段；前段記不起來，或後段另有過去的日子，就照整句接.
+func TestDayClarifyJoinDropsPlans(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, nutrition.Taipei)
+	for _, tt := range []struct{ intent, text, want string }{
+		{intent.LogWorkout, "上週跑步30分鐘 明天跑步1小時", "12/12 跑步30分鐘"},
+		{intent.LogWorkout, "前幾天跑步30分鐘，明天休息", "12/12 跑步30分鐘"},
+		{intent.LogWorkout, "上週跑步30分鐘 明天跑步1小時（補充：應該是40分鐘）", "12/12 跑步30分鐘（補充：應該是40分鐘）"},
+		{intent.LogWorkout, "前幾天 明天要比賽 跑步30分鐘", "12/12 要比賽 跑步30分鐘"},
+		{intent.LogWorkout, "明天跑步 前幾天 30分鐘", "12/12 跑步 30分鐘"},
+		{intent.LogWorkout, "上週跑步30分鐘 明天休息 前幾天跑步1小時", ""},
+		{intent.LogWorkout, "上週跑步30分鐘 明早要出差所以晚上先游泳500公尺", ""},
+		{intent.LogWorkout, "前幾天跑步30分鐘 為了明天比賽又做深蹲60公斤5下", ""},
+		{intent.LogWorkout, "上週跑步30分鐘 怕明天下雨", "12/12 跑步30分鐘 怕"},
+		{intent.LogWorkout, "前幾天跑步，明天跑30分鐘", "12/12 跑步"},
+		{intent.LogWorkout, "上週有重訓 明天深蹲60公斤 5下 3組", "12/12 有重訓"},
+		{intent.LogMeal, "前幾天午餐吃了雞腿飯 怕明天胖 晚餐只吃了沙拉", ""},
+		{intent.LogMeal, "前幾天午餐吃了雞腿飯 晚餐因為明天健檢只喝了粥", ""},
+		{intent.LogWorkout, "前幾天跑步30分鐘 明天要比賽 還游了泳", ""},
+		{intent.LogWorkout, "前幾天有空，明天跑步，跑30分鐘", ""},
+		{intent.LogWorkout, "前幾天跑步30分鐘 明天要比賽 還打太極1小時", ""},
+		{intent.LogWorkout, "上週跑步30分鐘 明天跑步 1小時", "12/12 跑步30分鐘"},
+		{intent.LogMeal, "前幾天午餐吃了雞腿飯 明天要量體重 還有一杯珍奶", ""},
+		{intent.LogMeal, "前幾天晚餐吃了火鍋 明天要量體重所以只配了一杯拿鐵", ""},
+		{intent.LogMeal, "前幾天午餐吃了雞腿飯 明天要減肥了晚上只有一顆蘋果", ""},
+		{intent.LogMeal, "前幾天午餐吃了雞腿飯 明天要量體重還有一杯珍奶", ""},
+		{intent.LogMeal, "前幾天午餐吃了雞腿飯 明天要量體重只喝一杯拿鐵", ""},
+		{intent.LogMeal, "前幾天午餐吃了雞腿飯 明天要減肥了晚上一顆蘋果", ""},
+		{intent.LogWorkout, "前幾天跑步30分鐘明天跑步1小時", ""},
+		{intent.LogMeal, "前幾天晚餐吃了火鍋，明天要減肥了", "12/12 晚餐吃了火鍋"},
+		{intent.LogMeal, "前幾天 明天要出國 午餐吃牛肉麵", "12/12 要出國 午餐吃牛肉麵"},
+		{intent.LogMeal, "前幾天午餐吃雞腿飯 明天吃牛肉麵", "12/12 午餐吃雞腿飯"},
+		{intent.LogMeal, "前幾天午餐 明天吃牛肉麵", "12/12 午餐"},
+	} {
+		if got, ok := joinClarifiedDate(tt.intent, tt.text, "12/12", now); got != tt.want || ok != (tt.want != "") {
+			t.Errorf("join(%q) = %q %v, want %q", tt.text, got, ok, tt.want)
+		}
+	}
+
+	for _, text := range []string{"前幾天跑步30分鐘 明天跑步1小時", "上週跑步30分鐘 明天跑步1小時", "上週跑步30分鐘 下週跑步1小時", "前幾天跑步30分鐘 明早跑1小時"} {
+		t.Run(text, func(t *testing.T) {
+			f := newAiT3eFix(t, aiT3eHigh(intent.LogWorkout))
+			f.now = now
+			f.say(t, text)
+			if dayCardCount(f.api) != 1 {
+				t.Fatalf("premise: want one card, reply %q", lastReplyText(t, f.api))
+			}
+			f.tapButton("12/12")
+			if len(f.workouts.Items) != 1 || taipeiDay(&f.workouts.Items[0]) != "2026-12-12" || int(f.workouts.Items[0].DurationMin) != 30 {
+				t.Errorf("workouts = %+v, want one 30-minute workout on 12/12", f.workouts.Items)
+			}
+		})
+	}
+}
+
+// TestMealTomorrowPartIsPlan 「明早、明晚」和「明天」一樣是還沒吃；人名與店名裡的「明」不算.
+func TestMealTomorrowPartIsPlan(t *testing.T) {
+	for text, want := range map[string]int{
+		"明早吃蛋餅": 0, "所以明早吃蛋餅": 0, "晚餐吃沙拉 明早吃蛋餅": 0, "晚餐吃了沙拉 明早吃蛋餅": 1, "昨天聰明早午餐吃蛋餅": 1, "跟小明晚餐吃火鍋": 1,
+	} {
+		f := newAiT3eFix(t, aiT3eHigh(intent.LogMeal))
+		f.now = time.Date(2026, 12, 14, 12, 0, 0, 0, nutrition.Taipei)
+		f.say(t, text)
+		if got := len(f.meals.Items); got != want {
+			t.Errorf("%q: meals = %d, want %d (reply %q)", text, got, want, lastReplyText(t, f.api))
+		}
+	}
+}
+
+// TestDayClarifyMixedPlanAsksToSplit 做過的事和之後的計畫分不開時，按了日期也不寫，請使用者分開傳.
+func TestDayClarifyMixedPlanAsksToSplit(t *testing.T) {
+	for _, tt := range []struct{ intent, text, want string }{
+		{intent.LogWorkout, "上週跑步30分鐘 明早要出差所以晚上先游泳500公尺", dayConflictMessage},
+		{intent.LogMeal, "前幾天午餐吃了雞腿飯 晚餐因為明天健檢只喝了粥", mealDayConflictMessage},
+	} {
+		f := newAiT3eFix(t, aiT3eHigh(tt.intent))
+		f.now = time.Date(2026, 12, 14, 12, 0, 0, 0, nutrition.Taipei)
+		f.say(t, tt.text)
+		if dayCardCount(f.api) != 1 {
+			t.Fatalf("premise: %q must open a card, reply %q", tt.text, lastReplyText(t, f.api))
+		}
+		f.tapButton("12/12")
+		if got := lastReplyText(t, f.api); got != tt.want {
+			t.Errorf("reply to %q = %q, want %q", tt.text, got, tt.want)
+		}
+		aiT3eWantNoWrites(t, f)
+	}
 }
 
 // TestDayClarifyUnclearDayBefore 「前天天…」分不出是前天還是每天：只講這一段就出卡、按哪天記哪天；
@@ -397,7 +485,7 @@ func TestDayClarifyPickNeverReasks(t *testing.T) {
 				if len(f.meals.Items) != 1 || dayOfMeal(&f.meals.Items[0]) != tt.wantDay {
 					t.Fatalf("meals = %+v, want 1 on %s; reply %q", f.meals.Items, tt.wantDay, reply)
 				}
-				if strings.HasPrefix(reply, dayClarifyPrompt) || reply == mealDayConflictMessage {
+				if strings.HasPrefix(prUnquoted(reply), dayClarifyPrompt) || reply == mealDayConflictMessage {
 					t.Errorf("reply = %q, want a record confirmation, no second card", reply)
 				}
 			})
@@ -417,7 +505,7 @@ func TestDayClarifyPickNeverReasks(t *testing.T) {
 			t.Fatalf("cards = %d after the sets answer, want 1 (reply %q)", got, lastReplyText(t, f.api))
 		}
 		reply := f.send(t, "12/12")
-		if strings.HasPrefix(reply, dayClarifyPrompt) {
+		if strings.HasPrefix(prUnquoted(reply), dayClarifyPrompt) {
 			t.Fatalf("reply = %q, want the record confirmation, not a second card", reply)
 		}
 		w := f.oneWorkout(t)

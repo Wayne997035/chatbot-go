@@ -13,7 +13,8 @@ import (
 
 const (
 	// estimateSchema 快取值的 schema 版本；值的形狀或 parseTextEstimate/cleanFood 行為改變時加一，舊 key 自然作廢.
-	estimateSchema = 1
+	// [F1225-32] 2：網址判定改過，清洗結果跟著變.
+	estimateSchema = 2
 	// estimateKeyPrefix Redis key 前綴（測試與 grep 用）.
 	estimateKeyPrefix = "mealest:v"
 )

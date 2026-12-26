@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -97,9 +98,6 @@ func NewStrengthParser(c Completer) *StrengthParser {
 func (p *StrengthParser) WithTimeout(d time.Duration) *StrengthParser {
 	if p == nil {
 		return nil
-	}
-	if d <= 0 {
-		d = 0
 	}
 	p.timeout = d
 	return p
@@ -206,7 +204,11 @@ func parseStrengthAnswer(text string) *StrengthResult {
 	if _, ok := EstimateFromExercises(ex); !ok {
 		return nil
 	}
-	return &StrengthResult{Kind: StrengthKindStrength, Exercises: ex, TotalMinutes: a.TotalMinutes, Comment: cleanStrengthComment(a.Comment)}
+	total := a.TotalMinutes
+	if math.Round(total*10) == 0 { // [F1225-44] 記到 0.1 分會是 0 = 當作沒寫總時間，改用組數估算.
+		total = 0
+	}
+	return &StrengthResult{Kind: StrengthKindStrength, Exercises: ex, TotalMinutes: total, Comment: cleanStrengthComment(a.Comment)}
 }
 
 // cleanExercises 轉成 workout.Exercise 並清洗名稱；只寫次數沒寫組數（Reps>0、Sets==0）Sets 補 1；計時動作的 Sets 不補；數字不是整數回 false.
@@ -237,8 +239,15 @@ func wholeNumber(f float64) (int, bool) {
 	return int(f), true
 }
 
-// cleanExerciseName 合併空白；含網址或清洗後為空 → 「動作」；超過 20 字截斷.
+// cleanExerciseName 去掉控制字元與格式字元、合併空白；含網址或清洗後為空 → 「動作」；超過 20 字截斷.
 func cleanExerciseName(s string) string {
+	// [F1225-43] AI 給的名稱不可信：控制字元與隱形方向字元（Cf）不進紀錄與提示詞；換行、Tab 屬空白，留給下面併成一格.
+	s = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) || (unicode.IsControl(r) && !unicode.IsSpace(r)) {
+			return -1
+		}
+		return r
+	}, s)
 	s = strings.Join(strings.Fields(s), " ")
 	if s == "" || nutrition.ContainsURL(s) {
 		return fallbackExerciseName

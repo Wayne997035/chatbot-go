@@ -2,14 +2,48 @@ package webhook
 
 import (
 	"chatbot-go/internal/assistant"
+	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/models"
 	"chatbot-go/internal/nutrition"
 	"chatbot-go/internal/redact"
 	"chatbot-go/internal/storage/database/workout"
 	"context"
 	"log/slog"
+	"regexp"
+	"strings"
 	"time"
 )
+
+// restNotRecordedNote [F1225-63] 「明天」之後又寫了今天做完的事時，附在運動回覆尾端的固定提醒（不含使用者輸入）.
+const restNotRecordedNote = "\n後面今天做的那段沒有記，請另外傳"
+
+// restNoteKey [F1225-63] ctx 裡「這句有今天做的內容沒記」旗標的 key.
+type restNoteKey struct{}
+
+// todayWordInRest [F1225-63] 被切掉的後段裡指今天的日詞.
+var todayWordInRest = regexp.MustCompile(`今[天日早晨]`)
+
+// withRestNote [F1225-63] 入口設一次（寫法同 withSexHint）：句子切掉的後段從今天的日詞起有紀錄訊號時，在 ctx 記旗標.
+func withRestNote(ctx context.Context, text string, now time.Time) context.Context {
+	done, cut := fitness.DonePart(text, now)
+	if !cut {
+		return ctx
+	}
+	rest := strings.TrimPrefix(text, done)
+	loc := todayWordInRest.FindStringIndex(rest)
+	if len(loc) == 0 || !fitness.HasRecordSignal(rest[loc[0]:]) {
+		return ctx
+	}
+	return context.WithValue(ctx, restNoteKey{}, true)
+}
+
+// restNote [F1225-63] 回覆尾端要附的提醒；沒有旗標回空字串.
+func restNote(ctx context.Context) string {
+	if on, _ := ctx.Value(restNoteKey{}).(bool); on {
+		return restNotRecordedNote
+	}
+	return ""
+}
 
 // writeWorkoutRecord [F1203-16] 所有運動寫入路徑（規則、截圖、確認句、重訓 AI、重訓組數退路）共用的寫入段，順序固定：
 // blockedByErasure → Insert → guardAfterWrite（只補刪這次寫的 w.ID）→ 失敗回覆 → 今日合計 → 快速回覆.
@@ -45,7 +79,8 @@ func (h *WebhookHandler) writeWorkoutRecord(
 		items = append(items, models.MessageItem("刪除這筆", keywordDeleteWorkout))
 	}
 	items = append(items, h.fixThisButtons()...)
-	h.replyRecorded(ctx, assistant.RecordedWorkout, replyToken, compose(todayBurned)+profileNote(ctx), items...) // [F1204-21] 寫入成功訊號
+	// [F1204-21] 寫入成功訊號.
+	h.replyRecorded(ctx, assistant.RecordedWorkout, replyToken, compose(todayBurned)+profileNote(ctx)+restNote(ctx), items...)
 	return true
 }
 

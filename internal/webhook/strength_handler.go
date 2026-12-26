@@ -74,13 +74,18 @@ func mealDonePart(text string, now time.Time) (string, bool) {
 		done = before
 	}
 	// 句中「下週X」附註（[F1215-52] 含明天切完的前段裡那個）：前面那段自己像一餐才切（「午餐吃了牛肉麵 下週再吃」）
-	if wb, ok := fitness.SplitAtWeekNote(done, now); ok && nutrition.HasMealContent(wb) {
-		done, cut = wb, true
+	if wb, ok := fitness.SplitAtWeekNote(done, now); ok {
+		switch {
+		case nutrition.HasMealContent(wb):
+			done, cut = wb, true
+		case fitness.NextPeriodThenEat(done): // [F1225-61] 「午餐 下週吃牛肉麵」：前段沒有餐點，吃的是下週那餐
+			return done, true
+		}
 	}
 	if before, ok := mealBeforeAsk(done); ok {
 		done = before
 	}
-	return done, nutrition.LooksLikePlan(done) || (cut && !nutrition.HasMealContent(done))
+	return done, nutrition.LooksLikePlan(done) || fitness.MentionsTomorrowPart(done, now) || (cut && !nutrition.HasMealContent(done))
 }
 
 // answerDonePart [F1215-46] 追問的回答（做了幾組、份量補充）只取做完的那段：第一個句中未來字或「下週X」附註之前；
@@ -138,16 +143,9 @@ func ruleRecordable(p *fitness.Parsed) bool {
 	return p.Activity != nil && p.HasAmount()
 }
 
-// 活動表（fitness.activities）裡重訓與划船的正名；兩者同屬走重訓路徑的活動.
-const (
-	strengthActivityName = "重訓"
-	rowingActivityName   = "划船"
-)
-
-// activityIsStrength 文字對到的活動是重訓或划船.
+// activityIsStrength [F1225-42] 文字對到的活動是重訓或划船；判準在 fitness.IsStrengthActivity.
 func activityIsStrength(text string) bool {
-	a := fitness.FindActivity(text)
-	return a != nil && (a.Name == strengthActivityName || a.Name == rowingActivityName)
+	return fitness.IsStrengthActivity(text)
 }
 
 // fallbackOK [F1203-06] 依組數數的退路只在句子有重訓訊號時啟用：只有句型的「我買了兩組沙發」不記成重訓.
@@ -460,7 +458,7 @@ func (h *WebhookHandler) writeStrength(ctx context.Context, userID, replyToken s
 	now := h.dailyNow()
 	doneAt := nutrition.MealTime(now, "", dayOffset)
 	w := &workout.Workout{
-		UserID: userID, Activity: strengthActivityName, DurationMin: e.durationMin, Calories: calories,
+		UserID: userID, Activity: fitness.StrengthActivityName, DurationMin: e.durationMin, Calories: calories,
 		Source: e.source, Details: e.details, DurationBasis: e.durationBasis(), DoneAt: doneAt, CreateTime: now,
 	}
 	dayLabel := nutrition.DayPrefix(doneAt, now)

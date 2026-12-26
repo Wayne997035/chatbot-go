@@ -77,7 +77,7 @@ func (h *WebhookHandler) routeUpdateProfile(ctx context.Context, m *textMessage,
 	update, ok := profileRouteParseArgs(d.Args)
 	// [F1211-12] 使用者按了反問卡的「更新身體資料」，但判定沒帶數值（卡片只替第一個候選存 args）：原句寫得明確才用，按下去不落到問答.
 	if !ok && m.clarified {
-		if update, ok = fitness.ClearProfile(m.text); !ok {
+		if update, ok = tappedProfile(m.text); !ok {
 			_ = h.line.ReplyText(ctx, m.replyToken, profileNumberUnclearMessage)
 			return routeHandled
 		}
@@ -106,6 +106,14 @@ func (h *WebhookHandler) routeUpdateProfile(ctx context.Context, m *textMessage,
 	}
 	h.updateProfile(ctx, m.userID, m.replyToken, &update)
 	return routeHandled
+}
+
+// tappedProfile [F1225-73] 按鈕路徑讀原句：先用 ClearProfile，看不出來再試只有數字加單位的句子.
+func tappedProfile(text string) (fitness.ProfileUpdate, bool) {
+	if u, ok := fitness.ClearProfile(text); ok {
+		return u, true
+	}
+	return fitness.UnitOnlyProfile(text)
 }
 
 // routeShowReport [F1204-15] report 封閉值對映既有四個回覆函式；對應 repo 沒接或值不在表內 → Declined → 問答.

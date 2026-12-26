@@ -51,12 +51,15 @@ var (
 	ErrInvalidOutput = errors.New("intent: invalid output")
 )
 
-// Hints [F1204-04] 送進分類器的封閉旗標：只有布林，不送任何自由文字（隱私：不送 userID、紀錄、對話歷史）.
+// Hints [F1204-04] 送進分類器的旗標（隱私：不送 userID、紀錄、對話歷史）.
+// [F1225-20] 自由文字只有 Pending：上一句使用者自己打的字與那張卡的問句、選項.
 type Hints struct {
 	// LastTurnOfferedEdit 上一輪助理剛提議「要不要改成…」；使用者回「好」「要」時才能判成 edit_record.
 	LastTurnOfferedEdit bool
 	// AfterWeather [F1215-67] 上一輪剛回了天氣預報；只換地點的追問（「那士林呢」）才判得出是在查天氣.
 	AfterWeather bool
+	// Pending [F1225-20] 剛反問過使用者時非 nil，輸出多 reply、pick、add 三欄.
+	Pending *PendingHint
 }
 
 // classifyAttemptTimeout 分類請求單次嘗試的上限：卡死的第一家 2.5 秒後換下一家，5 秒階段預算內最多兩次嘗試.
@@ -67,7 +70,11 @@ const editOfferHint = "\n旗標：上一輪助理剛提議要修改紀錄；使�
 
 // afterWeatherHint [F1215-67] AfterWeather 為真時附在使用者訊息後的固定句（程式常數，不含使用者輸入）.
 // [F1221-05] 只換時間或地點的追問都判 weather_query：地點填 place、時間填 from / to.
-const afterWeatherHint = "\n旗標：上一輪使用者剛查過天氣；只換時間或地點的追問（例如「那士林呢」「那明天呢」）判 weather_query，place 填句中地點原文（沒有就不填），時間用 from、to；問別的事照常判。"
+// [F1225-23] 問冷熱、下雨、帶傘、適不適合出門也算；沒講時間也沒講地點時填今天.
+// [F1225-24] 沒填 place 時由 webhook 沿用上次地點.
+const afterWeatherHint = "\n旗標：上一輪使用者剛查過天氣；沒講地點的天氣追問也判 weather_query，包含換地點、換時間（例如「那士林呢」「那明天呢」），" +
+	"以及問冷熱、下雨、要不要帶傘、適不適合出門（例如「明天會很冷嗎」「明天適合出門嗎」）；" +
+	"place 填句中地點原文（沒有就不填），時間用 from、to，沒講時間也沒講地點時 from、to 都填今天。沒有在問天氣的（講打算或心情、記飲食運動、問自己的紀錄）照常判。"
 
 // classifyNow 取得「現在」；套件層變數，測試可換.
 var classifyNow = time.Now
@@ -166,18 +173,14 @@ func (c *Classifier) Classify(ctx context.Context, text string, hints Hints) (De
 	}
 	now := classifyNow() // [F1223-12] 兩行用同一個現在時間.
 	prompt := todayLine(now) + "使用者訊息（JSON 字串）：" + string(quoted) + nowLine(now)
-	if hints.LastTurnOfferedEdit {
-		prompt += editOfferHint
-	}
-	if hints.AfterWeather {
-		prompt += afterWeatherHint
-	}
+	prompt += flagLines(hints)
+	parse := parserFor(text, hints.Pending) // Accept 與最後解析用同一份契約.
 	res := c.completer.Complete(ctx, &ai.Request{
 		System: BuildPrompt(),
 		Prompt: prompt,
 		JSON:   true,
 		Accept: func(answer string) bool {
-			_, ok := Parse(normalizeTai(answer), text)
+			_, ok := parse(normalizeTai(answer))
 			return ok
 		},
 		AttemptTimeout: classifyAttemptTimeout,
@@ -185,12 +188,36 @@ func (c *Classifier) Classify(ctx context.Context, text string, hints Hints) (De
 	if !res.OK() {
 		return Decision{}, ErrUnavailable
 	}
-	out, ok := Parse(normalizeTai(res.Text), text)
+	out, ok := parse(normalizeTai(res.Text))
 	if !ok {
 		return Decision{}, ErrInvalidOutput
 	}
 	out.Provider, out.Model = res.Provider, res.Model
 	return out, nil
+}
+
+// flagLines 接在使用者訊息之後的旗標句；反問內容排最前面.
+func flagLines(hints Hints) string {
+	var lines string
+	if hints.Pending != nil {
+		lines = pendingLine(hints.Pending)
+	}
+	if hints.LastTurnOfferedEdit {
+		lines += editOfferHint
+	}
+	if hints.AfterWeather {
+		lines += afterWeatherHint
+	}
+	return lines
+}
+
+// parserFor [F1225-21] 沒有反問用 Parse，有反問用 parsePending.
+func parserFor(text string, pending *PendingHint) func(raw string) (Decision, bool) {
+	if pending == nil {
+		return func(raw string) (Decision, bool) { return Parse(raw, text) }
+	}
+	options := len(pending.Options)
+	return func(raw string) (Decision, bool) { return parsePending(raw, text, options) }
 }
 
 // normalizeTai [F302-01] 與 webhook 對原文的轉換相同（臺→台）：呼叫端送進來的原文已經轉過，模型卻常把地名寫回「臺北」，

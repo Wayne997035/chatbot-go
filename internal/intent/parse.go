@@ -16,41 +16,56 @@ import (
 // args 只含該意圖宣告的鍵、必填齊、各鍵過自己的驗證（數字須出現在原文、地名與食物須為原文子字串）.
 // 任何一項不符整筆作廢（ok=false），不做部分採用。text 是使用者原文（驗證用，不進結果）.
 func Parse(raw, text string) (Decision, bool) {
-	start, end := strings.Index(raw, "{"), strings.LastIndex(raw, "}")
-	if start < 0 || end <= start {
+	var o rawDecision
+	if !decodeObject(raw, &o) {
 		return Decision{}, false
 	}
-	var o struct {
-		Intent     *string         `json:"intent"`
-		Confidence *string         `json:"confidence"`
-		Alt        *string         `json:"alt"`
-		AlsoAsk    *bool           `json:"also_ask"`
-		Args       json.RawMessage `json:"args"`
+	out, spec, ok := o.decision()
+	if !ok || !argsAllowed(spec, out.Args, text) {
+		return Decision{}, false
+	}
+	return out, true
+}
+
+// rawDecision 模型輸出的五個必有欄位；指標為 nil = 缺欄位.
+type rawDecision struct {
+	Intent     *string         `json:"intent"`
+	Confidence *string         `json:"confidence"`
+	Alt        *string         `json:"alt"`
+	AlsoAsk    *bool           `json:"also_ask"`
+	Args       json.RawMessage `json:"args"`
+}
+
+// decodeObject 把最外層 {...} 解進 out：不得有多餘欄位，第一個物件之後不得再有內容.
+func decodeObject(raw string, out any) bool {
+	start, end := strings.Index(raw, "{"), strings.LastIndex(raw, "}")
+	if start < 0 || end <= start {
+		return false
 	}
 	dec := json.NewDecoder(strings.NewReader(raw[start : end+1]))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&o) != nil {
-		return Decision{}, false
+	if dec.Decode(out) != nil {
+		return false
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) { // 第一個物件之後不得再有內容.
-		return Decision{}, false
-	}
+	_, err := dec.Token()
+	return errors.Is(err, io.EOF)
+}
+
+// decision 驗五欄齊全、args 形狀、意圖與信封；args 的內容由呼叫端決定驗或丟.
+func (o *rawDecision) decision() (Decision, *Spec, bool) {
 	if o.Intent == nil || o.Confidence == nil || o.Alt == nil || o.AlsoAsk == nil || o.Args == nil {
-		return Decision{}, false
+		return Decision{}, nil, false
 	}
 	args, ok := parseArgs(o.Args)
 	if !ok {
-		return Decision{}, false
+		return Decision{}, nil, false
 	}
 	out := Decision{Intent: *o.Intent, Confidence: *o.Confidence, Alt: *o.Alt, AlsoAsk: *o.AlsoAsk, Args: args}
 	spec, ok := lookup(out.Intent)
 	if !ok || !validEnvelope(&out, spec) {
-		return Decision{}, false
+		return Decision{}, nil, false
 	}
-	if !argsAllowed(spec, out.Args, text) {
-		return Decision{}, false
-	}
-	return out, true
+	return out, spec, true
 }
 
 // validEnvelope 檢查 args 以外的欄位：信心、alt、also_ask.

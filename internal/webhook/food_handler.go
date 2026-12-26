@@ -6,8 +6,12 @@ import (
 	"chatbot-go/internal/models"
 	"chatbot-go/internal/nutrition"
 	"chatbot-go/internal/recentmeal"
+	"chatbot-go/internal/redact"
+	"chatbot-go/internal/reqid"
 	"chatbot-go/internal/storage/database/meal"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -260,7 +264,7 @@ func (h *WebhookHandler) dailyNow() time.Time {
 func (h *WebhookHandler) withinDailyLimit(ctx context.Context, kind, userID string, limit int64) bool {
 	key := kind + ":" + userID + ":" + h.dailyNow().In(nutrition.Taipei).Format("20060102")
 	if h.limiter == nil {
-		return h.daily.Incr(key, dailyLimitTTL) <= limit
+		return underDailyLimit(ctx, kind, userID, h.daily.Incr(key, dailyLimitTTL), limit)
 	}
 	// [F1203-19] INCR 與 EXPIRE 放同一個 MULTI/EXEC，且每次都送 EXPIRE：行程在兩者之間被殺或 Expire 失敗
 	// 都不會留下永不過期的 key，也順便補上舊版漏出的無 TTL key（key 含日期，滑動 TTL 無副作用）.
@@ -273,11 +277,26 @@ func (h *WebhookHandler) withinDailyLimit(ctx context.Context, kind, userID stri
 	pipe.Expire(lctx, key, dailyLimitTTL)
 	if _, err := pipe.Exec(lctx); err != nil {
 		if !errors.Is(err, context.Canceled) {
-			slog.Warn("daily limiter unavailable", "kind", kind, "error", err)
+			// [F1225-41] 連線錯誤字串帶 Redis 位址，遮掉才記.
+			slog.Warn("daily limiter unavailable", "kind", kind, "error", redact.Error(err))
 		}
-		return h.daily.Incr(key, dailyLimitTTL) <= limit
+		return underDailyLimit(ctx, kind, userID, h.daily.Incr(key, dailyLimitTTL), limit)
 	}
-	return incr.Val() <= limit
+	return underDailyLimit(ctx, kind, userID, incr.Val(), limit)
+}
+
+// underDailyLimit [F1225-40] 本次計數 n 是否仍在上限內；第一次超過（n == limit+1）記一行，之後不再記.
+func underDailyLimit(ctx context.Context, kind, userID string, n, limit int64) bool {
+	if n == limit+1 {
+		slog.Info("daily limit reached", "kind", kind, "limit", limit, "user_hash", userHash(userID), reqid.Attr(ctx))
+	}
+	return n <= limit
+}
+
+// userHash [F1225-40] 使用者識別碼的 SHA-256 前 12 個十六進位字：log 能分辨是不是同一人，但不含識別碼.
+func userHash(userID string) string {
+	sum := sha256.Sum256([]byte(userID))
+	return hex.EncodeToString(sum[:])[:12]
 }
 
 // dailyLimiterTimeout [F1203-20] 每日計數單次 Redis 往返的逾時（估值，Redis RTT 未量測）.

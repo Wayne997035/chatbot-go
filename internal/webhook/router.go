@@ -84,6 +84,10 @@ type textMessage struct {
 	clarified bool
 	// afterWeather [F1215-66] 上一輪回的是天氣預報（進路由時取走標記）：「那士林呢」是在接著查天氣.
 	afterWeather bool
+	// fromRoute [F1225-90] 這則訊息是經意圖分派進到處理的（AI 路徑）；退路步驟不會設.
+	fromRoute bool
+	// pending [F1225-80] 這則可能在回答剛才的反問卡（只由對話步驟設定），分類時一併送出.
+	pending *pendingAsk
 }
 
 // textStep 文字訊息的一個處理步驟；回傳 true 表示已處理，後面的步驟不再執行.
@@ -99,6 +103,8 @@ var textSteps = []textStep{
 	{"staleDeleteConfirm", (*WebhookHandler).stepStaleDeleteConfirm},
 	// 進行中的對話優先：選地點、選縣市、追問餐點、確認刪除…；使用者換話題時會清掉狀態、往下走.
 	{"conversation", (*WebhookHandler).stepConversation},
+	// [F1225-89] 沒有對話狀態卻送來卡片按鈕的字 = 卡片過期了：排在 AI 之前，不分類、不寫入.
+	{"staleClarify", (*WebhookHandler).stepStaleClarify},
 	// [F1204-05] 固定指令：只收程式自己產生的按鈕字與文法（全等，見 fixed_commands.go），直接交給既有處理；手打的別名不在這裡，先經 AI.
 	{"fixedCommand", (*WebhookHandler).stepFixedCommand},
 	// [F1215-60] 只有官方縣市鄉鎮名的訊息（士林、士林區、士林 內湖）不經 AI 直接回天氣：正式環境 AI 把「士林」判成 none/low 落到問答.
@@ -153,6 +159,11 @@ func (h *WebhookHandler) stepAIIntent(ctx context.Context, m *textMessage) bool 
 		}
 		return h.runLegacy(ctx, m)
 	}
+	// [F1225-80][F1225-81] 在回答剛才的反問直接照卡片執行（講別的事照一般流程往下走），排在兩個改寫之前（它們看的是回答這句，不是原句）.
+	if m.pending != nil && res.Reply == intent.ReplyAnswer {
+		h.runPendingAnswer(ctx, m, &res)
+		return true
+	}
 	h.askMealOrProfile(ctx, m.text, &res) // [F1211-11] 同時有身體資料和吃的就多問一句，在閘門之前改寫
 	forceMixedSportAsk(ctx, m.text, &res) // [F1211-01] 跑步加身體數值由程式保證反問，在閘門之前改寫
 	// [F1204-20] 反問卡閘門：分類成功（含快取命中）後、分派前；退路已在上面返回，不經閘門.
@@ -180,7 +191,8 @@ func (h *WebhookHandler) handleTextMessage(ctx context.Context, userID, text, re
 	ctx = ai.EnsureBudget(ctx)
 	// [F1208-70] 全形數字與全形小數點先轉半形：AI 路徑、numberInText、第三人否決與退路看到同一份文字.
 	text = foldFullwidthNumber(strings.ReplaceAll(strings.TrimSpace(text), "臺", "台"))
-	ctx = withSexHint(ctx, text) // [F1208-95] 性別關鍵字被拒寫的旗標，入口設一次、回覆出口讀
+	ctx = withSexHint(ctx, text)                // [F1208-95] 性別關鍵字被拒寫的旗標，入口設一次、回覆出口讀
+	ctx = withRestNote(ctx, text, h.dailyNow()) // [F1225-63] 明天之後漏記的今天內容，同樣入口設一次.
 	// [F1215-66][F1215-73] 每則文字訊息一進來就取走「上一輪是查天氣」標記（含下面提前回覆的空白、超長訊息），只代表緊接在前的那一輪.
 	afterWeather := h.locations.TakeWeatherTurn(ctx, userID)
 

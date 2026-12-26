@@ -52,7 +52,8 @@ func (h *WebhookHandler) askStrengthSets(ctx context.Context, m *textMessage) {
 		return
 	}
 	logWorkoutNotRecorded(exitAskSets, aiSkipped, m.text)
-	_ = h.line.ReplyText(ctx, m.replyToken, strengthSetsAskMessage, strengthSetsQuickReplies()...)
+	// [F1225-72] 問句帶原句.
+	_ = h.line.ReplyText(ctx, m.replyToken, askAbout(ctx, m.text, strengthSetsAskMessage), strengthSetsQuickReplies()...)
 }
 
 // strengthSetsAnswerMaxRunes [F1203-58] 回問的答案（「3組10下」「5組」）的字數上限，超過視為換話題.
