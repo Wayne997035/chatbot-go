@@ -209,7 +209,8 @@ var pickVerbs = map[string]*regexp.Regexp{
 var (
 	// foodCountRe 食物的數量（一杯、2顆、半碗）；要有量詞，「三明治」「八寶粥」不是.
 	foodCountRe = regexp.MustCompile(`(?:[\d.]+|[零一二兩两三四五六七八九十半]+)\s*[大中小]?[杯碗個个顆颗份片瓶罐盤盘包條条根塊块粒支串盒張张球匙隻只]半?`)
-	ordinalRe   = regexp.MustCompile(`第\d+[個项項]?`)
+	// ordinalRe 在指哪一項、不是數量的說法（數字已轉成阿拉伯數字）：第一個、這一個、兩個都加.
+	ordinalRe = regexp.MustCompile(`第\d+[個项項]?|[前後那這][1一]個|2個(?:都|[1一]起)`)
 	// samePortionRe 重講份量的字.
 	samePortionRe = regexp.MustCompile(`^[只吃喝了]*(?:[一1]半|半份|[兩两二2]倍|雙份)$`)
 )
@@ -231,22 +232,22 @@ func (p *pendingAsk) repeats(name, part string) bool {
 	return (food == "" || food == want) && slices.Equal(counts, wantCounts)
 }
 
-// splitFoodCounts 食物去掉數量與空白後的字，與依序出現的數量（中文數字先轉成阿拉伯數字；「第一個」是在選，不是數量）.
+// splitFoodCounts 食物去掉數量與空白後的字，與依序出現的數量（中文數字先轉成阿拉伯數字；「第一個」「兩個都」是在選，不是數量）.
 func splitFoodCounts(food string) (bare string, counts []string) {
 	s := strings.Join(strings.Fields(fitness.NormalizeNumbers(food)), "")
 	s = ordinalRe.ReplaceAllString(s, "")
 	return foodCountRe.ReplaceAllString(s, ""), foodCountRe.FindAllString(s, -1)
 }
 
-// onlyRepeats 回答除了選 name 的動詞與重講卡上那件事，沒有講別的；講了今天以外的日子也不算.
+// onlyRepeats 回答除了選 name 的動詞與重講卡上那件事，沒有講別的；講了別的數量（「加兩個」「兩個加進去」「改兩個」）或今天以外的日子也不算.
 func (p *pendingAsk) onlyRepeats(name, answer string, now time.Time) bool {
 	var rest strings.Builder
-	for i, part := range pickVerbs[name].Split(answer, -1) {
+	for _, part := range pickVerbs[name].Split(answer, -1) {
 		if p.repeats(name, strings.Trim(part, "，,。！!～~ ")) {
 			continue
 		}
-		if _, counts := splitFoodCounts(part); i > 0 && name == intent.AddToMeal && len(counts) > 0 {
-			return false // 「加兩個」：數量和卡上的不同.
+		if _, counts := splitFoodCounts(part); len(counts) > 0 {
+			return false
 		}
 		rest.WriteString(part)
 	}
