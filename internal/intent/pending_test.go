@@ -83,7 +83,8 @@ func TestPendingPromptCarriesQuestion(t *testing.T) {
 			}
 			for _, part := range []string{
 				`"reply"`, `"pick"`, `"add"`, "八個欄位", "第一個是 1", "道謝、打招呼", "換個說法講同一個選項也算選到",
-				"說自己只是問就填它的編號", "是別人吃的、別人做的，就是都沒有選",
+				"說自己只是問就填它的編號", "是別人吃的、別人做的，就是沒有選，填 []",
+				"就把每個選項的編號都列進去，不要只列一個", "這種話說的是剛才那句，不是新的問題",
 			} {
 				if !strings.Contains(prompt, part) {
 					t.Errorf("Prompt lacks %q", part)
