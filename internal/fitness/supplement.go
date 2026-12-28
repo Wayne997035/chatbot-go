@@ -18,6 +18,9 @@ var (
 		`小時|鐘頭|公里|km|k|公斤|kg|組|秒|歲|公分|大卡|卡|圈|趟)|[2-9]\s*[下次]|半`)
 	// saidValueRe 數字連同單位；和原句一模一樣才算重講一次.
 	saidValueRe = regexp.MustCompile(`\d+(?:\.\d+)?(?:個小時|小時|分鐘|分|秒|公里|公斤|kg|km|組|下|歲|公分|大卡)?`)
+	// amountRe 運動量連同單位，與只在講大約多少、什麼時段的字.
+	amountRe = regexp.MustCompile(`第\d+[個项項天張]?|(?:\d+(?:\.\d+)?個?半?|半個?)(?:小時|鐘頭|分鐘|分|秒|公里|公尺|公斤|kg|km|k|mins?|組|下|次|圈|趟|步|大卡|卡)?|` +
+		`大約|約|將近|接近|左右|剛剛|剛才|總共|而已|今天|今早|凌晨|早上|上午|中午|下午|傍晚|晚上|自己|每組|[快有多機每各剛完欸共]`)
 	// pickWordsRe 只是在選、沒有講別的內容的字.
 	pickWordsRe = regexp.MustCompile(`沒錯|没错|直接|起來|(?i:thank ?you|thanks|thx|ok|yes)|沒問題|没问题|謝謝|谢谢|謝啦|感謝|麻煩|拜託|應該|大概|可能|可以|就行|當然|我是說|才是|` +
 		`選項|全部|[一1]起|兩個|2個|後者|前者|才對|感恩|那筆|那[一1]?餐|最[早晚後]|[上下]面|中間|那次|[那這][一1][天個]|(?:記|幫我|麻煩|選)[一1]下|分開|分别|分別|` +
@@ -78,6 +81,18 @@ func OnlyPicks(original, answer string, options []string, now time.Time, picked 
 		return v
 	})
 	return pickWordsRe.ReplaceAllString(rest, "") == ""
+}
+
+// OnlyAddsAmount 原句沒有運動量時，回答除了在選、日子、運動名稱與運動量，沒有講別的內容. 認不出的字同 OnlyPicks 一律算有.
+func OnlyAddsAmount(answer string, options []string, now time.Time) bool {
+	rest := strings.Join(strings.Fields(normalize(answer)), "")
+	for _, a := range aliasIndex {
+		rest = strings.ReplaceAll(rest, a.text, "")
+	}
+	for _, w := range strengthLexicon {
+		rest = strings.ReplaceAll(rest, w, "")
+	}
+	return OnlyPicks("", amountRe.ReplaceAllString(rest, ""), options, now, nil)
 }
 
 // isOption n 是卡上有的選項編號.

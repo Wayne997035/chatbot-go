@@ -168,3 +168,22 @@ func TestHasValue(t *testing.T) {
 		}
 	}
 }
+
+// [F1226-40] 原句沒有運動量時，只補了量、日子、時段與運動名稱才算沒講別的.
+func TestOnlyAddsAmount(t *testing.T) {
+	now := time.Date(2026, 12, 24, 20, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	options := []string{"記成一餐", "記成運動"}
+	for want, answers := range map[bool][]string{
+		true: {
+			"40分鐘", "大概40分鐘左右", "快40分鐘", "有40分鐘", "跑了5k", "跑步5公里 30分鐘", "跑步機 30分鐘", "一個半小時", "半小時",
+			"記運動，40分鐘", "第二個 40分鐘", "昨天跑的 40分鐘", "早上跑了40分鐘", "我自己跑30分鐘", "30min", "深蹲 3組10下", "臥推 60公斤 每組5下 3組",
+		},
+		false: {"是我表哥跑的，30分鐘", "學長 30分鐘", "30分鐘，心跳150", "在公園跑30分鐘", "30分鐘？", "明天跑30分鐘", "表哥做的臥推60公斤5下3組"},
+	} {
+		for _, answer := range answers {
+			if got := OnlyAddsAmount(answer, options, now); got != want {
+				t.Errorf("OnlyAddsAmount(%q) = %v, want %v", answer, got, want)
+			}
+		}
+	}
+}

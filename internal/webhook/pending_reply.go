@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -86,19 +87,19 @@ func (h *WebhookHandler) saveAsk(ctx context.Context, userID, replyToken string,
 }
 
 // runPendingAnswer [F1225-80] 分類器判定這句在回答反問：依選到的項目數執行；一定會回覆.
-// [F1226-40] 說那是別人吃的、別人做的，分類器選了也當作都不要.
+// [F1226-40] 說那是別人吃的、別人做的，分類器選了也當作都不要，不看它判的意圖：一律明講沒有記錄.
 func (h *WebhookHandler) runPendingAnswer(ctx context.Context, m *textMessage, d *intent.Decision) {
-	pick := d.Pick
-	if slices.ContainsFunc(pick, func(n int) bool { return n > 0 && othersDidIt(m.text, m.pending.candidate(n-1)) }) {
-		pick = nil
+	if slices.ContainsFunc(d.Pick, func(n int) bool { return n > 0 && othersDidIt(m.text, m.pending.candidate(n-1)) }) {
+		_ = h.line.ReplyText(ctx, m.replyToken, pendingNotRecordedMessage)
+		return
 	}
-	switch len(pick) {
+	switch len(d.Pick) {
 	case 0:
 		h.answerWithoutPick(ctx, m, d)
 	case 1:
-		h.runPicked(ctx, m, pick[0]-1, d.Add)
+		h.runPicked(ctx, m, d.Pick[0]-1, d.Add)
 	case 2:
-		h.runBothPicked(ctx, m, pick, d.Add)
+		h.runBothPicked(ctx, m, d.Pick, d.Add)
 	default:
 		h.replyOneAtATime(ctx, m)
 	}
@@ -162,7 +163,7 @@ func (h *WebhookHandler) addsMore(p *pendingAsk, day, answer string, add bool) b
 
 // supplementClashes [F1226-40] 回答講的別的內容和原句併起來會記錯：不寫入，請使用者整句重傳. 不看分類器的旗標，它可能漏標.
 // day 是選到的日期，沒有日期卡時是空字串.
-//   - 併不進去的（身體資料、日期卡、混合卡、原句已有數值或補充帶否定的運動）：只有確定沒講別的內容才寫.
+//   - 併不進去的（身體資料、加進上一餐、調整份量、日期卡、混合卡、原句已有數值或補充帶否定的運動）：只有確定沒講別的內容才寫.
 //   - 照併的（通用卡的餐點、沒有數值的運動）：提到日子時，只准是在改這一筆的日子；說不要記或在反問的不寫.
 func (h *WebhookHandler) supplementClashes(p *pendingAsk, name, day, answer string) bool {
 	now := h.dailyNow()
@@ -172,12 +173,18 @@ func (h *WebhookHandler) supplementClashes(p *pendingAsk, name, day, answer stri
 	switch name {
 	case intent.UpdateProfile:
 		return more
+	case intent.AddToMeal, intent.AdjustPortion: // 只用卡上存的內容，回答多講的不會有人看.
+		return !p.onlyRepeats(name, answer, now)
 	case intent.LogWorkout:
 		if fitness.ActivityDiffers(p.text, answer) {
 			return true
 		}
 		if fitness.HasValue(p.text) || fitness.Negates(answer) {
 			return more
+		}
+		// 補上的量會直接記下來，後面不一定有別的判斷：還講了認不出的內容（「是我表哥跑的，30分鐘」）就不寫.
+		if fitness.HasRecordSignal(answer) && !fitness.OnlyAddsAmount(answer, p.options, now) {
+			return true
 		}
 	case intent.LogMeal:
 		if fitness.Refuses(answer) {
@@ -191,6 +198,61 @@ func (h *WebhookHandler) supplementClashes(p *pendingAsk, name, day, answer stri
 	}
 	_, status := fitness.ParseDayAt(answer, now)
 	return fitness.MentionsFuture(answer, now) || status != fitness.DayNone && more
+}
+
+// pickVerbs 講「選這一項」的動詞；只在這兩項認，不放進共用的字.
+var pickVerbs = map[string]*regexp.Regexp{
+	intent.AddToMeal:     regexp.MustCompile(`再加|加入|加進去|加進|加上去|加上|加到|加|上[一1]餐|剛剛那餐|[一1]下`),
+	intent.AdjustPortion: regexp.MustCompile(`改成|改|調整|份量|[一1]下`),
+}
+
+var (
+	// foodCountRe 食物的數量（一杯、2顆、半碗）；要有量詞，「三明治」「八寶粥」不是.
+	foodCountRe = regexp.MustCompile(`(?:[\d.]+|[零一二兩两三四五六七八九十半]+)\s*[大中小]?[杯碗個个顆颗份片瓶罐盤盘包條条根塊块粒支串盒張张球匙隻只]半?`)
+	// ordinalRe 在指哪一項、不是數量的說法（數字已轉成阿拉伯數字）：第一個、這一個、兩個都加.
+	ordinalRe = regexp.MustCompile(`第\d+[個项項]?|[前後那這][1一]個|2個(?:都|[1一]起)`)
+	// samePortionRe 重講份量的字.
+	samePortionRe = regexp.MustCompile(`^[只吃喝了]*(?:[一1]半|半份|[兩两二2]倍|雙份)$`)
+)
+
+// repeats part 是不是在重講卡上那件事：改份量要是原句講過的份量；加點要講到卡上全部的食物（只挑其中一樣不算，會連另一樣一起加進去），
+// 有講數量時也要和卡上的一樣（卡上一杯、回答「加兩杯」不算）.
+func (p *pendingAsk) repeats(name, part string) bool {
+	if name == intent.AdjustPortion {
+		return samePortionRe.MatchString(part) && strings.Contains(p.text, part)
+	}
+	if p.intent == nil {
+		return false
+	}
+	food, counts := splitFoodCounts(part)
+	want, wantCounts := splitFoodCounts(p.intent.Args["food"])
+	if len(counts) == 0 {
+		return food != "" && food == want
+	}
+	return (food == "" || food == want) && slices.Equal(counts, wantCounts)
+}
+
+// splitFoodCounts 食物去掉數量與空白後的字，與依序出現的數量（中文數字先轉成阿拉伯數字；「第一個」「兩個都」是在選，不是數量）.
+func splitFoodCounts(food string) (bare string, counts []string) {
+	s := strings.Join(strings.Fields(fitness.NormalizeNumbers(food)), "")
+	s = ordinalRe.ReplaceAllString(s, "")
+	return foodCountRe.ReplaceAllString(s, ""), foodCountRe.FindAllString(s, -1)
+}
+
+// onlyRepeats 回答除了選 name 的動詞與重講卡上那件事，沒有講別的；講了別的數量（「加兩個」「兩個加進去」「改兩個」）或今天以外的日子也不算.
+func (p *pendingAsk) onlyRepeats(name, answer string, now time.Time) bool {
+	var rest strings.Builder
+	for _, part := range pickVerbs[name].Split(answer, -1) {
+		if p.repeats(name, strings.Trim(part, "，,。！!～~ ")) {
+			continue
+		}
+		if _, counts := splitFoodCounts(part); len(counts) > 0 {
+			return false
+		}
+		rest.WriteString(part)
+	}
+	today := 0
+	return fitness.OnlyPicks(p.text, rest.String(), p.options, now, &today)
 }
 
 // withoutDateNoun 「第二個日期」的「日期」是在指選項，拿掉才不會被當成日子的線索.

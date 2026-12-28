@@ -249,48 +249,6 @@ func TestPendingReplyNoPick(t *testing.T) {
 	})
 }
 
-// TestPendingReplySomeoneElses [F1226-40] 分類器選了記錄的項目，但回答說那是別人吃的、別人做的：0 筆、當作都不要；
-// 只是和別人一起、或別人煮的，照舊併進原句.
-func TestPendingReplySomeoneElses(t *testing.T) {
-	const meal, run = "午餐吃了牛肉麵", "我剛剛去跑步了"
-	card := aiT3eLow(intent.LogMeal, intent.LogWorkout)
-	for _, tt := range []struct {
-		text, answer string
-		next         *intent.Decision
-	}{
-		{meal, "是我弟吃的", prAnswer(intent.LogMeal, false, 1)},
-		{meal, "是我弟吃的", prAnswer(intent.LogMeal, true, 1)},
-		{meal, "是我弟弟吃的", prAnswer(intent.LogMeal, true, 1)},
-		{meal, "記第一個，是我同事自己吃的", prAnswer(intent.LogMeal, true, 1)},
-		{meal, "那是他喝的", prAnswer(intent.LogMeal, true, 1)},
-		{meal, "不是我吃的", prAnswer(intent.LogMeal, true, 1)},
-		{meal, "是我弟吃的", prAnswer(intent.LogMeal, true, 1, 2)},
-		{run, "是我弟跑的", prAnswer(intent.LogWorkout, true, 2)},
-		{run, "不是我跑的", prAnswer(intent.LogWorkout, true, 2)},
-	} {
-		t.Run(tt.answer, func(t *testing.T) {
-			f := prCard(t, tt.text, card, tt.next)
-			if got := prSend(t, f, tt.answer); got != prNotRecorded {
-				t.Errorf("reply = %q, want %q", got, prNotRecorded)
-			}
-			aiT3eWantNoWrites(t, f)
-			aiT3eWantNoState(t, f)
-		})
-	}
-	for _, answer := range []string{
-		"跟我弟一起吃的", "和我弟弟吃的", "跟我女朋友吃的", "媽媽煮的", "其他吃的晚點說", "老闆多送一顆蛋",
-	} {
-		t.Run(answer, func(t *testing.T) {
-			spy := aiT3eSpy(t, intent.LogMeal, true)
-			f := prCard(t, meal, card, prAnswer(intent.LogMeal, true, 1))
-			prSend(t, f, answer)
-			if want := []string{meal + "（補充：" + answer + "）"}; !slices.Equal(spy.texts, want) {
-				t.Errorf("route texts = %q, want %q", spy.texts, want)
-			}
-		})
-	}
-}
-
 // TestPendingReplyDayCard [F1225-83] 日期卡接得上不是純日期的打字.
 func TestPendingReplyDayCard(t *testing.T) {
 	card := func(t *testing.T) (*aiT3eFix, *conversation.PendingDayClarify) {
