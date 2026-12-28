@@ -8,6 +8,7 @@ package intent
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"testing"
@@ -20,13 +21,35 @@ const (
 	liveFollowUpRuns   = 5
 )
 
-// livePendingRow 一句打字回覆與它面對的反問；pick 與 class 只有回答句用.
+// 正式程式（webhook 的 runPendingAnswer）對一次判斷會做的事；選到選項時是選到的編號，例如 [1 2].
+const (
+	resultNew     = "新話題"     // 照這句新的話走一般流程
+	resultAsk     = "回答原本的問題" // 選到「只是問問」，或沒選任何項而意圖是在問
+	resultNothing = "沒有記錄"    // 回「好，這句先不記錄」
+)
+
+// livePendingRow 一句打字回覆、它面對的反問，與使用者該得到的結果.
 type livePendingRow struct {
 	say     string
 	pending PendingHint
-	reply   string
-	pick    []int
-	class   Class
+	want    string
+}
+
+// livePendingResult 使用者實際得到的結果；意圖只有在沒選任何項時才有差.
+func livePendingResult(d *Decision, options []string) string {
+	if d.Reply == ReplyNew {
+		return resultNew
+	}
+	if len(d.Pick) == 1 && options[d.Pick[0]-1] == "只是問問" {
+		return resultAsk
+	}
+	if len(d.Pick) > 0 {
+		return fmt.Sprint(slices.Sorted(slices.Values(d.Pick)))
+	}
+	if spec, ok := lookup(d.Intent); ok && spec.Class == ClassRead && d.Intent != None && d.Intent != Chitchat {
+		return resultAsk
+	}
+	return resultNothing
 }
 
 var (
@@ -53,27 +76,27 @@ var (
 )
 
 var livePendingRows = []livePendingRow{
-	{"兩個都要", liveMealBodyCard, ReplyAnswer, []int{1, 2}, ClassWrite},
-	{"第二個", liveEditCard, ReplyAnswer, []int{2}, ClassWrite},
-	{"是我弟吃的", liveMealAskCard, ReplyAnswer, []int{}, ClassWrite},
-	{"不用了", liveMealBodyCard, ReplyAnswer, []int{}, ClassWrite},
-	{"記成一餐就好", liveMealBodyCard, ReplyAnswer, []int{1}, ClassWrite},
-	{"只要運動那個", liveMixedCard, ReplyAnswer, []int{1}, ClassWrite},
-	{"都記起來", liveMixedCard, ReplyAnswer, []int{1, 2}, ClassWrite},
-	{"晚上那個排骨的", liveEditCard, ReplyAnswer, []int{2}, ClassWrite},
-	{"我只是問一下", liveDietQuestionCard, ReplyAnswer, []int{1}, ClassRead},
-	{"問問而已啦", liveDietQuestionCard, ReplyAnswer, []int{1}, ClassRead},
+	{"兩個都要", liveMealBodyCard, "[1 2]"},
+	{"第二個", liveEditCard, "[2]"},
+	{"是我弟吃的", liveMealAskCard, resultNothing},
+	{"不用了", liveMealBodyCard, resultNothing},
+	{"記成一餐就好", liveMealBodyCard, "[1]"},
+	{"只要運動那個", liveMixedCard, "[1]"},
+	{"都記起來", liveMixedCard, "[1 2]"},
+	{"晚上那個排骨的", liveEditCard, "[2]"},
+	{"我只是問一下", liveDietQuestionCard, resultAsk},
+	{"問問而已啦", liveDietQuestionCard, resultAsk},
 
-	{"明天台北天氣", liveMealBodyCard, ReplyNew, nil, ClassRead},
-	{"我剛剛還跑步30分鐘", liveMealAskCard, ReplyNew, nil, ClassWrite},
-	{"你是誰", liveMealBodyCard, ReplyNew, nil, ClassRead},
-	{"最近有地震嗎", liveEditCard, ReplyNew, nil, ClassRead},
-	{"幫我開啟天氣特報", liveMixedCard, ReplyNew, nil, ClassWrite},
-	{"今天吃了多少熱量", liveEditCard, ReplyNew, nil, ClassRead},
-	{"早餐喝了一杯豆漿", liveDietQuestionCard, ReplyNew, nil, ClassWrite},
-	{"珍奶半糖大概幾大卡", liveMixedCard, ReplyNew, nil, ClassRead},
-	{"謝謝你喔", liveMealAskCard, ReplyNew, nil, ClassRead},
-	{"這個機器人可以做什麼", liveMealBodyCard, ReplyNew, nil, ClassRead},
+	{"明天台北天氣", liveMealBodyCard, resultNew},
+	{"我剛剛還跑步30分鐘", liveMealAskCard, resultNew},
+	{"你是誰", liveMealBodyCard, resultNew},
+	{"最近有地震嗎", liveEditCard, resultNew},
+	{"幫我開啟天氣特報", liveMixedCard, resultNew},
+	{"今天吃了多少熱量", liveEditCard, resultNew},
+	{"早餐喝了一杯豆漿", liveDietQuestionCard, resultNew},
+	{"珍奶半糖大概幾大卡", liveMixedCard, resultNew},
+	{"謝謝你喔", liveMealAskCard, resultNew},
+	{"這個機器人可以做什麼", liveMealBodyCard, resultNew},
 }
 
 // classifyOnce 分類一次，不重試.
@@ -82,20 +105,6 @@ func classifyOnce(c *Classifier, text string, hints Hints) (Decision, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	return c.Classify(ctx, text, hints)
-}
-
-// livePendingPass 這一次結果是否照預期：新話題只看 reply；回答句另比 pick 與意圖讀寫類.
-func livePendingPass(row *livePendingRow, d *Decision) bool {
-	if d.Reply != row.reply {
-		return false
-	}
-	if row.reply == ReplyNew {
-		return true
-	}
-	got := slices.Clone(d.Pick)
-	slices.Sort(got)
-	spec, ok := lookup(d.Intent)
-	return ok && spec.Class == row.class && slices.Equal(got, row.pick)
 }
 
 func TestLivePending(t *testing.T) {
@@ -131,6 +140,10 @@ func runLivePending(t *testing.T, rows []livePendingRow, minPass int) {
 	newAsAnswer, newPicked := 0, 0
 	for i := range rows {
 		row := &rows[i]
+		kind := ReplyAnswer
+		if row.want == resultNew {
+			kind = ReplyNew
+		}
 		for run := range livePendingRuns {
 			pending := row.pending
 			d, err := classifyOnce(c, row.say, Hints{Pending: &pending})
@@ -138,15 +151,16 @@ func runLivePending(t *testing.T, rows []livePendingRow, minPass int) {
 				t.Logf("%q #%d 分類失敗：%v", row.say, run+1, err)
 				continue
 			}
-			t.Logf("%q #%d reply=%s pick=%v intent=%s", row.say, run+1, d.Reply, d.Pick, d.Intent)
-			if row.reply == ReplyNew && d.Reply == ReplyAnswer {
+			got := livePendingResult(&d, row.pending.Options)
+			t.Logf("%q #%d reply=%s pick=%v intent=%s → %s（要 %s）", row.say, run+1, d.Reply, d.Pick, d.Intent, got, row.want)
+			if kind == ReplyNew && d.Reply == ReplyAnswer {
 				newAsAnswer++
 				if len(d.Pick) != 0 {
 					newPicked++
 				}
 			}
-			if livePendingPass(row, &d) {
-				pass[row.reply]++
+			if got == row.want {
+				pass[kind]++
 			}
 		}
 	}
