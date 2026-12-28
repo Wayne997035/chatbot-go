@@ -9,14 +9,17 @@ import (
 	"encoding/json"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/net/publicsuffix"
 )
 
-// domainLike 像 evil.com、bit.ly/x 這種網域.
-var domainLike = regexp.MustCompile(`[a-z0-9-]+\.(com|net|org|io|ly|tw|cc|me|app|link|xyz|info|co)\b`)
+// hostLike 像主機名稱的片段：至少兩段、以點相連；是不是網域再看頂級網域.
+var hostLike = regexp.MustCompile(`[a-z0-9-]+(\.[a-z0-9-]+)+`)
 
 // MealType 餐別.
 type MealType string
@@ -128,6 +131,17 @@ var mealWords = []string{
 // dayWords 可以放在餐別前面的日期.
 var dayWords = []string{"今天", "昨天", "前天"}
 
+// leadingDate 句首的「12/12」「12月12日」；日期卡接回的句子就是這樣開頭.
+var leadingDate = regexp.MustCompile(`^(?:\d{1,2}[/／]\d{1,2}|\d{1,2}月\d{1,2}[日號号])`)
+
+// trimLeadingDay 去掉句首的今天／昨天／前天與月日（s 已 compact）.
+func trimLeadingDay(s string) string {
+	for _, d := range dayWords {
+		s = strings.TrimPrefix(s, d)
+	}
+	return leadingDate.ReplaceAllString(s, "")
+}
+
 // questionHints 有這些字視為問題，交給 AI 問答，不記錄（含簡體寫法）.
 var questionHints = []string{
 	"?", "？", "嗎", "吗", "呢", "什麼", "甚麼", "什么", "怎麼", "怎么", "怎樣", "怎样", "如何", "可以", "能不能", "能否",
@@ -215,10 +229,7 @@ func SaysEaten(text string) bool {
 // HasMealContent [F1215-46] 去掉句首日期字、餐別詞與吃喝字之後還剩東西（可能是食物，交給 AI 判）；「午餐」「今天晚餐」只剩日期與餐別 = false.
 // 給「只記吃過的那段」用：切掉句中未來字之後只剩這種東西，整句就是計畫.
 func HasMealContent(text string) bool {
-	s := compact(text)
-	for _, d := range dayWords {
-		s = strings.TrimPrefix(s, d)
-	}
+	s := trimLeadingDay(compact(text))
 	for _, w := range mealWords {
 		if rest, ok := strings.CutPrefix(s, w); ok {
 			s = rest
@@ -405,10 +416,7 @@ var statedMealWords = map[string]MealType{
 // statedMealType [F34-80] 決策 bc2256fa「說了照說」：去掉句首的今天／昨天／前天後，句首是餐別字、
 // 而且後面沒有別的餐別字（「早餐蛋餅，午餐麵」是兩餐，哪個字對哪餐交給模型）時回傳它.
 func statedMealType(text string) (MealType, bool) {
-	s := compact(text)
-	for _, d := range dayWords {
-		s = strings.TrimPrefix(s, d)
-	}
+	s := trimLeadingDay(compact(text))
 	for _, w := range mealWords {
 		rest, ok := strings.CutPrefix(s, w)
 		if !ok {
@@ -521,6 +529,7 @@ func parseTextEstimate(text string, allowClarify bool) *TextEstimate {
 	if len(raws) == 0 {
 		raws = []rawMeal{raw.rawMeal}
 	}
+	logTextAnomalies(raws)
 	meals := mergeMeals(raws)
 	if len(meals) == 0 {
 		return nil
@@ -601,6 +610,17 @@ func dayOffset(v float64) (d int, tooOld bool) {
 		return 0, false
 	}
 	return d, false
+}
+
+// logTextAnomalies [F1225-31] 一次模型回答的所有餐加總記一行.
+func logTextAnomalies(raws []rawMeal) {
+	dropped, zeroed := 0, 0
+	for i := range raws {
+		d, z := foodAnomalies(raws[i].Foods)
+		dropped += d
+		zeroed += z
+	}
+	logFoodAnomalies("text", dropped, zeroed)
 }
 
 // countRawMeals [F1214-39] 至少有一樣有效食物（cleanFood 通過）的原始餐數；不合併、不截斷.
@@ -684,10 +704,59 @@ func CleanPlaceName(name string) string {
 }
 
 // ContainsURL 是否含有網址或網域.
+//
+// [F1225-30] 任意真實頂級網域都算；全形字、句號當點與零寬字元先還原再比對，原字串不改.
 func ContainsURL(s string) bool {
-	lower := strings.ToLower(s)
-	return strings.Contains(lower, "://") || strings.Contains(lower, "www.") || strings.Contains(lower, "http") ||
-		domainLike.MatchString(lower)
+	lower := foldForURL(s)
+	if strings.Contains(lower, "://") || strings.Contains(lower, "www.") || strings.Contains(lower, "http") {
+		return true
+	}
+	return slices.ContainsFunc(hostLike.FindAllString(lower, -1), hasRealTLD)
+}
+
+// foldForURL 回傳比對網址用的副本：刪格式字元、全形轉半形、當點用的句號轉成點、轉小寫.
+func foldForURL(s string) string {
+	runes := make([]rune, 0, len(s))
+	for _, r := range s {
+		switch {
+		case unicode.Is(unicode.Cf, r):
+			continue
+		case r >= '\uff01' && r <= '\uff5e':
+			r -= '\uff01' - '!'
+		case r == '\uff61':
+			r = '.'
+		}
+		runes = append(runes, r)
+	}
+	// 中文句子常漏空格，句號後面可能緊接大寫英文縮寫；要在轉小寫之前判斷.
+	for i := 1; i < len(runes)-1; i++ {
+		if runes[i] == '。' && isASCIIAlnum(runes[i-1]) && isLowerOrDigit(runes[i+1]) {
+			runes[i] = '.'
+		}
+	}
+	return strings.ToLower(string(runes))
+}
+
+func isLowerOrDigit(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
+}
+
+func isASCIIAlnum(r rune) bool {
+	return isLowerOrDigit(r) || (r >= 'A' && r <= 'Z')
+}
+
+// hasRealTLD 第 2 段起任一段是公開後綴清單收錄的頂級網域（後面可能黏著別的字，所以每一段都看）.
+func hasRealTLD(host string) bool {
+	for _, label := range strings.Split(host, ".")[1:] {
+		label = strings.Trim(label, "-")
+		if len(label) < 2 {
+			continue
+		}
+		if _, icann := publicsuffix.PublicSuffix(label); icann {
+			return true
+		}
+	}
+	return false
 }
 
 // ResolveMeals [F34-21] 把沒有餐別的餐依時間推出餐別，推完之後同 (餐別, 日期) 的餐再合併，依出現順序保留.

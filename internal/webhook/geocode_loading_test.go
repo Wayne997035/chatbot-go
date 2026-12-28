@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -248,6 +249,69 @@ func TestLoadingDelayInjectionIsUsed(t *testing.T) {
 			if got := api.count("loading"); got != 1 {
 				events, _ := api.snapshot()
 				t.Errorf("loading count = %d (events %v), want 1", got, events)
+			}
+		})
+	}
+}
+
+// [F1225-45] 送「輸入中」動畫花多久、有沒有成功記一行 log，不含使用者與查詢字；快速回應不記.
+func TestLoadingLatencyLogged(t *testing.T) {
+	const userID, query = "Uloadinglatencyprobe", "天母"
+	tests := []struct {
+		name         string
+		apiDelay     time.Duration
+		geoDelay     time.Duration
+		loadingDelay time.Duration // 0 = 正式值
+		wantLines    int
+		wantOK       bool
+		minMS, maxMS float64
+	}{
+		{name: "slow geocode", geoDelay: 500 * time.Millisecond, wantLines: 1, wantOK: true, maxMS: 1000},
+		{name: "fast geocode", loadingDelay: time.Hour},
+		{name: "slow loading call", apiDelay: 3 * time.Second, geoDelay: 500 * time.Millisecond, wantLines: 1, minMS: 900, maxMS: 2500},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			api := newOrderedLineAPI(t, tt.apiDelay)
+			h := newLoadingHandler(t, api, &delayGeocoder{delay: tt.geoDelay, results: twoCandidates()})
+			h.loadingDelay = tt.loadingDelay
+			buf := captureDailyLog(t)
+
+			start := time.Now()
+			if !h.handleGeocodingFallback(context.Background(), userID, query, "tok") {
+				t.Fatal("path should have replied with candidates")
+			}
+			events, replyAt := api.snapshot()
+			if d := replyAt.Sub(start); d >= 2*time.Second {
+				t.Errorf("reply came %v after entering the handler, want < 2s", d)
+			}
+			if tt.wantLines == 1 && (len(events) != 2 || events[0] != "loading" || events[1] != "reply") {
+				t.Errorf("LINE API order = %v, want [loading reply]", events)
+			}
+
+			if got := strings.Count(buf.String(), `"latency_ms"`); got != tt.wantLines {
+				t.Fatalf("latency_ms lines = %d, want %d:\n%s", got, tt.wantLines, buf.String())
+			}
+			if strings.Contains(buf.String(), userID) || strings.Contains(buf.String(), query) {
+				t.Errorf("log contains the user id or the query:\n%s", buf.String())
+			}
+			if tt.wantLines == 0 {
+				return
+			}
+			var entry map[string]any
+			for _, l := range logLines(t, buf, "start loading animation") {
+				if _, has := l["latency_ms"]; has {
+					entry = l
+				}
+			}
+			if entry == nil {
+				t.Fatalf("no 'start loading animation' entry with latency_ms:\n%s", buf.String())
+			}
+			if entry["ok"] != tt.wantOK {
+				t.Errorf("ok = %v, want %v", entry["ok"], tt.wantOK)
+			}
+			if ms, isNum := entry["latency_ms"].(float64); !isNum || ms < tt.minMS || ms > tt.maxMS {
+				t.Errorf("latency_ms = %v, want a number in [%v, %v]", entry["latency_ms"], tt.minMS, tt.maxMS)
 			}
 		})
 	}

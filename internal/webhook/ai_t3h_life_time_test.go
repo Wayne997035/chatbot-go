@@ -78,7 +78,7 @@ func TestLifeTimeNotOverLimit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := aiT3hFixture(t, tc.off)
 			turn, logs := aiT3fRun(t, f, tc.text)
-			aiT3hExpectOneRecord(t, f, turn, strengthActivityName, 3)
+			aiT3hExpectOneRecord(t, f, turn, fitness.StrengthActivityName, 3)
 			if f.qa.count() != 0 {
 				t.Errorf("qa calls = %d, want 0", f.qa.count())
 			}
@@ -119,7 +119,11 @@ func TestLifeTimeNotOverLimit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := aiT3hFixture(t, tc.off)
 			turn := aiT3bSend(t, f, "深蹲 60公斤 睡了8小時")
-			aiT3gExpectAsksSets(t, f, turn)
+			want := strengthSetsAskMessage
+			if !tc.off {
+				want = "「深蹲 60公斤 睡了8小時」" + strengthSetsAskMessage
+			}
+			aiT3gExpectAsksSets(t, f, turn, want)
 		})
 	}
 	t.Run("ai_off_weight_over_sleep_rejected", func(t *testing.T) {
@@ -130,9 +134,9 @@ func TestLifeTimeNotOverLimit(t *testing.T) {
 	})
 	t.Run("ai_off_weight_sleep_answer_records", func(t *testing.T) {
 		f := aiT3hFixture(t, true)
-		aiT3gExpectAsksSets(t, f, aiT3bSend(t, f, "深蹲 60公斤 睡了8小時"))
+		aiT3gExpectAsksSets(t, f, aiT3bSend(t, f, "深蹲 60公斤 睡了8小時"), strengthSetsAskMessage)
 		turn := aiT3bSend(t, f, "3組")
-		aiT3hExpectOneRecord(t, f, turn, strengthActivityName, 3)
+		aiT3hExpectOneRecord(t, f, turn, fitness.StrengthActivityName, 3)
 		if got := aiT3hPending(t, f, turn); got != "" {
 			t.Errorf("pending state after the answer = %q, want none", got)
 		}
@@ -179,7 +183,7 @@ func TestLifeTimeNotOverLimit(t *testing.T) {
 	})
 	t.Run("ai_off_sets_answer_life_time_new_message", func(t *testing.T) {
 		f := aiT3hFixture(t, true)
-		aiT3gExpectAsksSets(t, f, aiT3bSend(t, f, "深蹲 60公斤"))
+		aiT3gExpectAsksSets(t, f, aiT3bSend(t, f, "深蹲 60公斤"), strengthSetsAskMessage)
 		turn, logs := aiT3fRun(t, f, "睡了8小時")
 		aiT3hExpectAnswered(t, f, turn, implausibleWorkoutMessage)
 		if got := aiT3hPending(t, f, turn); got != "" {
@@ -224,7 +228,7 @@ func TestLifeTimeRuleRecord(t *testing.T) {
 	t.Run("ai_off_sleep_strength_activity_recorded", func(t *testing.T) {
 		f := aiT3hFixture(t, true)
 		turn := aiT3bSend(t, f, "睡了8小時 重訓1小時")
-		aiT3hExpectOneRecord(t, f, turn, strengthActivityName, 60)
+		aiT3hExpectOneRecord(t, f, turn, fitness.StrengthActivityName, 60)
 	})
 	// 整句不等於運動名，不是「只有運動名」的回問時間出口：落問答、不建狀態.
 	for _, tc := range []struct {
@@ -255,7 +259,7 @@ func TestLifeTimeRuleRecord(t *testing.T) {
 	t.Run("ai_off_strength_activity_sets_sleep_recorded", func(t *testing.T) {
 		f := aiT3hFixture(t, true)
 		turn, logs := aiT3fRun(t, f, "重訓 3組 睡了8小時")
-		aiT3hExpectOneRecord(t, f, turn, strengthActivityName, 3)
+		aiT3hExpectOneRecord(t, f, turn, fitness.StrengthActivityName, 3)
 		aiT3hExpectLog(t, logs, exitSetsFallback, aiFailed)
 	})
 	// 拆出的運動句只有生活時段：不反問「要記哪一個」，與「跑步 體重70」同一出口更新身體資料.

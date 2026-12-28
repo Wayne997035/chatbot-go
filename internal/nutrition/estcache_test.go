@@ -119,7 +119,7 @@ func TestEstimateCacheMissCallsAIOnceAndStores(t *testing.T) {
 		t.Fatal("[F37-41] value missing from local layer")
 	}
 	keys := mr.Keys()
-	if len(keys) != 1 || !strings.HasPrefix(keys[0], "mealest:v1:") || keys[0] != key {
+	if len(keys) != 1 || !strings.HasPrefix(keys[0], "mealest:v2:") || keys[0] != key {
 		t.Fatalf("[F37-41] redis keys = %v, want exactly %q", keys, key)
 	}
 	if ttl := mr.TTL(key); ttl <= 6*24*time.Hour || ttl > estimateTTL {
@@ -296,15 +296,15 @@ func TestEstimateCacheCorruptEntryIsMiss(t *testing.T) {
 		raw  string
 	}{
 		{"invalid json", `{not json`},
-		{"future schema", `{"v":2,"meal":{"foods":[{"name":"x","portion":"","calories":100,"protein_g":0,"carbs_g":0,"fat_g":0}],"place":null,"meal_type":"","snack_only":false,"advice":""}}`},
-		{"zero foods", `{"v":1,"meal":{"foods":[],"place":null,"meal_type":"","snack_only":false,"advice":""}}`},
-		{"calories below 1", `{"v":1,"meal":{"foods":[{"name":"x","portion":"","calories":0,"protein_g":0,"carbs_g":0,"fat_g":0}],"place":null,"meal_type":"","snack_only":false,"advice":""}}`},
-		{"unknown meal type", `{"v":1,"meal":{"foods":[{"name":"x","portion":"","calories":10,"protein_g":0,"carbs_g":0,"fat_g":0}],"place":null,"meal_type":"brunchy","snack_only":false,"advice":""}}`},
-		{"place without source", `{"v":1,"meal":{"foods":[{"name":"x","portion":"","calories":10,"protein_g":0,"carbs_g":0,"fat_g":0}],"place":{"name":"店","source":""},"meal_type":"","snack_only":false,"advice":""}}`},
+		{"future schema", `{"v":3,"meal":{"foods":[{"name":"x","portion":"","calories":100,"protein_g":0,"carbs_g":0,"fat_g":0}],"place":null,"meal_type":"","snack_only":false,"advice":""}}`},
+		{"zero foods", `{"v":2,"meal":{"foods":[],"place":null,"meal_type":"","snack_only":false,"advice":""}}`},
+		{"calories below 1", `{"v":2,"meal":{"foods":[{"name":"x","portion":"","calories":0,"protein_g":0,"carbs_g":0,"fat_g":0}],"place":null,"meal_type":"","snack_only":false,"advice":""}}`},
+		{"unknown meal type", `{"v":2,"meal":{"foods":[{"name":"x","portion":"","calories":10,"protein_g":0,"carbs_g":0,"fat_g":0}],"place":null,"meal_type":"brunchy","snack_only":false,"advice":""}}`},
+		{"place without source", `{"v":2,"meal":{"foods":[{"name":"x","portion":"","calories":10,"protein_g":0,"carbs_g":0,"fat_g":0}],"place":{"name":"店","source":""},"meal_type":"","snack_only":false,"advice":""}}`},
 		// [PR37 SE37-03] 命中的值也走 cleanFood / CleanPlaceName：網址、沒有文字的品名不收.
-		{"food name with url", `{"v":1,"meal":{"foods":[{"name":"see evil.example.com","portion":"","calories":10,"protein_g":0,"carbs_g":0,"fat_g":0}],"place":null,"meal_type":"","snack_only":false,"advice":""}}`},
-		{"food name without letters", `{"v":1,"meal":{"foods":[{"name":"123","portion":"","calories":10,"protein_g":0,"carbs_g":0,"fat_g":0}],"place":null,"meal_type":"","snack_only":false,"advice":""}}`},
-		{"place name with url", `{"v":1,"meal":{"foods":[{"name":"x","portion":"","calories":10,"protein_g":0,"carbs_g":0,"fat_g":0}],"place":{"name":"http://evil.example","source":"user"},"meal_type":"","snack_only":false,"advice":""}}`},
+		{"food name with url", `{"v":2,"meal":{"foods":[{"name":"see evil.example.com","portion":"","calories":10,"protein_g":0,"carbs_g":0,"fat_g":0}],"place":null,"meal_type":"","snack_only":false,"advice":""}}`},
+		{"food name without letters", `{"v":2,"meal":{"foods":[{"name":"123","portion":"","calories":10,"protein_g":0,"carbs_g":0,"fat_g":0}],"place":null,"meal_type":"","snack_only":false,"advice":""}}`},
+		{"place name with url", `{"v":2,"meal":{"foods":[{"name":"x","portion":"","calories":10,"protein_g":0,"carbs_g":0,"fat_g":0}],"place":{"name":"http://evil.example","source":"user"},"meal_type":"","snack_only":false,"advice":""}}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -401,7 +401,7 @@ func TestEstimateCacheCorruptEntryWarns(t *testing.T) {
 func TestEstimateCacheHitDropsAdviceWithURL(t *testing.T) {
 	mr, client := newEstMiniredis(t)
 	key := currentEstimateKey(true, "珍珠奶茶")
-	raw := `{"v":1,"meal":{"foods":[{"name":"珍珠奶茶","portion":"","calories":580,"protein_g":0,"carbs_g":0,"fat_g":0}],"place":null,"meal_type":"","snack_only":true,"advice":"go to evil.example.com"}}`
+	raw := `{"v":2,"meal":{"foods":[{"name":"珍珠奶茶","portion":"","calories":580,"protein_g":0,"carbs_g":0,"fat_g":0}],"place":null,"meal_type":"","snack_only":true,"advice":"go to evil.example.com"}}`
 	if err := mr.Set(key, raw); err != nil {
 		t.Fatal(err)
 	}

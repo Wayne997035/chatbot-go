@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"strings"
 	"time"
@@ -186,6 +187,8 @@ func parseAnalysis(text string) *ImageAnalysis {
 				out.Total.Add(&item.Nutrients)
 			}
 		}
+		dropped, zeroed := foodAnomalies(raw.Foods)
+		logFoodAnomalies("image", dropped, zeroed)
 		if len(out.Foods) == 0 {
 			return nil
 		}
@@ -207,12 +210,45 @@ func parseAnalysis(text string) *ImageAnalysis {
 	return out
 }
 
+// foodAnomalies [F1225-31] 回傳熱量超範圍的品項數，與其餘品項裡超範圍的營養素欄位數.
+func foodAnomalies(items []rawFood) (droppedCalories, zeroedGrams int) {
+	for i := range items {
+		if caloriesOutOfRange(math.Round(items[i].Calories)) {
+			droppedCalories++
+			continue
+		}
+		for _, v := range [...]float64{items[i].ProteinG, items[i].CarbsG, items[i].FatG} {
+			if gramsOutOfRange(v) {
+				zeroedGrams++
+			}
+		}
+	}
+	return droppedCalories, zeroedGrams
+}
+
+// logFoodAnomalies [F1225-31] 只記數字，不帶品名、份量與原文；source 是 image 或 text.
+func logFoodAnomalies(source string, droppedCalories, zeroedGrams int) {
+	if droppedCalories == 0 && zeroedGrams == 0 {
+		return
+	}
+	slog.Info("nutrition values rejected", "source", source, "dropped_calories", droppedCalories, "zeroed_grams", zeroedGrams)
+}
+
+// caloriesOutOfRange 傳入四捨五入後的熱量.
+func caloriesOutOfRange(calories float64) bool {
+	return calories < 1 || calories > maxItemCalories || math.IsNaN(calories)
+}
+
+func gramsOutOfRange(v float64) bool {
+	return v < 0 || v > maxGrams || math.IsNaN(v)
+}
+
 func cleanFood(item *rawFood) (meal.FoodItem, bool) {
 	name := strings.Join(strings.Fields(item.Name), " ")
 	// 先四捨五入再檢查：0.1 大卡會變成 0，不能當成一樣食物存下來.
 	calories := math.Round(item.Calories)
 	if name == "" || utf8.RuneCountInString(name) > maxNameRunes || ContainsURL(name) || !strings.ContainsFunc(name, unicode.IsLetter) ||
-		calories < 1 || calories > maxItemCalories || math.IsNaN(calories) {
+		caloriesOutOfRange(calories) {
 		return meal.FoodItem{}, false
 	}
 	return meal.FoodItem{
@@ -228,7 +264,7 @@ func cleanFood(item *rawFood) (meal.FoodItem, bool) {
 }
 
 func grams(v float64) float64 {
-	if v < 0 || v > maxGrams || math.IsNaN(v) {
+	if gramsOutOfRange(v) {
 		return 0
 	}
 	return math.Round(v*10) / 10

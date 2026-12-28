@@ -141,11 +141,6 @@ func totalMinutesOverLimit(text string) bool {
 	return (p.Activity == nil || isStrengthOrRowing(p.Activity)) && p.DurationMin > maxStrengthMinutes
 }
 
-// isStrengthOrRowing 活動是重訓或划船（與 NeedsStrengthAI 同一組名稱）.
-func isStrengthOrRowing(a *Activity) bool {
-	return a.Name == "重訓" || a.Name == "划船"
-}
-
 // literalOver re 的第 1 組數字（解析失敗、溢位不算）大於 limit；skipNext 內的字緊接在比對結果後面時不算（「3下午」）.
 func literalOver(re *regexp.Regexp, s string, limit float64, skipNext string) bool {
 	for _, loc := range re.FindAllStringSubmatchIndex(s, -1) {

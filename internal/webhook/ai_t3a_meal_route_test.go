@@ -455,19 +455,19 @@ func TestMealWithBodyGuard(t *testing.T) {
 		}
 	}
 	// [F1214-11] first = 排第一顆的按鈕：模型判 update_profile 排「更新身體資料」，其餘排「記成一餐」，兩種順序各自釘住.
-	wantAsk := func(t *testing.T, f *aiT3aFixture, first string) {
+	wantAsk := func(t *testing.T, f *aiT3aFixture, text, first string) {
 		t.Helper()
 		if len(f.meals.Items) != 0 || len(f.profiles.Items) != 0 || len(f.ai.reqs) != 0 || len(f.qa.asked) != 0 {
 			t.Errorf("meals=%d profiles=%d estimates=%d qa=%d, want all 0", len(f.meals.Items), len(f.profiles.Items), len(f.ai.reqs), len(f.qa.asked))
 		}
 		aiT3aWantOneReply(t, f)
-		if got := lastMessage(t, f.api)["text"]; got != askLiteral {
-			t.Errorf("card text = %q, want %q", got, askLiteral)
+		if got, want := lastMessage(t, f.api)["text"], prQuoted(text, askLiteral); got != want {
+			t.Errorf("card text = %q, want %q", got, want)
 		}
 		got := quickReplyTexts(t, f.api) // 排第一顆的是唯一帶著模型數值的那顆：模型判 update_profile 排「更新身體資料」，其餘排「記成一餐」
-		want := []string{"記成一餐", "更新身體資料", "取消"}
+		want := []string{"記成一餐", "更新身體資料", "兩個都記", "取消"}
 		if first == "更新身體資料" {
-			want = []string{"更新身體資料", "記成一餐", "取消"}
+			want = []string{"更新身體資料", "記成一餐", "兩個都記", "取消"}
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("buttons = %v, want %v", got, want)
@@ -501,7 +501,7 @@ func TestMealWithBodyGuard(t *testing.T) {
 			"workout high":          {aiT3aClassify(intent.LogWorkout, false, ""), "記成一餐"},
 			"profile high":          {aiT3aClassify(intent.UpdateProfile, false, `{"weight_kg":"50"}`), "更新身體資料"},
 		} {
-			t.Run(name, func(t *testing.T) { wantAsk(t, run(t, w30, c.classify), c.first) })
+			t.Run(name, func(t *testing.T) { wantAsk(t, run(t, w30, c.classify), w30, c.first) })
 		}
 	})
 	// 按鈕按下去：不再叫分類 AI，用原句與原數值處理.
@@ -534,7 +534,7 @@ func TestMealWithBodyGuard(t *testing.T) {
 	tapProfile := func(t *testing.T, text, classify, first string) *aiT3aFixture {
 		t.Helper()
 		f := run(t, text, classify)
-		wantAsk(t, f, first)
+		wantAsk(t, f, text, first)
 		f.h.handleTextMessage(context.Background(), "U1", "更新身體資料", "tok")
 		if len(f.api.replies) != 2 || len(f.meals.Items) != 0 || len(f.ai.reqs) != 0 || len(f.qa.asked) != 0 {
 			t.Errorf("%q: replies=%d meals=%d estimates=%d qa=%d, want 2/0/0/0", text, len(f.api.replies), len(f.meals.Items), len(f.ai.reqs), len(f.qa.asked))
@@ -599,7 +599,7 @@ func TestMealWithBodyGuard(t *testing.T) {
 		}
 	})
 	t.Run("plan_records_nothing", func(t *testing.T) { // G11：還沒吃的不會直接記；[F1211-02]「預計」與「打算」同等
-		wantAsk(t, run(t, "我體重50公斤 午餐打算吃牛肉麵", aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)), "記成一餐")
+		wantAsk(t, run(t, "我體重50公斤 午餐打算吃牛肉麵", aiT3aRawLow(intent.LogMeal, intent.LogWorkout, false)), "我體重50公斤 午餐打算吃牛肉麵", "記成一餐")
 		f := run(t, "體重 70 晚餐預計吃牛肉麵", aiT3aClassify(intent.LogMeal, false, ""))
 		if len(f.meals.Items) != 0 || len(f.profiles.Items) != 0 {
 			t.Errorf("meals=%d profiles=%d, want 0/0", len(f.meals.Items), len(f.profiles.Items))
@@ -616,7 +616,7 @@ func TestMealWithBodyGuard(t *testing.T) {
 			"體重 50 宵夜鹹酥雞", "體重 50 沒吃早餐 午餐吃了便當",
 		} {
 			t.Run(text, func(t *testing.T) {
-				wantAsk(t, run(t, text, aiT3aClassify(intent.UpdateProfile, false, `{"weight_kg":"50"}`)), "更新身體資料")
+				wantAsk(t, run(t, text, aiT3aClassify(intent.UpdateProfile, false, `{"weight_kg":"50"}`)), text, "更新身體資料")
 			})
 		}
 	})

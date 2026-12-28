@@ -9,8 +9,12 @@ package nutrition
 // 跑之前先看印出的預計呼叫次數與供應商順序：AI_PROVIDER_ORDER 含 claude 時是付費額度.
 
 import (
+	"chatbot-go/internal/ai"
 	"context"
+	"fmt"
+	"math"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -27,7 +31,7 @@ func TestLiveNutritionBaseline(t *testing.T) {
 	t.Logf("預計呼叫 %d 次（每句 %d 次）；以 %v 間隔節流約 %.1f 分鐘", planned, baselineRuns, gap, float64(planned)*gap.Minutes())
 	// 這行在讀金鑰之前執行，拿不到實際設定，所以傳 0 = 用 ai 預設的 MaxTotalAttempts.
 	t.Logf("跨供應商 failover 最壞約 %d 個請求（以 ai 預設 MaxTotalAttempts %d 計；有另外設定以設定為準）",
-		worstCaseRequests(planned, 0), aiDefaultMaxTotalAttempts)
+		worstCaseRequests(planned, 0), ai.DefaultMaxTotalAttempts)
 	if planned > liveNutriMaxCalls {
 		t.Fatalf("預計呼叫 %d 次，超過防呆上限 %d", planned, liveNutriMaxCalls)
 	}
@@ -47,4 +51,29 @@ func TestLiveNutritionBaseline(t *testing.T) {
 	}
 	results := evaluateBaseline(context.Background(), items, est, baselineRuns)
 	t.Log("\n" + formatReport(results, sumModels(results)))
+	t.Log("\n" + formatAnomalies(rec.answers))
+}
+
+// formatAnomalies 每個品項一行清洗前數值與偏差，結尾是超範圍數與偏差分布.
+func formatAnomalies(answers []string) string {
+	var b strings.Builder
+	var all []rawFood
+	b.WriteString("== 清洗前數值（kcal / protein_g / carbs_g / fat_g / 偏差）==\n")
+	for _, answer := range answers {
+		items := rawFoodsOf(answer)
+		for i := range items {
+			f := &items[i]
+			ratio, ok := deviation(f)
+			if !ok {
+				ratio = math.NaN()
+			}
+			fmt.Fprintf(&b, "%s: %g / %g / %g / %g / %s\n", f.Name, f.Calories, f.ProteinG, f.CarbsG, f.FatG, fmtNum(ratio, "%.3f"))
+		}
+		all = append(all, items...)
+	}
+	s := computeAnomalyStats(all)
+	fmt.Fprintf(&b, "回答 %d 份、品項 %d 個；超範圍熱量 %d、超範圍營養素 %d\n", len(answers), len(all), s.DroppedCalories, s.ZeroedGrams)
+	fmt.Fprintf(&b, "偏差分布（%d 個品項）：中位 %s、p90 %s、p95 %s、最大 %s\n",
+		s.Deviations, fmtNum(s.Median, "%.3f"), fmtNum(s.P90, "%.3f"), fmtNum(s.P95, "%.3f"), fmtNum(s.Max, "%.3f"))
+	return b.String()
 }

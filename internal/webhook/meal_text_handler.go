@@ -329,7 +329,7 @@ func (h *WebhookHandler) askMealClarify(ctx context.Context, userID, replyToken,
 		Text: truncateRunes(text, maxInputRunes), MealType: string(est.MealType), DayOffset: est.DayOffset,
 	}}
 	if !h.convManager.Available() {
-		_ = h.line.ReplyText(ctx, replyToken, est.Clarify.Question+"\n請直接打完整的描述，例如「午餐吃了"+est.Clarify.Options[0]+"」")
+		h.replyTypeWholeMeal(ctx, replyToken, text, est.Clarify)
 		return
 	}
 	setErr := h.convManager.Set(ctx, userID, state)
@@ -339,7 +339,7 @@ func (h *WebhookHandler) askMealClarify(ctx context.Context, userID, replyToken,
 		return
 	}
 	if setErr != nil {
-		_ = h.line.ReplyText(ctx, replyToken, est.Clarify.Question+"\n請直接打完整的描述，例如「午餐吃了"+est.Clarify.Options[0]+"」")
+		h.replyTypeWholeMeal(ctx, replyToken, text, est.Clarify)
 		return
 	}
 	items := make([]models.QuickReplyItem, 0, len(est.Clarify.Options)+2)
@@ -349,7 +349,13 @@ func (h *WebhookHandler) askMealClarify(ctx context.Context, userID, replyToken,
 	}
 	items = append(items, models.CameraItem("拍給我看"), models.MessageItem("取消", "取消"))
 	// [F1203-59] 追問是這一輪唯一的回覆：提醒附在這裡（使用者答完後的記錄回覆不再附，旗標不跨回合）.
-	_ = h.line.ReplyText(ctx, replyToken, est.Clarify.Question+profileNote(ctx), items...)
+	// [F1225-71] 問句帶原句.
+	_ = h.line.ReplyText(ctx, replyToken, askAbout(ctx, text, est.Clarify.Question)+profileNote(ctx), items...)
+}
+
+// replyTypeWholeMeal [F1225-71] 存不了追問狀態時，請使用者直接打完整描述；問句帶原句.
+func (h *WebhookHandler) replyTypeWholeMeal(ctx context.Context, replyToken, text string, c *nutrition.Clarify) {
+	_ = h.line.ReplyText(ctx, replyToken, askAbout(ctx, text, c.Question)+"\n請直接打完整的描述，例如「午餐吃了"+c.Options[0]+"」")
 }
 
 // handleMealConversation 追問與店家的回覆；回傳 false 表示不是這兩種狀態，或使用者換了話題.

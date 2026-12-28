@@ -4,6 +4,7 @@ import (
 	"chatbot-go/internal/ai"
 	"chatbot-go/internal/assistant"
 	"chatbot-go/internal/assistant/recordedit"
+	"chatbot-go/internal/conversation"
 	"chatbot-go/internal/fitness"
 	"chatbot-go/internal/models"
 	"chatbot-go/internal/nutrition"
@@ -250,6 +251,17 @@ func (h *WebhookHandler) runRecordEdit(ctx context.Context, m *textMessage) bool
 	}
 }
 
+// savePickAsk [F1225-85] 打字「第二個」也選得到：對話狀態只存標籤與暫存代號，紀錄 ID 仍只在暫存. 回 true = 已回覆.
+func (h *WebhookHandler) savePickAsk(ctx context.Context, m *textMessage, cands []recordedit.Candidate, nonce string) bool {
+	options := make([]string, len(cands))
+	for i, c := range cands {
+		options[i] = c.Label
+	}
+	return h.saveAsk(ctx, m.userID, m.replyToken, &conversation.PendingIntentClarify{
+		Kind: conversation.IntentClarifyPick, Text: m.text, Question: editPickMessage, Options: options, Nonce: nonce,
+	})
+}
+
 // reasonClass Reason 的穩定前綴（log 只記類別；Reason 冒號後面是範圍提示，不是使用者文字，但仍只記前綴）.
 func reasonClass(reason string) string {
 	for _, p := range []string{
@@ -377,5 +389,12 @@ func (h *WebhookHandler) offerCandidates(ctx context.Context, m *textMessage, ou
 		items = append(items, models.PostbackItem(c.Label, recordedit.PostbackData(recordedit.ActionPick, p.Nonce, i), c.Label))
 	}
 	items = append(items, models.PostbackItem("❌ 取消", recordedit.PostbackData(recordedit.ActionCancel, p.Nonce, 0), "取消"))
-	_ = h.line.ReplyText(ctx, m.replyToken, editPickMessage, items...)
+	if h.savePickAsk(ctx, m, cands, p.Nonce) {
+		return
+	}
+	question := editPickMessage
+	if m.fromRoute || inAIStage(ctx) { // [F1225-90] 退路進來的不加引號.
+		question = askAbout(withAIStage(ctx), m.text, question)
+	}
+	_ = h.line.ReplyText(ctx, m.replyToken, question, items...)
 }

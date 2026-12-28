@@ -481,7 +481,7 @@ func TestSportWithKeywordAsksBack(t *testing.T) {
 		f := newStrengthFixture(t)
 
 		long := strings.Repeat("好", 320)
-		if !f.h.askWorkoutOrProfile(context.Background(), "tok", long, long) {
+		if !f.h.askWorkoutOrProfile(context.Background(), nil, "tok", long, long) {
 			t.Fatal("askWorkoutOrProfile must report the message as handled")
 		}
 

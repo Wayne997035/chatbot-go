@@ -526,3 +526,22 @@ func TestClassifyPromptHasNow(t *testing.T) {
 		t.Errorf("Prompt order: must end with %q, got %q", want, req.Prompt)
 	}
 }
+
+// [F1225-23] TestAfterWeatherHintCoversConditions 追問提示涵蓋冷熱與適不適合出門、沒講時間地點填今天、其他照常判；只在旗標為真時附上.
+func TestAfterWeatherHintCoversConditions(t *testing.T) {
+	f := &fakeCompleter{answer: decisionJSON("weather_query", "high", false, `{"from":"2026-12-25","to":"2026-12-25"}`)}
+	c := New(f)
+	for _, hints := range []Hints{{AfterWeather: true}, {}} {
+		if _, err := c.Classify(context.Background(), "明天會很冷嗎", hints); err != nil {
+			t.Fatalf("Classify: %v", err)
+		}
+	}
+	for _, part := range []string{"明天會很冷嗎", "適不適合出門", "from、to 都填今天", "照常判"} {
+		if _, hint, _ := strings.Cut(f.reqs[0].Prompt, "\n旗標："); !strings.Contains(hint, part) {
+			t.Errorf("after-weather hint lacks %q: %s", part, hint)
+		}
+	}
+	if strings.Contains(f.reqs[1].Prompt, "適不適合出門") {
+		t.Errorf("unflagged prompt must not carry the hint: %s", f.reqs[1].Prompt)
+	}
+}

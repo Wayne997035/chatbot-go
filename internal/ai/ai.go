@@ -139,6 +139,9 @@ const (
 	defaultReserveSlice     = 4 * time.Second // [F1209-27]
 )
 
+// DefaultMaxTotalAttempts [F1225-33] MaxTotalAttempts 沒設定時的值，給套件外估算最壞請求數用.
+const DefaultMaxTotalAttempts = defaultMaxTotalAttempts
+
 // 供應商代號；設定的順序（AI_*_PROVIDER_ORDER）用的就是這些名稱.
 const (
 	ProviderGemini = "gemini"

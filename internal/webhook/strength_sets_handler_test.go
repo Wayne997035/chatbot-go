@@ -25,11 +25,32 @@ func wpStrengthState(t *testing.T, f *strengthFixture) *conversation.State {
 	return st
 }
 
-// wpStrengthWantAsked 斷言這句被回問組數：回覆是固定句、有三個快速回覆、狀態存了原句、沒寫入也沒叫 AI.
+// wpStrengthQuoted AI 路徑的回問組數全文：「原句前 20 字」加固定句.
+func wpStrengthQuoted(text string) string {
+	quote := []rune(strings.Join(strings.Fields(text), " "))
+	if len(quote) > 20 {
+		return "「" + string(quote[:20]) + "…」" + strengthSetsAskMessage
+	}
+	return "「" + string(quote) + "」" + strengthSetsAskMessage
+}
+
+// wpStrengthWantAsked 斷言 AI 路徑的這句被回問組數：回覆是帶原句的固定句，其餘同 wpStrengthWantAskedPlain.
 func wpStrengthWantAsked(t *testing.T, f *strengthFixture, reply, text string) {
 	t.Helper()
-	if reply != strengthSetsAskMessage {
-		t.Errorf("reply = %q, want strengthSetsAskMessage", reply)
+	wpStrengthWantAskedReply(t, f, reply, wpStrengthQuoted(text), text)
+}
+
+// wpStrengthWantAskedPlain 斷言 AI 停用時這句被回問組數：回覆是固定句原文.
+func wpStrengthWantAskedPlain(t *testing.T, f *strengthFixture, reply, text string) {
+	t.Helper()
+	wpStrengthWantAskedReply(t, f, reply, strengthSetsAskMessage, text)
+}
+
+// wpStrengthWantAskedReply 回覆等於 want、有三個快速回覆、狀態存了原句、沒寫入也沒叫 AI.
+func wpStrengthWantAskedReply(t *testing.T, f *strengthFixture, reply, want, text string) {
+	t.Helper()
+	if reply != want {
+		t.Errorf("reply = %q, want %q", reply, want)
 	}
 	if got := quickReplyTexts(t, f.api); len(got) != 3 || got[0] != "3組10下" || got[1] != "5組5下" || got[2] != "不用了" {
 		t.Errorf("quick replies = %v, want [3組10下 5組5下 不用了]", got)
@@ -62,17 +83,17 @@ func TestAskSetsFlow(t *testing.T) {
 	t.Run("row13 sentence with weight only is asked", func(t *testing.T) {
 		f := newStrengthFixture(t)
 		const text = "我今天深蹲60公斤"
-		wpStrengthWantAsked(t, f, f.send(t, text), text)
+		wpStrengthWantAskedPlain(t, f, f.send(t, text), text)
 	})
 	t.Run("row36 gym sentence is asked", func(t *testing.T) {
 		f := newStrengthFixture(t)
 		const text = "我健身房練深蹲 蹲了 100kg"
-		wpStrengthWantAsked(t, f, f.send(t, text), text)
+		wpStrengthWantAskedPlain(t, f, f.send(t, text), text)
 	})
 	t.Run("row43 one-moment word is not one rep, asked", func(t *testing.T) {
 		f := newStrengthFixture(t)
 		const text = "做一下深蹲 60公斤"
-		wpStrengthWantAsked(t, f, f.send(t, text), text)
+		wpStrengthWantAskedPlain(t, f, f.send(t, text), text)
 	})
 	t.Run("row42 equipment only is not asked", func(t *testing.T) {
 		f := newStrengthFixture(t)
@@ -115,7 +136,7 @@ func wpStrengthAnswerCases(t *testing.T) {
 	const ask = "我今天深蹲60公斤"
 	t.Run("M1 answer is recorded from the combined sentence", func(t *testing.T) {
 		f := newStrengthFixture(t)
-		wpStrengthWantAsked(t, f, f.send(t, ask), ask)
+		wpStrengthWantAskedPlain(t, f, f.send(t, ask), ask)
 		f.send(t, "5組5下")
 		w := f.oneWorkout(t)
 		if w.Activity != "重訓" || w.DurationMin != 5 || w.Source != workout.SourceText {
@@ -206,7 +227,7 @@ func wpStrengthAnswerCases(t *testing.T) {
 	t.Run("M8 yesterday keeps its day", func(t *testing.T) {
 		f := newStrengthFixture(t)
 		const yesterday = "昨天深蹲60公斤"
-		wpStrengthWantAsked(t, f, f.send(t, yesterday), yesterday)
+		wpStrengthWantAskedPlain(t, f, f.send(t, yesterday), yesterday)
 		reply := f.send(t, "5組5下")
 		w := f.oneWorkout(t)
 		want := f.now.AddDate(0, 0, -1)
@@ -236,8 +257,8 @@ func wpStrengthAnswerCases(t *testing.T) {
 	})
 	t.Run("M13 the same lift sentence again asks again", func(t *testing.T) {
 		f := newStrengthFixture(t)
-		wpStrengthWantAsked(t, f, f.send(t, ask), ask)
-		wpStrengthWantAsked(t, f, f.send(t, ask), ask)
+		wpStrengthWantAskedPlain(t, f, f.send(t, ask), ask)
+		wpStrengthWantAskedPlain(t, f, f.send(t, ask), ask)
 	})
 	t.Run("M21 answer after five minutes is a fresh message", func(t *testing.T) {
 		f := newStrengthFixture(t)
@@ -265,7 +286,7 @@ func wpStrengthAnswerCases(t *testing.T) {
 		if n := utf8.RuneCountInString(long); n >= maxInputRunes {
 			t.Fatalf("setup: the ask sentence has %d runes, want just under %d", n, maxInputRunes)
 		}
-		wpStrengthWantAsked(t, f, f.send(t, long), long)
+		wpStrengthWantAskedPlain(t, f, f.send(t, long), long)
 		f.send(t, "5下") // 只有次數，AI 失敗：再問，合併句存回狀態
 		st := wpStrengthState(t, f)
 		if st == nil || st.Strength == nil {
@@ -298,7 +319,7 @@ func wpStrengthAnswerCases(t *testing.T) {
 	})
 	t.Run("M24 [F1203-58] a bare weight answer neither changes the profile nor drops the pending lift", func(t *testing.T) {
 		f := newStrengthFixture(t)
-		wpStrengthWantAsked(t, f, f.send(t, ask), ask)
+		wpStrengthWantAskedPlain(t, f, f.send(t, ask), ask)
 		wpProfileSeedWeight(t, f)
 		reply := f.send(t, "60公斤")
 		wpProfileUntouched(t, f, "60公斤")
@@ -315,7 +336,7 @@ func wpStrengthAnswerCases(t *testing.T) {
 	t.Run("M23 [F1203-58] an answer the AI calls not-strength falls through to the assistant", func(t *testing.T) {
 		f := newStrengthFixture(t, `{"kind":"other"}`)
 		const lift = "我今天臥推60公斤"
-		wpStrengthWantAsked(t, f, f.send(t, lift), lift)
+		wpStrengthWantAskedPlain(t, f, f.send(t, lift), lift)
 		before := len(f.api.replies)
 		f.send(t, "5組5下")
 		if got := len(f.api.replies) - before; got != 1 {
@@ -329,7 +350,7 @@ func wpStrengthAnswerCases(t *testing.T) {
 	t.Run("M12 [F1203-58] keyword sentence asked then answered keeps the reminder", func(t *testing.T) {
 		f := newStrengthFixture(t)
 		const text = "深蹲60公斤 體重 70"
-		wpStrengthWantAsked(t, f, f.send(t, text), text)
+		wpStrengthWantAskedPlain(t, f, f.send(t, text), text)
 		reply := f.send(t, "5組5下")
 		f.oneWorkout(t)
 		mustContainAll(t, reply, strings.TrimPrefix(profileNotUpdatedNote, "\n"))
@@ -340,7 +361,7 @@ func wpStrengthAnswerCases(t *testing.T) {
 	})
 	t.Run("M22 answering 1下 records one set", func(t *testing.T) {
 		f := newStrengthFixture(t)
-		wpStrengthWantAsked(t, f, f.send(t, ask), ask)
+		wpStrengthWantAskedPlain(t, f, f.send(t, ask), ask)
 		reply := f.send(t, "1下")
 		if reply == strengthSetsAskMessage {
 			t.Fatalf("asked a second time: %q", reply)

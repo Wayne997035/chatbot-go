@@ -500,3 +500,30 @@ func TestManyPlacesTurnIsDroppedAfterErasureRace(t *testing.T) {
 		})
 	}
 }
+
+// [F1225-24] TestConditionFollowUpUsesLastPlace 剛查完天氣、沒講地點的冷熱追問沿用上次地點；隔一輪聊天或沒有單一上次地點就不猜.
+func TestConditionFollowUpUsesLastPlace(t *testing.T) {
+	seam := installWeekSeam(t, "一週分析回覆")
+	f, c := weekFixture(t, weekDecision(""))
+	mustContain(t, f.say(t, "內湖"), "內湖區")
+	before := c.count()
+	f.say(t, "明天會很冷嗎")
+	if c.count() != before+1 || seam.builds() != 1 {
+		t.Fatalf("classifier=%d builds=%d, want one classification and one analysis", c.count()-before, seam.builds())
+	}
+	if req := seam.lastReq(t); len(req.Places) != 1 || req.Places[0].Label != "台北市 內湖區" || req.UserText != "明天會很冷嗎" {
+		t.Errorf("request = %+v, want the last place 台北市 內湖區 and the original text", req)
+	}
+	f.say(t, "內湖")
+	c.setRes(&intent.Decision{Intent: intent.Chitchat, Confidence: intent.ConfidenceHigh, Args: map[string]string{}})
+	f.say(t, "士林夜市好吃嗎")
+	c.setRes(weekDecision(""))
+	f.say(t, "明天會很冷嗎")
+	if seam.builds() != 1 {
+		t.Errorf("after a chat turn the last place must not be used: builds=%d", seam.builds())
+	}
+	f.say(t, "中正區") // 台北、基隆兩筆：沒有單一上次地點
+	if reply := f.say(t, "明天適合出門嗎"); seam.builds() != 1 || strings.Contains(reply, "內湖區") {
+		t.Errorf("no single last place, must not guess 內湖: builds=%d reply=%s", seam.builds(), reply)
+	}
+}

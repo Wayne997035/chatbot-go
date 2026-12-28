@@ -296,7 +296,11 @@ func (h *WebhookHandler) geocodeWithLoading(ctx, gctx context.Context, userID, t
 	}
 
 	lctx, cancel := context.WithTimeout(ctx, geocodeLoadingCallTimeout)
-	if err := h.line.StartLoading(lctx, userID, geocodeLoadingSeconds); err != nil {
+	start := time.Now()
+	err := h.line.StartLoading(lctx, userID, geocodeLoadingSeconds)
+	// [F1225-45] 這次呼叫花多久、成不成功；不記使用者與查詢字.
+	slog.InfoContext(ctx, "start loading animation", "latency_ms", time.Since(start).Milliseconds(), "ok", err == nil)
+	if err != nil {
 		slog.Debug("start loading animation", "error", redact.Error(err))
 	}
 	cancel()

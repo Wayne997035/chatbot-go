@@ -105,10 +105,14 @@ func (h *WebhookHandler) classifyIntent(ctx context.Context, m *textMessage) (ou
 // intentHints [F1204-04] 送進分類器的封閉旗標：「上一輪助理剛提議改紀錄、這一句是肯定短句」與 [F1215-67]「上一輪剛回天氣」；
 // 不送 userID、紀錄、對話歷史.
 func (h *WebhookHandler) intentHints(ctx context.Context, m *textMessage) intent.Hints {
-	return intent.Hints{
+	hints := intent.Hints{
 		LastTurnOfferedEdit: isAffirmative(m.text) && h.assistant != nil && h.assistant.LastTurnOfferedEdit(ctx, m.userID),
 		AfterWeather:        m.afterWeather,
 	}
+	if p := m.pending; p != nil { // [F1225-80] 指標欄位讓這則不讀也不寫分類快取.
+		hints.Pending = &intent.PendingHint{Text: p.text, Question: p.question, Options: p.options}
+	}
+	return hints
 }
 
 // routeIntent [F1204-04] 分類成功後的唯一分派：查分派表；handler 回 Declined（前置條件不成立）→ false 交給問答，絕不回 legacy.
@@ -118,6 +122,7 @@ func (h *WebhookHandler) routeIntent(ctx context.Context, m *textMessage, res *i
 		logIntentRouted(ctx, res, routeLogUnrouted) // [F1204-27]
 		return false
 	}
+	m.fromRoute = true
 	outcome := route.Handle(h, ctx, m, res)
 	logIntentRouted(ctx, res, routeLogName(outcome)) // [F1204-27]
 	switch outcome {

@@ -206,6 +206,8 @@ func TestLogWorkoutRoute(t *testing.T) {
 				off := aiT3bOffFixture(t, "")
 				gotOn := aiT3bSnapshot(t, on, aiT3bSend(t, on, text))
 				gotOff := aiT3bSnapshot(t, off, aiT3bSend(t, off, text))
+				// 只有回問組數的問句容許差在引號；引用的是入口轉過半形的原句.
+				gotOn.last = strings.Replace(gotOn.last, wpStrengthQuoted(foldFullwidthNumber(text)), strengthSetsAskMessage, 1)
 				if gotOn != gotOff {
 					t.Errorf("%s %q differs:\n  AI on : %+v\n  AI off: %+v", id, text, gotOn, gotOff)
 				}
@@ -542,8 +544,12 @@ func TestAlsoAskWorkout(t *testing.T) {
 					t.Errorf("workouts=%d state=%q qa=%d, want 0, %q, 0", len(f.workouts.Items), o.state, f.qa.count(), r.state)
 				}
 				msgs := aiT3bOneReplyOf(t, turn, 1)
-				if msgs[0].Text != aiT3bLastText(ref) {
-					t.Errorf("reply %q, want the plain follow-up %q", msgs[0].Text, aiT3bLastText(ref))
+				want := aiT3bLastText(ref)
+				if r.state == string(conversation.TypeStrengthSets) {
+					want = "「我今天深蹲60公斤 消耗多少」" + strengthSetsAskMessage // 引用的是這一案自己送出的整句
+				}
+				if msgs[0].Text != want {
+					t.Errorf("reply %q, want the plain follow-up %q", msgs[0].Text, want)
 				}
 			})
 		}
@@ -577,17 +583,17 @@ func TestAIMixedSportAsksBack(t *testing.T) {
 		askLiteral  = "這句同時有運動和身體資料，要記哪一個？"
 		noteLiteral = "身體資料沒有更新"
 	)
-	wantNoWrites := func(t *testing.T, f *legacyGoldenFixture, turn legacyGoldenTurn) {
+	wantNoWrites := func(t *testing.T, f *legacyGoldenFixture, turn legacyGoldenTurn, state string) {
 		t.Helper()
 		o := f.observe(t, []legacyGoldenTurn{turn})
-		if o.WorkoutWrites != 0 || o.MealWrites != 0 || o.ProfileChanged || o.PendingState != "" {
-			t.Errorf("writes: workouts=%d meals=%d profile=%t state=%q, want none", o.WorkoutWrites, o.MealWrites, o.ProfileChanged, o.PendingState)
+		if o.WorkoutWrites != 0 || o.MealWrites != 0 || o.ProfileChanged || o.PendingState != state {
+			t.Errorf("writes: workouts=%d meals=%d profile=%t state=%q, want no write and state %q", o.WorkoutWrites, o.MealWrites, o.ProfileChanged, o.PendingState, state)
 		}
 	}
-	wantCard := func(t *testing.T, f *legacyGoldenFixture, turn legacyGoldenTurn, buttons map[string]string) {
+	wantCard := func(t *testing.T, f *legacyGoldenFixture, turn legacyGoldenTurn, text string, buttons map[string]string) {
 		t.Helper()
-		if got := aiT3bLastText(turn); got != askLiteral {
-			t.Errorf("reply = %q, want %q", got, askLiteral)
+		if got := aiT3bLastText(turn); got != prQuoted(text, askLiteral) {
+			t.Errorf("reply = %q, want %q", got, prQuoted(text, askLiteral))
 		}
 		got := wpProfileButtons(t, f.api)
 		if len(got) != len(buttons) {
@@ -598,11 +604,11 @@ func TestAIMixedSportAsksBack(t *testing.T) {
 				t.Errorf("button %q = %q, want %q (all buttons %v)", k, got[k], v, got)
 			}
 		}
-		wantNoWrites(t, f, turn)
+		wantNoWrites(t, f, turn, "intent_clarify") // [F1225-84] AI 路徑的混合卡存狀態.
 	}
 	wantNotCard := func(t *testing.T, turn legacyGoldenTurn) {
 		t.Helper()
-		if got := aiT3bLastText(turn); got == askLiteral {
+		if got := aiT3bLastText(turn); prUnquoted(got) == askLiteral {
 			t.Errorf("reply is the mixed-sport card %q, want something else", got)
 		}
 	}
@@ -610,7 +616,7 @@ func TestAIMixedSportAsksBack(t *testing.T) {
 	t.Run("w44_workout_high", func(t *testing.T) { // U1
 		f := aiT3bFixture(t, intent.LogWorkout, false, "")
 		turn := aiT3bSend(t, f, aiT3bCorpusText(t, "W44"))
-		wantCard(t, f, turn, map[string]string{"記成運動": "跑步 30分鐘", "更新身體資料": "體重 70", "取消": "取消"})
+		wantCard(t, f, turn, aiT3bCorpusText(t, "W44"), map[string]string{"記成運動": "跑步 30分鐘", "更新身體資料": "體重 70", "取消": "取消"})
 		if f.qa.count() != 0 {
 			t.Errorf("QA calls = %d, want 0", f.qa.count())
 		}
@@ -618,13 +624,13 @@ func TestAIMixedSportAsksBack(t *testing.T) {
 	t.Run("w51_workout_high", func(t *testing.T) { // U2
 		f := aiT3bFixture(t, intent.LogWorkout, false, "")
 		turn := aiT3bSend(t, f, aiT3bCorpusText(t, "W51"))
-		wantCard(t, f, turn, map[string]string{"記成運動": "跑步 30分鐘 30歲", "更新身體資料": "身高 175", "取消": "取消"})
+		wantCard(t, f, turn, aiT3bCorpusText(t, "W51"), map[string]string{"記成運動": "跑步 30分鐘 30歲", "更新身體資料": "身高 175", "取消": "取消"})
 	})
 	t.Run("profile_route_asks", func(t *testing.T) { // U3：模型回 update_profile high 也走同一道反問，身體資料不得被寫
 		f := newLegacyGoldenFixture(t)
 		f.h.WithIntent(intent.New(aiT3bIntentCompleter{text: `{"intent":"update_profile","confidence":"high","alt":"","also_ask":false,"args":{"weight_kg":"70"}}`}))
 		turn := aiT3bSend(t, f, aiT3bCorpusText(t, "W44"))
-		wantCard(t, f, turn, map[string]string{"記成運動": "跑步 30分鐘", "更新身體資料": "體重 70", "取消": "取消"})
+		wantCard(t, f, turn, aiT3bCorpusText(t, "W44"), map[string]string{"記成運動": "跑步 30分鐘", "更新身體資料": "體重 70", "取消": "取消"})
 	})
 	t.Run("also_ask_no_answer", func(t *testing.T) { // U4
 		f := aiT3bFixture(t, intent.LogWorkout, true, "")
@@ -632,7 +638,7 @@ func TestAIMixedSportAsksBack(t *testing.T) {
 		if len(turn.Replies) != 1 || len(turn.Replies[0]) != 1 {
 			t.Fatalf("replies = %+v, want exactly one Reply with one message", turn.Replies)
 		}
-		wantCard(t, f, turn, map[string]string{"記成運動": "跑步 30分鐘", "更新身體資料": "體重 70", "取消": "取消"})
+		wantCard(t, f, turn, aiT3bCorpusText(t, "W44"), map[string]string{"記成運動": "跑步 30分鐘", "更新身體資料": "體重 70", "取消": "取消"})
 		if f.qa.count() != 0 {
 			t.Errorf("QA calls = %d, want 0 (the card must not be merged with an answer)", f.qa.count())
 		}
@@ -657,7 +663,7 @@ func TestAIMixedSportAsksBack(t *testing.T) {
 
 		g := aiT3bFixture(t, intent.LogWorkout, false, "")
 		turn = aiT3bSend(t, g, aiT3bCorpusText(t, "M12"))
-		aiT3gExpectAsksSets(t, g, turn)
+		aiT3gExpectAsksSets(t, g, turn, "「深蹲60公斤 體重 70」"+strengthSetsAskMessage)
 		wantNotCard(t, turn)
 	})
 	t.Run("backpack_recorded", func(t *testing.T) { // U7
@@ -690,13 +696,13 @@ func TestAIMixedSportAsksBack(t *testing.T) {
 			t.Errorf("QA calls = %d, want 1", f.qa.count())
 		}
 		wantNotCard(t, turn)
-		wantNoWrites(t, f, turn)
+		wantNoWrites(t, f, turn, "")
 	})
 	t.Run("future_day_not_asked", func(t *testing.T) { // U10：未來日固定句先於反問
 		f := aiT3bFixture(t, intent.LogWorkout, false, "")
 		turn := aiT3bSend(t, f, "明天跑步 30分鐘 體重 70")
 		wantNotCard(t, turn)
-		wantNoWrites(t, f, turn)
+		wantNoWrites(t, f, turn, "")
 		if got := aiT3bLastText(turn); got != dayFutureMessage {
 			t.Errorf("reply = %q, want the future-day fixed sentence %q", got, dayFutureMessage)
 		}
@@ -705,7 +711,7 @@ func TestAIMixedSportAsksBack(t *testing.T) {
 		f := aiT3bFixture(t, intent.LogWorkout, false, "")
 		turn := aiT3bSend(t, f, "我想跑步 30分鐘 體重 70")
 		wantNotCard(t, turn)
-		wantNoWrites(t, f, turn)
+		wantNoWrites(t, f, turn, "")
 		if f.qa.count() != 1 {
 			t.Errorf("QA calls = %d, want 1 (declined → Q&A)", f.qa.count())
 		}
@@ -738,8 +744,8 @@ func TestMixedSportGuard(t *testing.T) {
 	wantAsk := func(t *testing.T, text, classify string) map[string]string {
 		t.Helper()
 		f, turn := send(t, text, classify)
-		if got := aiT3bLastText(turn); got != askLiteral {
-			t.Errorf("reply = %q, want %q", got, askLiteral)
+		if got := aiT3bLastText(turn); got != prQuoted(text, askLiteral) {
+			t.Errorf("reply = %q, want %q", got, prQuoted(text, askLiteral))
 		}
 		if f.qa.count() != 0 {
 			t.Errorf("QA calls = %d, want 0", f.qa.count())
@@ -750,8 +756,8 @@ func TestMixedSportGuard(t *testing.T) {
 	wantUntouched := func(t *testing.T, text, classify string) {
 		t.Helper()
 		f, turn := send(t, text, classify)
-		if got := aiT3bLastText(turn); got != intentClarifyPrompt {
-			t.Errorf("reply = %q, want the generic clarify card %q", got, intentClarifyPrompt)
+		if got := aiT3bLastText(turn); got != prQuoted(text, intentClarifyPrompt) {
+			t.Errorf("reply = %q, want the generic clarify card %q", got, prQuoted(text, intentClarifyPrompt))
 		}
 		wantNoWrites(t, f)
 	}

@@ -13,11 +13,11 @@ import (
 // aiT3gMultiAnswer 「深蹲 硬舉 臥推 共2小時」的合格明細：三個動作加使用者寫的總時間 120 分鐘.
 const aiT3gMultiAnswer = `{"kind":"strength","exercises":[{"name":"深蹲","sets":3,"reps":10},{"name":"硬舉","sets":3,"reps":5},{"name":"臥推","sets":3,"reps":8}],"total_minutes":120,"comment":"好"}`
 
-// aiT3gExpectAsksSets 斷言回問組數：0 筆、最後一則 strengthSetsAskMessage、建了回問狀態、重訓 AI 呼叫 0 次.
-func aiT3gExpectAsksSets(t *testing.T, f *legacyGoldenFixture, turn legacyGoldenTurn) {
+// aiT3gExpectAsksSets 斷言回問組數：0 筆、最後一則等於 want、建了回問狀態、重訓 AI 呼叫 0 次.
+func aiT3gExpectAsksSets(t *testing.T, f *legacyGoldenFixture, turn legacyGoldenTurn, want string) {
 	t.Helper()
-	if len(f.workouts.Items) != 0 || aiT3bLastText(turn) != strengthSetsAskMessage || f.strength.count() != 0 {
-		t.Errorf("workouts=%+v reply=%q strengthAI=%d, want 0, strengthSetsAskMessage, 0", f.workouts.Items, aiT3bLastText(turn), f.strength.count())
+	if len(f.workouts.Items) != 0 || aiT3bLastText(turn) != want || f.strength.count() != 0 {
+		t.Errorf("workouts=%+v reply=%q strengthAI=%d, want 0, %q, 0", f.workouts.Items, aiT3bLastText(turn), f.strength.count(), want)
 	}
 	if got := f.observe(t, []legacyGoldenTurn{turn}).PendingState; got != string(conversation.TypeStrengthSets) {
 		t.Errorf("pending state = %q, want %q", got, conversation.TypeStrengthSets)
@@ -99,7 +99,11 @@ func TestOverLimitGapRejected(t *testing.T) {
 				f = aiT3bFixture(t, intent.LogWorkout, false, "")
 			}
 			turn := aiT3bSend(t, f, tc.text)
-			aiT3gExpectAsksSets(t, f, turn)
+			want := strengthSetsAskMessage
+			if !tc.off {
+				want = "「" + tc.text + "」" + strengthSetsAskMessage
+			}
+			aiT3gExpectAsksSets(t, f, turn, want)
 		})
 	}
 
