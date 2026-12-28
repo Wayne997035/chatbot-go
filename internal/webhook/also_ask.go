@@ -154,7 +154,7 @@ func (h *WebhookHandler) composeAlsoAsk(ctx context.Context, m *textMessage, rec
 	}
 	actx, cancel := context.WithTimeout(ctx, t)
 	defer cancel()
-	actx, ac := line.WithReplyCapture(actx)
+	actx, ac := line.WithReplyCapture(withoutSearchOffer(actx)) // [F1227-33] 合併回覆會拿掉回答的按鈕.
 	h.answerWith(actx, m.userID, m.text, m.replyToken, assistant.Hints{EditTried: m.editTried, Recorded: kind})
 	h.sendAlsoAsk(ctx, m, mergeAlsoAskReplies(recorded, ac.Messages()))
 	return routeHandled

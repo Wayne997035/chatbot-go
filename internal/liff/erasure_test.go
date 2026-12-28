@@ -345,7 +345,7 @@ func TestFrontendProfileSaveHandles410(t *testing.T) {
 
 var (
 	selectReEnabled = regexp.MustCompile(`loadAll\(\)\.catch\(function \(\) \{ select\.disabled = false; announceStatus\("已更新份量，但重新載入失敗，請稍後再試", true\); \}\);`)
-	reloadStatus    = regexp.MustCompile(`^(?:show|announce)Status\("([^"]+)", true(?:, (?:ctrl\.form|f))?\);\s*$`)
+	reloadStatus    = regexp.MustCompile(`^(?:showStatus\("([^"]+)", true|announceStatus\("([^"]+)", true(?:, (?:ctrl\.form|f))?)\);\s*$`)
 	reloadGuard     = regexp.MustCompile(`gen (?:!==|===) state\.gen`)
 	handlerOpen     = regexp.MustCompile(`\.(?:then|catch)\(function`)
 	namedFunc       = regexp.MustCompile(`(?m)^\s*function (\w+)\(`)
@@ -422,7 +422,7 @@ func reloadSiteProblems(src string) []string {
 			last += ";"
 		}
 		m := reloadStatus.FindStringSubmatch(last)
-		if len(m) < 2 || !approvedReloadSentences[m[1]] {
+		if len(m) < 3 || !approvedReloadSentences[m[1]+m[2]] {
 			problems = append(problems, where+": the .catch handler must end with showStatus/announceStatus(<approved sentence>, true): "+strings.TrimSpace(src[bodyStart:end]))
 			continue
 		}
@@ -546,4 +546,20 @@ func TestScaleMealAfterErasureReturns404(t *testing.T) {
 			t.Errorf("status = %d, want 200: %s", rec.Code, rec.Body.String())
 		}
 	})
+}
+
+// showStatus 的第三個參數是 role：把表單傳給它，訊息就不再當警示唸出來；只有 announceStatus 收表單.
+func TestReloadStatusFormArgument(t *testing.T) {
+	for line, want := range map[string]bool{
+		`announceStatus("讀取失敗，請稍後再試", true, f);`:         true,
+		`announceStatus("讀取失敗，請稍後再試", true, ctrl.form);`: true,
+		`announceStatus("讀取失敗，請稍後再試", true);`:            true,
+		`showStatus("讀取失敗，請稍後再試", true);`:                true,
+		`showStatus("讀取失敗，請稍後再試", true, f);`:             false,
+		`announceStatus("讀取失敗，請稍後再試", false, f);`:        false,
+	} {
+		if got := reloadStatus.MatchString(line); got != want {
+			t.Errorf("reloadStatus matches %q = %v, want %v", line, got, want)
+		}
+	}
 }

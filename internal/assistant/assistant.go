@@ -272,6 +272,8 @@ type Reply struct {
 	MentionsFood bool
 	// Options [F1203-44] 非空時只回這些快速選項（反問用，程式組、不經模型）；零值 = 現狀.
 	Options []Option
+	// OfferSearch [F1227-32] 模型認為要查網路、且不屬於不出按鈕的情況；false = 現狀.
+	OfferSearch bool
 }
 
 // splitMealMarker 移除所有標記，並回報是否出現過.
@@ -295,6 +297,8 @@ type Assistant struct {
 	now       func() time.Time
 	// lookupUsers [F1209-12] 可用「AI 自己查紀錄」的 userId；空 = 沒有人能用.
 	lookupUsers map[string]struct{}
+	// searchOffer [F1227-31] 開啟時 System 加上網查後綴並剝掉標記；false = 位元組同現行.
+	searchOffer bool
 }
 
 // Config 建立 Assistant 的依賴；除了 Completer 都可為 nil.
@@ -330,6 +334,8 @@ type Config struct {
 	Order []string
 	// LookupUsers [F1209-12] 白名單（LINE userId，完全相等比對）；空 = 沒有人能用，名單外維持現行問答.
 	LookupUsers []string
+	// SearchOffer [F1227-31] 上網查按鈕開關.
+	SearchOffer bool
 }
 
 // New 建立 Assistant；Completer 為 nil 時回傳 nil（AI 未啟用）.
@@ -350,6 +356,7 @@ func New(c *Config) *Assistant {
 	return &Assistant{
 		completer: c.Completer, meals: c.Meals, workouts: c.Workouts, profiles: c.Profiles,
 		weather: c.Weather, alerts: c.Alerts, history: h, order: c.Order, now: time.Now, lookupUsers: users,
+		searchOffer: c.SearchOffer,
 	}
 }
 
@@ -419,14 +426,15 @@ func (a *Assistant) AnswerWith(ctx context.Context, userID, question string, hin
 	// [F1209-13] 40 秒涵蓋規劃與讀取，所以計時要在查紀錄之前開始.
 	ctx, cancel := context.WithTimeout(ctx, answerTimeout)
 	defer cancel()
-	system, limit, lookupBlock := systemPrompt, maxAnswerRunes, ""
+	system, limit, lookupBlock, records := systemPrompt, maxAnswerRunes, "", 0
 	if lookupOn {
 		out := a.lookup(ctx, userID, question, turns, &rec)
-		system, lookupBlock = systemPrompt+systemPromptLookup, "\n"+out.block+"\n"
+		system, lookupBlock, records = systemPrompt+systemPromptLookup, "\n"+out.block+"\n", out.records
 		if out.records > 0 { // [F1209-16] 列表一筆一行，不受 1200 字限制
 			limit = maxListAnswerRunes
 		}
 	}
+	system = a.withSearchOffer(system) // [F1227-31] 在 lookup 後綴之後.
 	prompt := "【使用者資料】\n" + userCtx + formatHistory(turns) + note + topic + lookupBlock + "\n【問題】\n" + question
 	req := &ai.Request{
 		System: system,
@@ -436,7 +444,8 @@ func (a *Assistant) AnswerWith(ctx context.Context, userID, question string, hin
 		Final: true,
 		// 用送出前同一套整理判斷：濾掉謊稱句後變空、只剩標籤、太短 → 這家不算回答，換下一家.
 		Accept: func(text string) bool {
-			answer, _, _ := finalizeN(text, limit)
+			body, _ := a.stripSearch(text) // [F1227-30] 整則只有標記 = 這家不算回答.
+			answer, _, _ := finalizeN(body, limit)
 			return usable(answer)
 		},
 	}
@@ -462,7 +471,8 @@ func (a *Assistant) AnswerWith(ctx context.Context, userID, question string, hin
 		return nil, ErrUnavailable
 	}
 	// [F32-07] 過濾必須早於 history.Append：history 會把上一輪回答原樣餵回下一輪 prompt，沒濾就是把假宣稱當範例.
-	answer, food, removed := finalizeN(res.Text, limit)
+	text, wanted := a.stripSearch(res.Text) // [F1227-30] 在整理與寫 history 之前剝掉標記.
+	answer, food, removed := finalizeN(text, limit)
 	if removed > 0 {
 		slog.Info("assistant removed record claims", "count", removed)
 	}
@@ -472,7 +482,7 @@ func (a *Assistant) AnswerWith(ctx context.Context, userID, question string, hin
 	}
 	slog.Info("assistant answered", "provider", res.Provider, "model", res.Model)
 	a.history.Append(ctx, userID, Turn{Question: question, Answer: answer})
-	return &Reply{Text: answer, MentionsFood: food}, nil
+	return &Reply{Text: answer, MentionsFood: food, OfferSearch: offerSearch(wanted, question, hints, food, records)}, nil
 }
 
 // editOfferConsumedNote [F34-07] 提議被客人回覆後寫進 history 的固定句：只描述客人動作，不描述系統做了什麼.

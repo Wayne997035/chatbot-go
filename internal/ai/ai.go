@@ -60,6 +60,30 @@ type Request struct {
 	MinAttempt time.Duration
 	// ReserveLater 替後面每一家已設定的供應商各留 1 次（總上限不變）；看圖不需設（本來就留）；false = 不留. [F1209-25]
 	ReserveLater bool
+	// Search [F1227-01] 上網查的設定與結果，只有 claude-search 使用. [F1227-03] 其他供應商忽略它.
+	// 供應商會回寫 Out，同一個 Request 不可同時交給兩個 goroutine（路由本來就是一家一家試）.
+	Search *SearchOptions
+}
+
+// SearchOptions [F1227-01] 一次上網查的設定與結果.
+type SearchOptions struct {
+	// MaxUses 這次請求最多搜尋幾次；<=0 不送請求.
+	MaxUses int
+	// Out 供應商只在成功時整個覆寫，失敗時不動.
+	Out SearchOutcome
+}
+
+// SearchOutcome [F1227-02] 上網查用到的來源與搜尋次數.
+type SearchOutcome struct {
+	// Sources 回答引用的網頁，依出現順序、同網址一筆；未過濾，顯示前由呼叫端過濾.
+	Sources []Source
+	// Searches 供應商回報的搜尋次數.
+	Searches int
+}
+
+// Source 一個引用來源.
+type Source struct {
+	Title, URL string
 }
 
 // Capability 依內容判斷需要的模型能力.
@@ -148,6 +172,8 @@ const (
 	ProviderGroq   = "groq"
 	ProviderNVIDIA = "nvidia"
 	ProviderClaude = "claude"
+	// ProviderClaudeSearch [F1227-04] 帶上網搜尋的 Claude；獨立名稱讓它的冷卻不牽連 claude.
+	ProviderClaudeSearch = "claude-search"
 )
 
 // 預設順序只含免費供應商；Claude（付費）只在請求明確指定 Order 時使用.

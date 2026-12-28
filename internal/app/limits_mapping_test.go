@@ -17,7 +17,11 @@ func TestLimitsMapping(t *testing.T) {
 		{"every field distinct", &config.LimitsConfig{
 			QADaily: "11", PhotoDaily: "12", IntentDaily: "13", MealTextDaily: "14",
 			RecordEditDaily: "15", StrengthDaily: "17", StrengthAITimeoutSeconds: "18", IntentTimeoutSeconds: "9",
-		}, webhook.DailyLimits{Question: 11, Photo: 12, Intent: 13, MealText: 14, RecordEdit: 15, Strength: 17, IntentTimeout: 9 * time.Second}},
+			SearchDaily: "19", SearchOwnerDaily: "21", SearchTotalDaily: "23",
+		}, webhook.DailyLimits{
+			Question: 11, Photo: 12, Intent: 13, MealText: 14, RecordEdit: 15, Strength: 17, IntentTimeout: 9 * time.Second,
+			Search: 19, SearchOwner: 21, SearchTotal: 23,
+		}},
 		{"empty means defaults", &config.LimitsConfig{}, webhook.DailyLimits{IntentTimeout: 5 * time.Second}},
 		{
 			"invalid values act as unset", &config.LimitsConfig{QADaily: "abc", PhotoDaily: "0", StrengthDaily: "10001", IntentTimeoutSeconds: "11"},
@@ -26,7 +30,7 @@ func TestLimitsMapping(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := limitsOf(tc.in); got != tc.want {
+			if got := *limitsOf(tc.in); got != tc.want {
 				t.Errorf("limitsOf = %+v, want %+v", got, tc.want)
 			}
 		})

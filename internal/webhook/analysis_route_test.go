@@ -49,7 +49,7 @@ func TestAnalysisAskBackRendersOptionsAsQuickReplies(t *testing.T) {
 // TestAskBackCountsTowardDailyQALimit 反問不叫模型，但仍佔每日問答計數（防用反問繞過上限）：上限 1，第 1 次反問、第 2 次任何問答被擋.
 func TestAskBackCountsTowardDailyQALimit(t *testing.T) {
 	f := newAnalysisFixture(t)
-	f.h.WithLimits(DailyLimits{Question: 1})
+	f.h.WithLimits(&DailyLimits{Question: 1})
 	mustContain(t, f.sayAs(t, "U1", "分析"), "想分析哪一部分?")
 	if len(f.qa.asked) != 0 {
 		t.Fatalf("completer calls after the ask-back = %d, want 0", len(f.qa.asked))

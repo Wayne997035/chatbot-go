@@ -87,7 +87,7 @@ func aiT2Triggers() []aiT2Trigger {
 		}},
 		{"daily limit exhausted", true, func(t *testing.T, f *legacyGoldenFixture) *aiT2Classifier {
 			// 上限設 1 並先用掉那 1 次；字面值 300 的版本見 TestIntentDailyLimitPerUser.
-			f.h.WithLimits(DailyLimits{Intent: 1})
+			f.h.WithLimits(&DailyLimits{Intent: 1})
 			if !f.h.withinDailyLimit(context.Background(), "intent:count", fromUser["userId"], 1) {
 				t.Fatal("first daily count must be within the limit")
 			}
@@ -153,7 +153,7 @@ func TestFallbackRealClassifierTimeout(t *testing.T) {
 		}
 		f := newLegacyGoldenFixture(t)
 		c := &aiT2Classifier{block: true}
-		f.h.WithIntent(c).WithLimits(DailyLimits{IntentTimeout: 50 * time.Millisecond})
+		f.h.WithIntent(c).WithLimits(&DailyLimits{IntentTimeout: 50 * time.Millisecond})
 		// 沒有期限的 ctx：階段上限 = 設定值 50ms（有期限時 < 2 秒的階段預算本來就不叫）.
 		f.h.handleTextMessage(context.Background(), fromUser["userId"], row.Text, "tok")
 		got := f.observe(t, []legacyGoldenTurn{aiT2LastTurn(t, f)})
@@ -444,7 +444,7 @@ func TestClassifyCache(t *testing.T) {
 
 	t.Run("second identical sentence skips the classifier and does not count against the daily limit", func(t *testing.T) {
 		f, c, _ := aiT2CacheFixture(t, chitchat)
-		f.h.WithLimits(DailyLimits{Intent: 2})
+		f.h.WithLimits(&DailyLimits{Intent: 2})
 		const other, third = "另一句完全不同的話", "第三句也不一樣的話"
 		f.send(t, text)
 		f.send(t, text) // 命中：不叫分類器、不扣額度

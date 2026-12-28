@@ -95,15 +95,26 @@ func (h *WebhookHandler) answerWith(ctx context.Context, userID, question, reply
 		_ = h.line.ReplyText(ctx, replyToken, qaFailedMessage, weatherQuickReplies()...)
 		return
 	}
+	// [F1227-33] 先決定要不要出上網查按鈕；沒出按鈕就不動首次說明旗標.
+	nonce, note := h.stashSearch(ctx, userID, question, reply), ""
+	if nonce != "" {
+		note = h.searchNotice(ctx, userID)
+	}
 	// [F24-64] 問答是在刪除資料之前送出、刪除後才完成：Answer 已寫入的問答紀錄要清掉，也不回答案
 	// [F291-07] 先補刪、再依結果回覆（補刪失敗回 eraseFailedMessage，不能先回「已刪除」再去刪）.
 	if erased, undoErr := h.recheckAfterWrite(ctx, userID, func(cctx context.Context) error {
-		return h.assistant.Forget(cctx, userID)
+		return joinUndo(cctx,
+			func(c context.Context) error { return h.assistant.Forget(c, userID) },
+			func(c context.Context) error { return h.search.forget(c, userID) })
 	}); erased {
 		h.replyErasedAfterWrite(ctx, replyToken, undoErr)
 		return
 	}
-	_ = h.line.ReplyText(ctx, replyToken, reply.Text+sexHint(ctx), h.answerQuickReplies(ctx, question, reply)...) // [F1208-95] 性別被拒寫時附設定提示
+	text := reply.Text + sexHint(ctx) // [F1208-95] 性別被拒寫時附設定提示
+	if note != "" {
+		text += "\n\n" + note
+	}
+	h.sendAnswer(ctx, userID, replyToken, text, nonce, h.answerQuickReplies(ctx, question, reply))
 }
 
 // answerQuickReplies 只說了一樣食物（「牛肉麵」）時多一個「記成一餐」，點了就直接記錄；

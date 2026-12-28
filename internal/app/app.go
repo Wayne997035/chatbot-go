@@ -104,6 +104,7 @@ func build(cfg *config.Config, db *mongo.Database, redisClient *redis.Client) (*
 
 	// AI（Gemini / Groq / NVIDIA / Claude 自動選模與故障切換；金鑰都沒設時停用）
 	aiRouter := newAIRouter(&cfg.AI)
+	searchOn := searchAvailable(cfg, redisClient)
 	var (
 		analyzer *nutrition.Analyzer
 		helper   *assistant.Assistant
@@ -129,6 +130,7 @@ func build(cfg *config.Config, db *mongo.Database, redisClient *redis.Client) (*
 			Order:     cfg.AI.QAOrder(),
 			// [F1209-12a] 查紀錄白名單（env AI_LOOKUP_USER_IDS）；空 = 沒有人能用.
 			LookupUsers: config.SplitUserIDs(cfg.AI.LookupUserIDs),
+			SearchOffer: searchOn, // [F1227-41]
 		})
 	}
 
@@ -144,6 +146,10 @@ func build(cfg *config.Config, db *mongo.Database, redisClient *redis.Client) (*
 		WithWeekAnalysis(newWeekCompleter(aiRouter)). // [F1221-06] nil 安全
 		WithQuakeReports(repos.QuakeReport).          // [F1223-20] 問答讀排程存好的報告
 		WithAssistant(helper, locations).WithIntent(classify).
+		WithSearch(webhook.SearchConfig{ // [F1227-41] 關閉時也接：刪除資料要清得到先前留下的暫存.
+			Enabled: searchOn, OwnerUserIDs: config.SplitUserIDs(cfg.AI.SearchOwnerUserIDs),
+			MaxUses: cfg.AI.SearchUses(), Redis: redisClient,
+		}).
 		WithRecordEdit(pendingedit.Select(redisClient, repos.PendingEdit)) // [F33-25] 啟動時依 Redis 有沒有連上選暫存後端
 	if cfg.LIFF.Enabled() {
 		webhookHandler.WithLIFF(cfg.LIFF.URL())
@@ -181,7 +187,8 @@ func build(cfg *config.Config, db *mongo.Database, redisClient *redis.Client) (*
 		Alert:   alert.NewAlertHandler(repos.AlertSub),
 	}
 	if cfg.LIFF.Enabled() {
-		page, static, err := liff.Page(cfg.LIFF.ID, liff.WithAIRouter(aiRouter))
+		page, static, err := liff.Page(cfg.LIFF.ID, liff.WithAIRouter(aiRouter),
+			liff.WithSearchDaily(cfg.Limits.Settings().SearchDaily))
 		if err != nil {
 			return nil, fmt.Errorf("load LIFF page: %w", err)
 		}
@@ -305,12 +312,13 @@ func newWeekCompleter(r *ai.Router) weather.WeekCompleter {
 	return webhook.NewRouterWeekCompleter(r)
 }
 
-// limitsOf [F1203-24] 把設定檔的 limits 區段映射成 webhook.DailyLimits（六欄一一對應）；0 值交給 webhook 補預設.
-func limitsOf(c *config.LimitsConfig) webhook.DailyLimits {
+// limitsOf [F1203-24] 把設定檔的 limits 區段映射成 webhook.DailyLimits（九個上限一一對應）；0 值交給 webhook 補預設.
+func limitsOf(c *config.LimitsConfig) *webhook.DailyLimits {
 	s := c.Settings()
-	return webhook.DailyLimits{
+	return &webhook.DailyLimits{
 		Question: s.QADaily, Photo: s.PhotoDaily, Intent: s.IntentDaily, MealText: s.MealTextDaily,
 		RecordEdit: s.RecordEditDaily, Strength: s.StrengthDaily, IntentTimeout: s.IntentTimeout,
+		Search: s.SearchDaily, SearchOwner: s.SearchOwnerDaily, SearchTotal: s.SearchTotalDaily, // [F1227-41]
 	}
 }
 
@@ -318,13 +326,16 @@ func limitsOf(c *config.LimitsConfig) webhook.DailyLimits {
 func newAIRouter(c *config.AIConfig) *ai.Router {
 	client := &http.Client{Timeout: 60 * time.Second}
 	settings := aiSettings(c)
-	router := ai.NewRouter(
-		&settings,
+	providers := []ai.Provider{
 		ai.NewGemini(c.GeminiAPIKey, client),
 		ai.NewGroq(c.GroqAPIKey, client),
 		ai.NewNVIDIA(c.NVIDIAAPIKey, client),
 		ai.NewClaude(c.AnthropicAPIKey, c.ClaudeModel),
-	)
+	}
+	if c.SearchOn() { // [F1227-41] 開關沒開就沒有上網查供應商.
+		providers = append(providers, ai.NewClaudeSearch(c.AnthropicAPIKey, c.SearchModel))
+	}
+	router := ai.NewRouter(&settings, providers...)
 	if len(router.Configured()) == 0 {
 		slog.Warn("no AI provider key set, AI features disabled")
 		return nil
@@ -337,6 +348,20 @@ func newAIRouter(c *config.AIConfig) *ai.Router {
 		"gemini", len(settings.Models[ai.ProviderGemini]),
 	)
 	return router
+}
+
+// searchAvailable [F1227-41] 上網查這次啟動要不要開：設定開啟，而且設了 Redis 就要連得上.
+// 每日次數與待查問題都靠 Redis；啟動時沒連上會改用行程內的計數，重啟就歸零，付費的功能不這樣跑.
+// 沒有設定 Redis（單一行程）照常開.
+func searchAvailable(cfg *config.Config, redisClient *redis.Client) bool {
+	if !cfg.AI.SearchOn() {
+		return false
+	}
+	if cfg.Database.Redis.Addr != "" && redisClient == nil {
+		slog.Warn("web search stays off until the next start", "reason", "redis_not_connected")
+		return false
+	}
+	return true
 }
 
 // dependencyChecks /ready 要檢查的依賴：MongoDB 必要，Redis 非必要（沒有它只是功能變少）.

@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -31,12 +32,12 @@ func NewClaude(apiKey, model string, opts ...option.RequestOption) Provider {
 	if apiKey == "" {
 		return nil
 	}
-	if model == "" {
-		model = DefaultClaudeModel
-	}
-	// 重試交給路由（換模型、換供應商、短暫限流才等），SDK 不自己重試.
-	opts = append([]option.RequestOption{option.WithAPIKey(apiKey), option.WithMaxRetries(0)}, opts...)
-	return &Claude{client: anthropic.NewClient(opts...), model: model}
+	return &Claude{client: newClaudeClient(apiKey, opts), model: cmp.Or(model, DefaultClaudeModel)}
+}
+
+// newClaudeClient 重試交給路由（換模型、換供應商、短暫限流才等），SDK 不自己重試；上網查每次重試都會再付一次搜尋費.
+func newClaudeClient(apiKey string, opts []option.RequestOption) anthropic.Client {
+	return anthropic.NewClient(append([]option.RequestOption{option.WithAPIKey(apiKey), option.WithMaxRetries(0)}, opts...)...)
 }
 
 // Name 供應商代號.

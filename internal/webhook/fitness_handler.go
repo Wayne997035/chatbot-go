@@ -782,6 +782,8 @@ func (h *WebhookHandler) eraseUserData(ctx context.Context, userID string) []str
 	if h.editStore != nil {
 		attempt("pending edit", h.editStore.Delete(ctx, userID))
 	}
+	// [F1227-39] 上網查待查問題是使用者打的原句；功能關閉時也清.
+	attempt("pending search", h.search.forget(ctx, userID))
 	// [F241-10] eraseUserData 在 mark 之後才執行，這裡清掉 clearState 與 mark 之間寫入的對話狀態
 	attempt("conversation", h.convManager.Delete(ctx, userID))
 	if h.userRepo != nil {

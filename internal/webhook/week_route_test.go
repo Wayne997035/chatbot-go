@@ -417,7 +417,7 @@ func TestWeekRouteQuota(t *testing.T) {
 		seam := installWeekSeam(t, "ok")
 		inner := &fakeWeekInner{}
 		f, _ := weekFixture(t, weekDecision("內湖"))
-		f.h.WithWeekAnalysis(inner).WithLimits(DailyLimits{Question: 1})
+		f.h.WithWeekAnalysis(inner).WithLimits(&DailyLimits{Question: 1})
 		if !f.h.withinDailyLimit(context.Background(), "qa:count", "U1", 1) {
 			t.Fatal("first use must be within the limit")
 		}
@@ -432,7 +432,7 @@ func TestWeekRouteQuota(t *testing.T) {
 		seam := installWeekSeam(t, "ok")
 		inner := &fakeWeekInner{}
 		f, _ := weekFixture(t, weekDecision("內湖"))
-		f.h.WithWeekAnalysis(inner).WithLimits(DailyLimits{Question: 1})
+		f.h.WithWeekAnalysis(inner).WithLimits(&DailyLimits{Question: 1})
 		var oks []bool
 		seam.onBuild = func(ctx context.Context, c weather.WeekCompleter) {
 			for range 2 {
@@ -448,7 +448,7 @@ func TestWeekRouteQuota(t *testing.T) {
 	t.Run("not calling the AI does not charge", func(t *testing.T) {
 		installWeekSeam(t, "ok")
 		f, _ := weekFixture(t, weekDecision("內湖"))
-		f.h.WithWeekAnalysis(&fakeWeekInner{}).WithLimits(DailyLimits{Question: 1})
+		f.h.WithWeekAnalysis(&fakeWeekInner{}).WithLimits(&DailyLimits{Question: 1})
 		f.say(t, "內湖這週天氣怎麼樣")
 		if !f.h.withinDailyLimit(context.Background(), "qa:count", "U1", 1) {
 			t.Error("the route itself must not consume the daily question budget")
