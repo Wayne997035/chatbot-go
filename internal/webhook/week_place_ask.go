@@ -25,31 +25,30 @@ const (
 	weekPlaceLocationLabel = "傳送位置"
 )
 
-// askWeekPlace [F1232-01] 存下原句與日期範圍、反問地點；狀態存不了時請使用者連地名一起傳. 原句 NEVER 進 log. 回傳值永遠是 true.
-func (h *WebhookHandler) askWeekPlace(ctx context.Context, m *textMessage, from, to string) bool {
+// askWeekPlace [F1232-01] 存下原句與日期範圍、反問地點；狀態存不了時請使用者連地名一起傳. 原句 NEVER 進 log.
+func (h *WebhookHandler) askWeekPlace(ctx context.Context, m *textMessage, from, to string) {
 	if h.blockedByErasure(ctx, m.userID, m.replyToken) {
-		return true
+		return
 	}
 	noState := "想看哪裡的天氣？請連地名一起傳，例如「板橋區 " + truncateRunes(m.text, weekPlaceQuoteRunes) + "」。"
 	if !h.convManager.Available() {
 		_ = h.line.ReplyText(ctx, m.replyToken, noState)
-		return true
+		return
 	}
 	options := h.weekPlaceOptions(ctx, m.userID)
 	pending := &conversation.PendingWeatherPlace{Text: m.text, From: from, To: to}
 	err := h.convManager.Set(ctx, m.userID, &conversation.State{Type: conversation.TypeWeatherPlace, WeatherPlace: pending})
 	// 寫入之後才發現使用者已刪除資料：整份對話狀態清掉（寫入回錯也複查，可能已落地）.
 	if h.guardAfterWrite(ctx, m.userID, m.replyToken, h.undoState(m.userID)) {
-		return true
+		return
 	}
 	if err != nil {
 		slog.ErrorContext(ctx, "set weather place state", "error", redact.Error(err))
 		_ = h.line.ReplyText(ctx, m.replyToken, noState)
-		return true
+		return
 	}
 	slog.InfoContext(ctx, "week place ask", "options", len(options))
 	_ = h.line.ReplyText(ctx, m.replyToken, weekPlacePrompt, options...)
-	return true
 }
 
 // weekPlaceOptions [F1232-02] 反問的按鈕：上次問過的地方、已訂閱天氣特報的地區、傳送位置、取消.

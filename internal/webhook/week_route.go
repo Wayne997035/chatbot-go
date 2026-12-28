@@ -87,7 +87,8 @@ func (h *WebhookHandler) intentWeekQuery(ctx context.Context, m *textMessage, ar
 		if _, hasPlace := args["place"]; hasPlace {
 			return false
 		}
-		return h.askWeekPlace(ctx, m, from, to)
+		h.askWeekPlace(ctx, m, from, to)
+		return true
 	}
 	entries, truncated := capEntries(entries, maxPlaceForecasts)
 	places, lookupFailed := h.weekPlaces(ctx, entries)
