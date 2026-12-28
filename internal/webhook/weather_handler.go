@@ -471,6 +471,10 @@ func (h *WebhookHandler) handleLocationMessage(ctx context.Context, userID, addr
 		_ = h.line.ReplyText(ctx, replyToken, "無法解析地址，請傳送正確的位置資訊")
 		return
 	}
+	// [F1232-03] 正在問想看哪裡的天氣時，位置是那個問題的答案.
+	if h.answerWeekPlaceLocation(ctx, userID, city+district, replyToken) {
+		return
+	}
 
 	forecast, err := h.weatherLookup.ByCityAndDistrict(ctx, city, district)
 	if err != nil {

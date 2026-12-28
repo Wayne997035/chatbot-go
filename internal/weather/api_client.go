@@ -78,14 +78,14 @@ type SyncResult struct {
 	Fetched, Skipped, Failed int
 }
 
-// forecastDatasets 預報同步要抓的資料集：F-D0047-003, 007, …, 087（4k+3，22 縣市未來 1 週）加 089（台灣）.
+// forecastDatasets 預報同步要抓的資料集：F-D0047-003, 007, …, 087（4k+3，22 縣市未來 1 週）加 091（台灣未來 1 週）[F1232-05].
 // 不抓 4k+1 的 3 天資料：同一縣市會被 1 週資料整份覆蓋，bot 也只認 1 週的欄位名 [F30-50].
 func forecastDatasets() []string {
 	ids := make([]string, 0, cwa.ForecastDatasetCount)
 	for k := 0; k <= 21; k++ {
 		ids = append(ids, fmt.Sprintf("F-D0047-%03d", 4*k+3))
 	}
-	return append(ids, "F-D0047-089")
+	return append(ids, "F-D0047-091")
 }
 
 // errAttr 氣象署錯誤只記分類（不含主機名、IP、解析器位址）；其他錯誤照舊經 redact [F30-54].

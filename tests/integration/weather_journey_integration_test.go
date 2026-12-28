@@ -337,6 +337,8 @@ func TestWeatherIncidentJourneyEndToEnd(t *testing.T) {
 	if reply, toAI := j.step(t, "那明天呢"); !toAI || strings.Contains(reply, "天氣預報") || strings.Contains(reply, "天氣:") {
 		t.Errorf("「那明天呢」 before any weather reply must go to the intent AI, got toAI=%v:\n%s", toAI, reply)
 	}
+	cancelled, _ := j.step(t, "取消") // [F1232-04] 不回答「想看哪裡」
+	mustHave(t, "取消", cancelled, "已取消")
 
 	for _, s := range []struct{ text, district string }{{"士林", "士林區"}, {"內湖", "內湖區"}, {"士林區", "士林區"}} {
 		reply, toAI := j.step(t, s.text)
@@ -404,6 +406,8 @@ func TestWeatherIncidentJourneyEndToEnd(t *testing.T) {
 		t.Error("after a reply with several places there is no single last place; 「那明天呢」 must go to the intent AI")
 	}
 	mustNotHave(t, "那明天呢 (after 中正區)", reply, "內湖", "明天天氣預報")
+	cancelled, _ = j.step(t, "取消") // [F1232-04]
+	mustHave(t, "取消", cancelled, "已取消")
 
 	// [F1215-77] 大安今天 80%、明天 10%：單打「大安」的帶傘建議依今天算、卡上沒有明天段；
 	// 接著問明天（兩種問法）都是明天那一行 10%、沒有帶傘建議.

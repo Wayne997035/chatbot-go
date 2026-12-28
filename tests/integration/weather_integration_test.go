@@ -308,8 +308,8 @@ func TestWeatherRepoLatestCreateTimes(t *testing.T) {
 		{ID: "a2", City: "台北市", District: "A2", Elements: elements, CreateTime: "2026-11-10 05:40:09", Dataset: "F-D0047-063"},
 		{ID: "b1", City: "新北市", District: "B1", Elements: elements, CreateTime: "2026-11-10 05:41:00", Dataset: "F-D0047-071"},
 		{ID: "b2", City: "新北市", District: "B2", Elements: elements, CreateTime: "2026-11-10 17:41:00", Dataset: "F-D0047-071"},
-		{ID: "c1", City: "台灣", District: "C1", Elements: elements, CreateTime: "2026-11-10 06:00:00", Dataset: "F-D0047-089"},
-		{ID: "c2", City: "台灣", District: "C2", Elements: elements, CreateTime: "2026-11-10 23:40:00", Dataset: "F-D0047-089"},
+		{ID: "c1", City: "台灣", District: "C1", Elements: elements, CreateTime: "2026-11-10 06:00:00", Dataset: "F-D0047-091"},
+		{ID: "c2", City: "台灣", District: "C2", Elements: elements, CreateTime: "2026-11-10 23:40:00", Dataset: "F-D0047-091"},
 		// 舊文件沒有 dataset 欄位（omitempty）：就算 createTime 最大也不得被算進任何資料集.
 		{ID: "old", City: "高雄市", District: "OLD", Elements: elements, CreateTime: "2099-01-01 00:00:00"},
 	}
@@ -326,7 +326,7 @@ func TestWeatherRepoLatestCreateTimes(t *testing.T) {
 	want := map[string]string{
 		"F-D0047-063": "2026-11-10 11:40:05",
 		"F-D0047-071": "2026-11-10 17:41:00",
-		"F-D0047-089": "2026-11-10 23:40:00",
+		"F-D0047-091": "2026-11-10 23:40:00",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d datasets %v, want %d %v", len(got), got, len(want), want)

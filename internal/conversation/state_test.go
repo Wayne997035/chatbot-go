@@ -518,6 +518,27 @@ func TestStateDayClarifyRoundTrip(t *testing.T) {
 	}
 }
 
+// [F1232-01] 反問地點的狀態存取：型別、原句、日期範圍完整取回，JSON 名固定（部署前後的實例讀得到彼此寫的）.
+func TestStateWeatherPlaceRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	m := NewManager(nil)
+	want := &State{Type: TypeWeatherPlace, WeatherPlace: &PendingWeatherPlace{Text: "這週天氣", From: "2026-12-28", To: "2027-01-03"}}
+	if err := m.Set(ctx, "U1", want); err != nil {
+		t.Fatalf("Set weather_place: %v", err)
+	}
+	got, err := m.Get(ctx, "U1")
+	if err != nil || got == nil || got.WeatherPlace == nil {
+		t.Fatalf("Get = %+v, %v; want stored state", got, err)
+	}
+	if got.Type != "weather_place" || *got.WeatherPlace != *want.WeatherPlace {
+		t.Errorf("state = %q %+v, want weather_place %+v", got.Type, got.WeatherPlace, want.WeatherPlace)
+	}
+	raw, err := json.Marshal(want)
+	if err != nil || !strings.Contains(string(raw), `"weatherPlace":{"text":"這週天氣","from":"2026-12-28","to":"2027-01-03"}`) {
+		t.Errorf("Marshal = %s, %v", raw, err)
+	}
+}
+
 // [F1214-18] 舊 Redis 狀態沒有 dayOffset / dayClarify 欄位：解出零值、不報錯.
 func TestPendingWorkoutDayOffsetOldJSON(t *testing.T) {
 	old := `{"type":"workout_duration","regions":null,"workout":{"activity":"跑步","durationMin":30}}`

@@ -210,13 +210,13 @@ func (r *fcstLatestRepo) LatestCreateTimes(context.Context) (map[string]string, 
 	return r.latest, r.err
 }
 
-// fcstWeekDatasets 獨立於 forecastDatasets() 的期望清單：003、007、…、087 加 089.
+// fcstWeekDatasets 獨立於 forecastDatasets() 的期望清單：003、007、…、087 加 091.
 func fcstWeekDatasets() []string {
 	var ids []string
 	for n := 3; n <= 87; n += 4 {
 		ids = append(ids, fmt.Sprintf("F-D0047-%03d", n))
 	}
-	return append(ids, "F-D0047-089")
+	return append(ids, "F-D0047-091")
 }
 
 // fcstSwapSleep 換掉 rate limit 睡眠接縫並計次.

@@ -247,13 +247,12 @@ func TestWeekRouteLastPlaceOnlyAfterWeather(t *testing.T) {
 		f.say(t, "內湖")
 		f.say(t, "士林夜市好吃嗎") // 聊別的：取走「上一輪是天氣」標記，上次地點還在
 		c.setRes(weekDecision(""))
+		asked := len(f.qa.asked)
 		reply := f.say(t, "那明天呢")
 		if seam.builds() != 0 {
 			t.Errorf("buildWeekReply calls = %d, want 0 (the last place is only used right after weather)", seam.builds())
 		}
-		if !strings.Contains(reply, assistantAnswer) {
-			t.Errorf("must fall to the assistant: %s", reply)
-		}
+		mustAskWeekPlace(t, f, reply, asked) // [F1232-01]
 	})
 	t.Run("after weather but nothing remembered", func(t *testing.T) {
 		seam := installWeekSeam(t, "ok")
