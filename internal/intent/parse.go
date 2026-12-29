@@ -82,6 +82,7 @@ func validEnvelope(d *Decision, spec *Spec) bool {
 }
 
 // parseArgs args 必須是 JSON 物件，值只能是字串或數字（數字保留原文字面，之後仍要比對原文）；巢狀、布林、null 都作廢.
+// 空字串是模型在說「沒有這一項」（問天氣沒講地名時回 "place":""），等同沒給這個鍵.
 func parseArgs(raw json.RawMessage) (map[string]string, bool) {
 	if trimmed := bytes.TrimSpace(raw); len(trimmed) == 0 || trimmed[0] != '{' {
 		return nil, false
@@ -96,7 +97,9 @@ func parseArgs(raw json.RawMessage) (map[string]string, bool) {
 	for k, v := range generic {
 		switch val := v.(type) {
 		case string:
-			out[k] = val
+			if val != "" {
+				out[k] = val
+			}
 		case json.Number:
 			out[k] = val.String()
 		default:

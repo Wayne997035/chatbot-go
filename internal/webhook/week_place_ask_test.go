@@ -237,6 +237,13 @@ func TestWeekPlaceAnswer(t *testing.T) {
 		{name: "trailing 天氣如何", text: "內湖天氣如何", label: neihu},
 		{name: "trailing 的天氣怎麼樣", text: "內湖的天氣怎麼樣？", label: neihu},
 		{name: "trailing 天氣預報", text: "那內湖天氣預報呢", label: neihu},
+		{name: "trailing 天氣如何呢", text: "內湖天氣如何呢", label: neihu},
+		{name: "trailing 天氣如何啊", text: "內湖天氣如何啊？", label: neihu},
+		{name: "trailing 天氣如何呀", text: "內湖天氣如何呀？", label: neihu},
+		{name: "trailing 天氣呀", text: "內湖天氣呀", label: neihu},
+		{name: "trailing 天氣咧", text: "內湖天氣咧", label: neihu},
+		{name: "trailing 天氣嗎", text: "內湖天氣嗎", label: neihu},
+		{name: "trailing 天氣好嗎", text: "內湖天氣好嗎", label: neihu},
 		{name: "button text", text: "台北市內湖區", label: neihu},
 		{name: "county only", text: "台北", label: "臺北市"},
 		{name: "location message", address: "110台北市內湖區成功路四段1號", label: neihu},
@@ -323,7 +330,7 @@ func TestWeekPlaceAnswerOther(t *testing.T) {
 		})
 	}
 	// 非官方地名與帶別的字的句子都當新訊息：交分類器.
-	for _, text := range []string{"士林夜市好吃嗎", "內湖明天會下雨嗎", "天母", "午餐吃了牛肉麵"} {
+	for _, text := range []string{"士林夜市好吃嗎", "內湖明天會下雨嗎", "內湖天氣好不好", "天母", "午餐吃了牛肉麵"} {
 		t.Run(text, func(t *testing.T) {
 			f, seam, c := wpFixture(t)
 			wpAskIt(t, f)
