@@ -50,6 +50,9 @@ const (
 	// TypeDayClarify [F1214-18] 句子沒說清楚是哪一天，已出「是哪一天？」按鈕卡，等使用者按日期；狀態欄位 DayClarify.
 	TypeDayClarify StateType = "day_clarify"
 
+	// TypeWeatherPlace [F1232-01] 有日期範圍的天氣問題沒講地名，已反問想看哪裡，等使用者回地名或傳位置；狀態欄位 WeatherPlace.
+	TypeWeatherPlace StateType = "weather_place"
+
 	stateTTL  = 5 * time.Minute
 	keyPrefix = "conv:"
 
@@ -129,6 +132,13 @@ type PendingDayClarify struct {
 	Days     []string `json:"days,omitempty"`
 }
 
+// PendingWeatherPlace [F1232-01] 反問地點時的原句與日期範圍（只存在狀態後端，不進 log）.
+type PendingWeatherPlace struct {
+	Text string `json:"text"`
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
 // State 對話狀態.
 type State struct {
 	Type       StateType           `json:"type"`
@@ -140,6 +150,7 @@ type State struct {
 
 	IntentClarify *PendingIntentClarify `json:"intentClarify,omitempty"`
 	DayClarify    *PendingDayClarify    `json:"dayClarify,omitempty"`
+	WeatherPlace  *PendingWeatherPlace  `json:"weatherPlace,omitempty"`
 }
 
 // store 狀態儲存後端（Redis）.

@@ -33,7 +33,7 @@ func TestForecastDatasetsMatchCount(t *testing.T) {
 	}
 }
 
-// F30-50：只請求 1 週那 22 份加 089，各 1 次；任何 4k+1、091、093 都不得出現.
+// F30-50：只請求 1 週那 22 份加 091 [F1232-05]，各 1 次；任何 4k+1、089、093 都不得出現.
 func TestFetchAndStoreRequestsOnlyForecastDatasets(t *testing.T) {
 	srv := fcstNewServer(t, nil)
 	repo := &fcstPlainRepo{}
@@ -51,7 +51,7 @@ func TestFetchAndStoreRequestsOnlyForecastDatasets(t *testing.T) {
 			t.Errorf("%s requested %d times, want 1", id, n)
 		}
 	}
-	for _, banned := range []string{"F-D0047-001", "F-D0047-005", "F-D0047-085", "F-D0047-091", "F-D0047-093"} {
+	for _, banned := range []string{"F-D0047-001", "F-D0047-005", "F-D0047-085", "F-D0047-089", "F-D0047-093"} {
 		if srv.Count(banned) != 0 {
 			t.Errorf("%s must not be requested", banned)
 		}

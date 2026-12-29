@@ -293,15 +293,17 @@ func TestStartupSyncBoundary(t *testing.T) {
 
 // F30-52：fail-safe 五案例都補抓（各 23 次請求）；查詢出錯另有一行 Warn，不含位址.
 func TestStartupSyncFailSafe(t *testing.T) {
-	missing089 := fcstLatest("2026-11-10 05:41:00")
-	delete(missing089, "F-D0047-089")
+	// [F1232-05] 庫裡只有舊的 089：缺 091 就要整輪補抓.
+	missing091 := fcstLatest("2026-11-10 05:41:00")
+	delete(missing091, "F-D0047-091")
+	missing091["F-D0047-089"] = "2026-11-10 05:41:00"
 	tests := []struct {
 		name string
 		repo weatherstore.WeatherRepository
 		warn bool
 	}{
 		{"no documents at all", &fcstLatestRepo{latest: map[string]string{}}, false},
-		{"089 missing", &fcstLatestRepo{latest: missing089}, false},
+		{"091 missing", &fcstLatestRepo{latest: missing091}, false},
 		{"query error", &fcstLatestRepo{err: &fcstAddrError{"dial tcp 10.0.0.9:27017: connection refused"}}, true},
 		{"unparsable time", &fcstLatestRepo{latest: fcstLatest("not a time")}, false},
 		{"repo without the narrow interface", &fcstPlainRepo{}, false},

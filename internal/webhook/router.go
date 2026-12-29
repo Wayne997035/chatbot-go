@@ -23,12 +23,15 @@ import (
 // lineMessageTypeText LINE 文字訊息的類型字串；路由表鍵與「非文字就清掉武裝狀態」的比較共用同一份.
 const lineMessageTypeText = "text"
 
+// lineMessageTypeLocation LINE 位置訊息的類型字串.
+const lineMessageTypeLocation = "location"
+
 // messageHandlers 依訊息類型分派；沒有列出的類型回覆支援的類型.
 var messageHandlers = map[string]func(h *WebhookHandler, ctx context.Context, event *models.Event){
 	lineMessageTypeText: func(h *WebhookHandler, ctx context.Context, event *models.Event) {
 		h.handleTextMessage(ctx, event.Source.UserID, event.Message.Text, event.ReplyToken)
 	},
-	"location": func(h *WebhookHandler, ctx context.Context, event *models.Event) {
+	lineMessageTypeLocation: func(h *WebhookHandler, ctx context.Context, event *models.Event) {
 		// 正在問「在哪吃的」時，位置是這餐的店家；否則照常查天氣.
 		if h.handleMealLocation(ctx, event.Source.UserID, &event.Message, event.ReplyToken) {
 			return
@@ -52,6 +55,10 @@ func (h *WebhookHandler) handleMessage(ctx context.Context, event *models.Event)
 		h.clearDeleteConfirm(ctx, event.Source.UserID)
 		h.clearRecordFix(ctx, event.Source.UserID) // [F34-64] 武裝只對緊接著的文字有效
 		h.clearStateOfTypes(ctx, event.Source.UserID, "non-text interrupt", nonTextClearedStates...)
+		// [F1232-04] 等地點時位置就是答案，其他非文字訊息才清掉.
+		if event.Message.Type != lineMessageTypeLocation {
+			h.clearStateOfType(ctx, event.Source.UserID, conversation.TypeWeatherPlace, "week place")
+		}
 	}
 	if handle, ok := messageHandlers[event.Message.Type]; ok {
 		handle(h, ctx, event)
@@ -262,6 +269,9 @@ func (h *WebhookHandler) stepConversation(ctx context.Context, m *textMessage) b
 	case conversation.TypeDayClarify:
 		// [F1214-19] 「是哪一天？」卡的回覆；回傳 false 表示照一般流程處理（狀態已清）.
 		return h.answerDayClarify(ctx, m)
+	case conversation.TypeWeatherPlace:
+		// [F1232-03][F1232-04] 「想看哪裡」的回覆；回傳 false 表示不是地名，照一般流程處理（狀態已清）.
+		return h.answerWeekPlace(ctx, m)
 	default:
 		return h.handleFitnessConversation(ctx, m.userID, m.text, m.replyToken, m.state)
 	}

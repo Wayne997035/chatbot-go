@@ -53,6 +53,15 @@ func TestParseClosedContract(t *testing.T) {
 			Decision{Intent: WeatherQuery, Confidence: ConfidenceHigh, Args: map[string]string{"place": "內湖", "from": "2026-12-21", "to": "2026-12-27"}},
 		},
 		{
+			"weather_query empty place means not given",
+			aiT1Raw(WeatherQuery, "", "high", false, `{"place":"","from":"2026-12-22","to":"2026-12-22"}`), "明天會下雨嗎",
+			Decision{Intent: WeatherQuery, Confidence: ConfidenceHigh, Args: map[string]string{"from": "2026-12-22", "to": "2026-12-22"}},
+		},
+		{
+			"quake_query empty range means not given", aiT1Raw(QuakeQuery, "", "high", false, `{"from":"","to":""}`), "有地震嗎",
+			Decision{Intent: QuakeQuery, Confidence: ConfidenceHigh, Args: map[string]string{}},
+		},
+		{
 			"update_profile number as string", aiT1Raw(UpdateProfile, "", "high", false, `{"weight_kg":"65","sex":"male"}`), "我65公斤 男",
 			Decision{Intent: UpdateProfile, Confidence: ConfidenceHigh, Args: map[string]string{"weight_kg": "65", "sex": "male"}},
 		},
@@ -123,6 +132,9 @@ func TestParseClosedContract(t *testing.T) {
 		{"extra args key beside declared", aiT1Raw(WeatherQuery, "", "high", false, `{"place":"日月潭","country":"TW"}`), "日月潭"},
 		{"fourth key beside place/from/to", aiT1Raw(WeatherQuery, "", "high", false, `{"place":"內湖","from":"2026-12-21","to":"2026-12-27","days":"7"}`), "內湖這週天氣"},
 		{"required arg missing", aiT1Raw(WeatherQuery, "", "high", false, `{}`), "日月潭"},
+		{"empty place and nothing else", aiT1Raw(WeatherQuery, "", "high", false, `{"place":""}`), "日月潭"},
+		{"empty place and half a range", aiT1Raw(WeatherQuery, "", "high", false, `{"place":"","from":"2026-12-22","to":""}`), "明天會下雨嗎"},
+		{"empty key beside an undeclared one", aiT1Raw(WeatherQuery, "", "high", false, `{"place":"日月潭","from":"","country":"TW"}`), "日月潭"},
 		{"arg value is bool", aiT1Raw(WeatherQuery, "", "high", false, `{"place":true}`), "日月潭"},
 		{"arg value is nested object", aiT1Raw(WeatherQuery, "", "high", false, `{"place":{"a":"日月潭"}}`), "日月潭"},
 		{"place 51 runes", aiT1Raw(WeatherQuery, "", "high", false, `{"place":"`+long51+`"}`), long51},
@@ -134,6 +146,7 @@ func TestParseClosedContract(t *testing.T) {
 		{"food 51 runes", aiT1Raw(AddToMeal, "", "high", false, `{"food":"`+long51+`"}`), long51},
 		{"report outside enum", aiT1Raw(ShowReport, "", "high", false, `{"report":"all_data"}`), "x"},
 		{"portion outside enum", aiT1Raw(AdjustPortion, "", "high", false, `{"portion":"triple"}`), "x"},
+		{"update_profile only empty args", aiT1Raw(UpdateProfile, "", "high", false, `{"weight_kg":"","age":""}`), "體重 70"},
 		{"update_profile no args", aiT1Raw(UpdateProfile, "", "high", false, `{}`), "體重 70"},
 		{"update_profile number not in text", aiT1Raw(UpdateProfile, "", "high", false, `{"weight_kg":"65"}`), "我最近瘦了"},
 		{"update_profile number only a substring of a longer number", aiT1Raw(UpdateProfile, "", "high", false, `{"weight_kg":"65"}`), "身高165"},

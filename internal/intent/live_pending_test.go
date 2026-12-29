@@ -194,3 +194,30 @@ func TestLiveWeatherFollowUp(t *testing.T) {
 		}
 	}
 }
+
+// TestLiveWeekWithoutPlace 有日期、沒講地名的天氣問題：要判 weather_query、帶日期範圍、不填地名，bot 才會反問想看哪裡.
+func TestLiveWeekWithoutPlace(t *testing.T) {
+	const runs = 3
+	c := liveQuakeClassifier(t)
+	pass, total := 0, 0
+	for _, say := range []string{"這週天氣預報分析", "這週天氣如何", "明天會下雨嗎", "週末適合出門嗎，天氣怎樣"} {
+		for run := range runs {
+			total++
+			d, err := classifyOnce(c, say, Hints{})
+			if err != nil {
+				t.Logf("%q #%d 分類失敗：%v", say, run+1, err)
+				continue
+			}
+			from, to, ranged := DateRange(d.Args)
+			_, place := d.Args["place"]
+			t.Logf("%q #%d intent=%s range=%v %s~%s place=%v", say, run+1, d.Intent, ranged, from, to, place)
+			if d.Intent == WeatherQuery && ranged && !place {
+				pass++
+			}
+		}
+	}
+	t.Logf("會反問想看哪裡 %d/%d", pass, total)
+	if pass*10 < total*9 {
+		t.Errorf("會反問 %d/%d，低於 90%%", pass, total)
+	}
+}

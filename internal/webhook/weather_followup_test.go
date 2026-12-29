@@ -183,7 +183,7 @@ func TestFollowUpWithoutWeatherTurnGoesToAI(t *testing.T) {
 	t.Run("date range without place", followUpDateRangeWithoutLastPlace)
 }
 
-// [F1221-06][J9] 沒有查過天氣（上一輪不是天氣）時，分類回 from/to 無 place 也不取上次地點，交問答；
+// [F1221-06][J9][F1232-01] 沒有查過天氣（上一輪不是天氣）時，分類回 from/to 無 place 也不取上次地點，反問想看哪裡；
 // 剛查完天氣但沒有單一上次地點（一次回了好幾個地點）也不補地點.
 func followUpDateRangeWithoutLastPlace(t *testing.T) {
 	t.Run("previous turn was not weather", followUpIgnoresLastPlaceAfterChat)
@@ -191,10 +191,12 @@ func followUpDateRangeWithoutLastPlace(t *testing.T) {
 		seam := installWeekSeam(t, "不該出現")
 		f, _ := weekFixture(t, weekDecision(""))
 		f.say(t, "中正區")
+		asked := len(f.qa.asked)
 		reply := f.say(t, "那明天呢")
-		if seam.builds() != 0 || !strings.Contains(reply, assistantAnswer) {
-			t.Errorf("builds=%d reply=%s, want no analysis and the assistant answer", seam.builds(), reply)
+		if seam.builds() != 0 {
+			t.Errorf("builds=%d, want no analysis", seam.builds())
 		}
+		mustAskWeekPlace(t, f, reply, asked)
 	})
 }
 
@@ -204,10 +206,12 @@ func followUpIgnoresLastPlaceAfterChat(t *testing.T) {
 	f.say(t, "內湖")
 	f.say(t, "士林夜市好吃嗎") // 取走「上一輪是天氣」標記；上次地點仍在
 	c.setRes(weekDecision(""))
+	asked := len(f.qa.asked)
 	reply := f.say(t, "那明天呢")
-	if seam.builds() != 0 || !strings.Contains(reply, assistantAnswer) {
-		t.Errorf("builds=%d reply=%s, want no analysis and the assistant answer", seam.builds(), reply)
+	if seam.builds() != 0 {
+		t.Errorf("builds=%d, want no analysis", seam.builds())
 	}
+	mustAskWeekPlace(t, f, reply, asked)
 	if last := c.hints[len(c.hints)-1]; last.AfterWeather {
 		t.Errorf("the turn after a chat turn must not carry AfterWeather: %+v", last)
 	}
@@ -297,6 +301,7 @@ func TestTomorrowFollowUpAfterWeather(t *testing.T) {
 	if reply := f.say(t, "那明天呢"); c.count() != first+1 || seam.builds() != 0 || strings.Contains(reply, "一週分析回覆") {
 		t.Errorf("no weather turn: must go to the classifier and not use any last place: classifier=%d builds=%d %s", c.count()-first, seam.builds(), reply)
 	}
+	mustContain(t, f.say(t, "取消"), "已取消") // [F1232-04] 不回答反問
 	mustContain(t, f.say(t, "內湖"), "內湖區", "降雨機率")
 	for i, text := range []string{"那明天呢", "那明天會下雨嗎", "明天要帶傘嗎"} {
 		before := c.count()
@@ -473,7 +478,7 @@ func TestManyPlacesForgetFailureLeavesNoFollowUp(t *testing.T) {
 	fake.failDelPrefix = "loc2:"
 	mustContain(t, f.say(t, "中正區"), "台北市", "基隆市")
 	before := c.count()
-	if reply := f.say(t, "那明天呢"); c.count() != before+1 || seam.builds() != 0 || strings.Contains(reply, "內湖區") {
+	if reply := replyTextOf(t, f.say(t, "那明天呢")); c.count() != before+1 || seam.builds() != 0 || strings.Contains(reply, "內湖區") {
 		t.Errorf("the last place could not be forgotten: must not analyze 內湖, classifier=%d builds=%d: %s", c.count()-before, seam.builds(), reply)
 	}
 }
@@ -522,7 +527,8 @@ func TestConditionFollowUpUsesLastPlace(t *testing.T) {
 	if seam.builds() != 1 {
 		t.Errorf("after a chat turn the last place must not be used: builds=%d", seam.builds())
 	}
-	f.say(t, "中正區") // 台北、基隆兩筆：沒有單一上次地點
+	mustContain(t, f.say(t, "取消"), "已取消") // [F1232-04]
+	f.say(t, "中正區")                       // 台北、基隆兩筆：沒有單一上次地點
 	if reply := f.say(t, "明天適合出門嗎"); seam.builds() != 1 || strings.Contains(reply, "內湖區") {
 		t.Errorf("no single last place, must not guess 內湖: builds=%d reply=%s", seam.builds(), reply)
 	}

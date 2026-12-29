@@ -79,11 +79,16 @@ func (h *WebhookHandler) weekCompleter(userID string) weather.WeekCompleter {
 	return quotaWeekCompleter{h: h, userID: userID, inner: h.weekAI}
 }
 
-// intentWeekQuery [F1221-06] 帶日期範圍的 weather_query → 一週分析. 回 false = 交給問答（沒有可用地點、查無官方地名、回覆為空）.
+// intentWeekQuery [F1221-06] 帶日期範圍的 weather_query → 一週分析. 回 false = 交給問答（查無官方地名、回覆為空）.
+// [F1232-01] 沒講地名、也沒有可接續的地點 → 反問想看哪裡.
 func (h *WebhookHandler) intentWeekQuery(ctx context.Context, m *textMessage, args map[string]string, from, to string) bool {
 	entries, ok := h.weekPlaceEntries(ctx, m, args)
 	if !ok {
-		return false
+		if _, hasPlace := args["place"]; hasPlace {
+			return false
+		}
+		h.askWeekPlace(ctx, m, from, to)
+		return true
 	}
 	entries, truncated := capEntries(entries, maxPlaceForecasts)
 	places, lookupFailed := h.weekPlaces(ctx, entries)
