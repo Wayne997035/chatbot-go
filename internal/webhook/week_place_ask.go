@@ -9,6 +9,7 @@ import (
 	"chatbot-go/internal/weather"
 	"context"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -79,6 +80,9 @@ func weekPlaceNotFound(place string) string {
 	return "找不到「" + truncateRunes(place, weekPlaceQuoteRunes) + "」的天氣資料，請改打所在鄉鎮區（如：大安區）或直接傳送位置"
 }
 
+// weekPlaceTailRe [F1232-03] 回答地名時順口帶的字（「內湖天氣」「內湖天氣如何？」）；沒講「天氣」的只去標點，「那內湖呢」由 placesFollowUp 認.
+var weekPlaceTailRe = regexp.MustCompile(`(?:天氣(?:預報)?(?:如何|怎麼樣|怎樣|呢|啊|吧|喔)?)?[？?！!。~～\s]*$`)
+
 // answerWeekPlace [F1232-03][F1232-04] 對話狀態為 TypeWeatherPlace 時的回覆；回 false = 這則訊息當新訊息往下處理（狀態已清）.
 // 順序：清狀態 → 取消 → 整句只有官方地名（含「那內湖呢」「內湖天氣」）才算回答.
 func (h *WebhookHandler) answerWeekPlace(ctx context.Context, m *textMessage) bool {
@@ -90,7 +94,7 @@ func (h *WebhookHandler) answerWeekPlace(ctx context.Context, m *textMessage) bo
 		_ = h.line.ReplyText(ctx, m.replyToken, clarifyCancelled)
 		return true
 	}
-	place := strings.TrimSuffix(strings.TrimSuffix(strings.TrimRight(m.text, "？?！!。~～ "), "天氣"), "的")
+	place := strings.TrimSuffix(weekPlaceTailRe.ReplaceAllString(m.text, ""), "的")
 	if len(h.placeTokens(ctx, place, placesOnlyMessage)) == 0 && len(h.placeTokens(ctx, place, placesFollowUp)) == 0 {
 		slog.InfoContext(ctx, "week place reply", "outcome", "not a place")
 		return false

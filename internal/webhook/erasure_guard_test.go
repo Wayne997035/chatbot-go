@@ -1373,6 +1373,18 @@ func TestWriteGuardKeepRegionSelection(t *testing.T) {
 	})
 }
 
+// [F1232-01] 反問地點時存的是使用者的原句：寫入當下刪除資料，原句不能留著.
+func TestWriteGuardAskWeekPlace(t *testing.T) {
+	runGuard(t, &guardPoint{
+		kind: "conv",
+		act: func(e *guardEnv, ctx context.Context) {
+			m := &textMessage{userID: guardUID, text: "這週天氣預報分析", replyToken: "tok"}
+			e.h.askWeekPlace(ctx, m, "2026-12-22", "2026-12-28")
+		},
+		present: convPresent, ok: "想看哪裡的天氣", undo: []string{"conv"},
+	})
+}
+
 // [F291-04] 有 ID 的紀錄：補刪只刪這次寫的那一筆.
 
 func TestWriteGuardRecordWorkout(t *testing.T) {
